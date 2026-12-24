@@ -542,7 +542,8 @@
     const delayHours = (receivedTime - sentTime) / (1000 * 60 * 60);
     const thresholdHours = 24; // tolerates moderation queues and scheduled sends
     if (delayHours > thresholdHours) {
-      return { delayHours: Math.round(delayHours), sentTime, receivedTime };
+      // Round up so a flagged delay never reads as "24h"
+      return { delayHours: Math.ceil(delayHours), sentTime, receivedTime };
     }
     return null;
   }
@@ -745,6 +746,11 @@
         pills.timestamp.title = `Delivered ${timestampAnomaly.delayHours}h after its Date header (possible delayed delivery or replay). `
           + `Sent: ${timestampAnomaly.sentTime.toLocaleString()} | Received: ${timestampAnomaly.receivedTime.toLocaleString()}`;
         pills.timestamp.style.display = '';
+      }
+      if (timestampAnomaly && bannerState) {
+        // A replayed DKIM-signed email can still pass auth: never ask for a review on it
+        bannerState.delayed = true;
+        noteReviewWarning();
       }
 
       if (!authResults) {
@@ -1280,7 +1286,8 @@
     const auth = verdicts && verdicts.auth;
     const ai = verdicts && verdicts.ai;
     const shownThisTab = !!(session && session.shownThisTab);
-    const warning = auth === 'caution' || auth === 'dangerous' || ai === 'Caution' || ai === 'Reject';
+    const delayed = !!(verdicts && verdicts.delayed);
+    const warning = auth === 'caution' || auth === 'dangerous' || ai === 'Caution' || ai === 'Reject' || delayed;
     if (warning) return { shownThisTab: shownThisTab, storage: null, removeRow: true };
     return { shownThisTab: shownThisTab, storage: null, removeRow: false };
   }
@@ -1293,6 +1300,7 @@
     const DAY = 86400000;
     if (!state || !verdicts) return 'missing-state';
     if (verdicts.auth === 'caution' || verdicts.auth === 'dangerous') return 'warning';
+    if (verdicts.delayed) return 'warning';
     if (verdicts.auth !== 'trusted') return 'auth-pending';
     if (verdicts.aiDone !== true) return 'ai-pending';
     if (verdicts.ai === 'Caution' || verdicts.ai === 'Reject') return 'warning';
@@ -1441,13 +1449,19 @@
     else banner.appendChild(row);
   }
 
-  function syncReviewPrompt(banner, bannerState) {
-    if (!banner || !banner.isConnected) return;
-    const verdicts = {
+  /** Verdict inputs for the review prompt; delayed is a DELAYED (timestamp anomaly) warning. */
+  function reviewVerdicts(bannerState) {
+    return {
       auth: bannerState.authVerdict,
       ai: bannerState.aiVerdict,
       aiDone: bannerState.aiDone,
+      delayed: !!bannerState.delayed,
     };
+  }
+
+  function syncReviewPrompt(banner, bannerState) {
+    if (!banner || !banner.isConnected) return;
+    const verdicts = reviewVerdicts(bannerState);
     const effect = reviewPromptWarningEffect(
       { shownThisTab: reviewPromptShownThisTab },
       verdicts
@@ -1480,7 +1494,7 @@
       if (!banner.isConnected) return;
       const again = reviewPromptWarningEffect(
         { shownThisTab: reviewPromptShownThisTab },
-        { auth: bannerState.authVerdict, ai: bannerState.aiVerdict, aiDone: bannerState.aiDone }
+        reviewVerdicts(bannerState)
       );
       if (again.removeRow) {
         const existing = banner.querySelector('.gsi-review-prompt');
@@ -1491,11 +1505,7 @@
       }
       if (banner.querySelector('.gsi-review-prompt')) return;
       const state = Object.assign({}, rs, { shownThisTab: reviewPromptShownThisTab });
-      const reason = reviewPromptSkipReason(state, Date.now(), {
-        auth: bannerState.authVerdict,
-        ai: bannerState.aiVerdict,
-        aiDone: bannerState.aiDone,
-      });
+      const reason = reviewPromptSkipReason(state, Date.now(), reviewVerdicts(bannerState));
       if (reason) {
         logReviewSkip(reason);
         return;
@@ -1524,7 +1534,7 @@
     // authVerdict stays null until the final verdict (trusted/caution/dangerous).
     // aiDone stays false until analysis finishes, fails, or on-device AI is unavailable.
     // aiVerdict stays null unless Gemini Nano returns Ok, Caution, or Reject.
-    const bannerState = { resolvedLogoSource: null, authVerdict: null, aiVerdict: null, aiDone: false };
+    const bannerState = { resolvedLogoSource: null, authVerdict: null, aiVerdict: null, aiDone: false, delayed: false };
     bannerState.onVerdict = () => syncReviewPrompt(banner, bannerState);
 
     // Logo source text element (in details panel, created later but referenced in callback)

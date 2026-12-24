@@ -69,6 +69,8 @@ console.log('detectTimestampAnomaly');
   assert('returns sent/received times', late && late.sentTime.toISOString() === '2026-12-21T10:00:00.000Z' && late.receivedTime.toISOString() === '2026-12-23T12:00:00.000Z');
 
   assert('23h delay not flagged', detectTimestampAnomaly(date, ['x; Tue, 22 Dec 2026 09:00:00 +0000']) === null);
+  const justOver = detectTimestampAnomaly(date, ['x; Tue, 22 Dec 2026 10:10:00 +0000']);
+  assert('24h10m flagged and reported as 25h (rounded up, never "24h")', justOver && justOver.delayHours === 25, justOver);
   assert('exactly 24h not flagged', detectTimestampAnomaly(date, ['x; Tue, 22 Dec 2026 10:00:00 +0000']) === null);
   assert('negative delay (clock skew) not flagged', detectTimestampAnomaly(date, ['x; Sat, 19 Dec 2026 10:00:00 +0000']) === null);
   assert('uses last ";" in Received', detectTimestampAnomaly(date, ['from a (b; c) by d; Wed, 23 Dec 2026 12:00:00 +0000'])?.delayHours === 50);
@@ -120,8 +122,60 @@ console.log('extractRawHeaderBlock (HTML Show original)');
 
 console.log('formatDelay');
 assert('hours under 48', formatDelay(30) === '30h', formatDelay(30));
+assert('47h stays hours', formatDelay(47) === '47h', formatDelay(47));
+assert('48h switches to days', formatDelay(48) === '2d', formatDelay(48));
 assert('days at 48+', formatDelay(50) === '2d', formatDelay(50));
 assert('rounds days', formatDelay(24 * 9 + 13) === '10d', formatDelay(24 * 9 + 13));
 
-console.log(`\n${passed} passed, ${failed} failed`);
-if (failed > 0) process.exit(1);
+console.log('extractRawHeaderBlock decoder and line endings');
+{
+  assert('hex, uppercase hex, out-of-range, unknown and uppercase named entities',
+    extractRawHeaderBlock('<pre>X: &#x26;&#X3c;&#x110000;&foo;&AMP;</pre>') === 'X: &<&#x110000;&foo;&',
+    extractRawHeaderBlock('<pre>X: &#x26;&#X3c;&#x110000;&foo;&AMP;</pre>'));
+  const crlf = extractRawHeaderBlock('<pre>\n  Received: a; b\r\nDate: c\r\n\r\nbody</pre>');
+  assert('CRLF blank line ends the block; leading whitespace stripped', crlf === 'Received: a; b\r\nDate: c', crlf);
+  const headersOnly = extractRawHeaderBlock('<pre>Received: a; b\nDate: c</pre>');
+  assert('no blank line: whole pre is the header block', headersOnly === 'Received: a; b\nDate: c', headersOnly);
+}
+
+// Drive the real gsi-fetch-headers handler in page-fetch.js (MAIN world) with a
+// stubbed window and fetch, and check it attaches rawHeaderBlock on the HTML path.
+async function runPageFetchHandler(html) {
+  const vm = require('vm');
+  const listeners = [];
+  const posted = [];
+  const win = {
+    location: { origin: 'https://mail.google.com', pathname: '/mail/u/0/' },
+    addEventListener: (type, fn) => { if (type === 'message') listeners.push(fn); },
+    postMessage: (msg) => posted.push(msg),
+  };
+  win.window = win;
+  const ctx = vm.createContext({
+    window: win, document: { querySelector: () => null }, console, URL, setTimeout, clearTimeout,
+    fetch: async () => ({ ok: true, text: async () => html }),
+  });
+  vm.runInContext(pfSrc, ctx);
+  for (const listener of listeners) {
+    await listener({ source: win, data: { type: 'gsi-fetch-headers', messageId: 'abc', requestId: 7 } });
+  }
+  return posted.find(m => m.type === 'gsi-headers-result' && m.requestId === 7);
+}
+
+(async () => {
+  console.log('page-fetch gsi-fetch-headers handler (HTML path)');
+  const page = '<html><table><tr><td>SPF:</td><td>PASS</td></tr></table>'
+    + '<pre id="raw_message_text">Received: by mx.google.com; Wed, 23 Dec 2026 12:00:00 +0000\n'
+    + 'Date: Mon, 21 Dec 2026 10:00:00 +0000\n\nbody</pre></html>';
+  const msg = await runPageFetchHandler(page);
+  const block = msg && msg.authData && msg.authData.rawHeaderBlock;
+  assert('handler posts authData.rawHeaderBlock from the raw-message <pre>',
+    block === 'Received: by mx.google.com; Wed, 23 Dec 2026 12:00:00 +0000\nDate: Mon, 21 Dec 2026 10:00:00 +0000', msg);
+  const ts = getTimestampHeaders({ authData: msg && msg.authData });
+  assert('posted block feeds detection end to end (50h)', detectTimestampAnomaly(ts.dates, ts.received)?.delayHours === 50);
+
+  const noPre = await runPageFetchHandler('<html><td>SPF:</td><td>PASS</td></html>');
+  assert('no <pre>: no rawHeaderBlock attached', noPre && noPre.authData && !('rawHeaderBlock' in noPre.authData), noPre);
+
+  console.log(`\n${passed} passed, ${failed} failed`);
+  if (failed > 0) process.exit(1);
+})();

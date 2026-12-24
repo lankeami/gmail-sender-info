@@ -78,6 +78,11 @@ console.log('trusted vs warning vs loading');
 check('trusted auth, AI settled with no verdict: show', show() === true);
 check('trusted auth, AI Ok: show', show(null, { ai: 'Ok' }) === true);
 check('auth caution: hide', show(null, { auth: 'caution' }) === false);
+check('trusted auth but DELAYED (timestamp anomaly): hide', show(null, { delayed: true }) === false);
+check('DELAYED skip reason is warning',
+  reviewPromptSkipReason(eligible(), now, { auth: 'trusted', ai: null, aiDone: true, delayed: true }) === 'warning');
+check('DELAYED removes a visible row',
+  reviewPromptWarningEffect({ shownThisTab: true }, { auth: 'trusted', ai: null, aiDone: true, delayed: true }).removeRow === true);
 check('auth dangerous: hide', show(null, { auth: 'dangerous' }) === false);
 check('auth still loading: hide', show(null, { auth: null }) === false);
 check('auth loading string: hide', show(null, { auth: 'loading' }) === false);
@@ -258,6 +263,10 @@ console.log('shipped copy');
   check('prompt follow-up sentence', content.includes("If it's helped, a quick rating helps other people find it."));
   check('old long lead is gone', !content.includes('Gmail Sender Info has checked '));
   check('sync uses the warning effect', content.includes('reviewPromptWarningEffect('));
+  check('DELAYED email marks bannerState.delayed and notes a warning',
+    /bannerState\.delayed = true;\s*noteReviewWarning\(\);/.test(content));
+  check('every review verdict object carries delayed', (content.match(/delayed: !!bannerState\.delayed/g) || []).length >= 1
+    && !/\{ auth: bannerState\.authVerdict, ai: bannerState\.aiVerdict, aiDone: bannerState\.aiDone \}/.test(content));
   check('AI result uses settlement', content.includes('reviewAiResultSettlement('));
   check('unavailable AI uses settlement', content.includes('reviewAiAvailabilitySettlement('));
   check('one review debug line', (content.match(/console\.debug\('\[GSI review\] '/g) || []).length === 1);
