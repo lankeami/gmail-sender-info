@@ -27,6 +27,8 @@ const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'content.js'), 'ut
 const names = ['extractRawHeaderLines', 'parseHeaderDate', 'getTimestampHeaders', 'detectTimestampAnomaly', 'formatDelay'];
 const fns = new Function(names.map(n => extractFunction(src, n)).join('\n') + `\nreturn { ${names.join(', ')} };`)();
 const { getTimestampHeaders, detectTimestampAnomaly, parseHeaderDate, formatDelay } = fns;
+const pfSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'page-fetch.js'), 'utf8');
+const extractRawHeaderBlock = new Function(extractFunction(pfSrc, 'extractRawHeaderBlock') + '\nreturn extractRawHeaderBlock;')();
 
 let passed = 0;
 let failed = 0;
@@ -51,12 +53,12 @@ assert('empty → null', parseHeaderDate('') === null && parseHeaderDate(undefin
 console.log('getTimestampHeaders');
 {
   const h = getTimestampHeaders({ headers: rawHeaders('Mon, 21 Dec 2026 10:00:00 +0000', ['Wed, 23 Dec 2026 12:00:00 +0000', 'Wed, 23 Dec 2026 11:59:00 +0000']) });
-  assert('raw path: date value', h.date === 'Mon, 21 Dec 2026 10:00:00 +0000', h);
+  assert('raw path: date values', h.dates.length === 1 && h.dates[0] === 'Mon, 21 Dec 2026 10:00:00 +0000', h);
   assert('raw path: topmost Received first', h.received.length === 2 && h.received[0].endsWith('Wed, 23 Dec 2026 12:00:00 +0000'), h);
-  const html = getTimestampHeaders({ authData: { dateHeader: 'X', receivedHeaders: ['a; Y'] } });
-  assert('HTML path: uses authData fields', html.date === 'X' && html.received[0] === 'a; Y', html);
+  const html = getTimestampHeaders({ authData: { rawHeaderBlock: 'received: a;\n  Y\nDATE: X' } });
+  assert('HTML path: parses rawHeaderBlock case-insensitively, unfolds', html.dates[0] === 'X' && html.received[0] === 'a; Y', html);
   const none = getTimestampHeaders({ authData: {} });
-  assert('HTML path without fields: empty', none.date === null && none.received.length === 0, none);
+  assert('HTML path without block: empty', none.dates.length === 0 && none.received.length === 0, none);
 }
 
 console.log('detectTimestampAnomaly');
@@ -73,12 +75,47 @@ console.log('detectTimestampAnomaly');
   assert('timezone-aware comparison', detectTimestampAnomaly('Mon, 21 Dec 2026 10:00:00 -0800', ['x; Tue, 22 Dec 2026 17:00:00 +0000']) === null);
   assert('topmost Received is used', detectTimestampAnomaly(date, ['x; Mon, 21 Dec 2026 10:05:00 +0000', 'y; Wed, 23 Dec 2026 12:00:00 +0000']) === null);
   assert('missing Date → null', detectTimestampAnomaly(null, ['x; Wed, 23 Dec 2026 12:00:00 +0000']) === null);
+  assert('empty Date list → null', detectTimestampAnomaly([], ['x; Wed, 23 Dec 2026 12:00:00 +0000']) === null);
+  assert('duplicate Date: prepended recent Date cannot mask old one',
+    detectTimestampAnomaly(['Wed, 23 Dec 2026 11:00:00 +0000', date], ['x; Wed, 23 Dec 2026 12:00:00 +0000'])?.delayHours === 50);
+  assert('duplicate Date: garbage extra Date ignored',
+    detectTimestampAnomaly(['garbage', date], ['x; Wed, 23 Dec 2026 12:00:00 +0000'])?.delayHours === 50);
   assert('no Received → null', detectTimestampAnomaly(date, []) === null);
   assert('Received without date → null', detectTimestampAnomaly(date, ['from a by b']) === null);
   assert('unparseable Date → null', detectTimestampAnomaly('garbage', ['x; Wed, 23 Dec 2026 12:00:00 +0000']) === null);
 
   const h = getTimestampHeaders({ headers: rawHeaders(date, ['Wed, 23 Dec 2026 12:00:00 +0000']) });
-  assert('end-to-end from raw headers', detectTimestampAnomaly(h.date, h.received)?.delayHours === 50);
+  assert('end-to-end from raw headers', detectTimestampAnomaly(h.dates, h.received)?.delayHours === 50);
+}
+
+console.log('extractRawHeaderBlock (HTML Show original)');
+{
+  const page = [
+    '<html><body><table>',
+    // Attacker-controlled Subject in the summary table, double-encoded newline
+    '<tr><td>Subject:</td><td>hi&amp;#10;Received: x; Mon, 21 Dec 2026 10:01:00 +0000</td></tr>',
+    '</table>',
+    '<pre class="raw_message_text" id="raw_message_text">Delivered-To: me@example.com',
+    'Received: by 2002:a05:6a10 with SMTP id q;',
+    '        Wed, 23 Dec 2026 12:00:00 +0000',
+    'Subject: =?UTF-8?Q?a=26b?= &amp;#10;Date: Wed, 23 Dec 2026 11:59:00 +0000',
+    'Date: Mon, 21 Dec 2026 10:00:00 +0000',
+    'From: &lt;a@example.com&gt;',
+    '',
+    'Body text',
+    'Received: y; Mon, 21 Dec 2026 10:02:00 +0000',
+    'Date: Mon, 21 Dec 2026 10:03:00 +0000',
+    '</pre></body></html>',
+  ].join('\n');
+  const block = extractRawHeaderBlock(page);
+  assert('reads only the raw-message <pre> header block', block && block.startsWith('Delivered-To:') && !block.includes('Body text'), block);
+  assert('decodes entities once (&amp;#10; stays literal)', block.includes('&#10;Date:') && block.includes('From: <a@example.com>'), block);
+  const ts = getTimestampHeaders({ authData: { rawHeaderBlock: block } });
+  assert('summary-table/body injection ignored', ts.received.length === 1 && ts.dates.length === 1, ts);
+  assert('end-to-end from HTML page flags 50h', detectTimestampAnomaly(ts.dates, ts.received)?.delayHours === 50);
+  assert('no <pre> → null', extractRawHeaderBlock('<html>Received: x; Mon</html>') === null);
+  const fallback = extractRawHeaderBlock('<pre>short</pre><pre>Received: a; b\nDate: c\n\nbody</pre>');
+  assert('falls back to longest <pre>', fallback === 'Received: a; b\nDate: c', fallback);
 }
 
 console.log('formatDelay');

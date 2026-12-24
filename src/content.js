@@ -505,34 +505,35 @@
   }
 
   /**
-   * Collect the Date value and Received header values from a fetchEmailHeaders()
-   * result. Raw path parses result.headers; HTML path uses authData fields set by
-   * page-fetch.js. Received values are ordered topmost (most recent hop) first.
+   * Collect all Date values and Received values from a fetchEmailHeaders()
+   * result. Both paths go through extractRawHeaderLines: result.headers on the
+   * raw path, authData.rawHeaderBlock (raw-message header block from
+   * page-fetch.js) on the HTML path. Received values are topmost hop first.
    */
   function getTimestampHeaders(result) {
-    if (result && result.headers) {
-      const raw = extractRawHeaderLines(result.headers, ['Date', 'Received']);
-      const valueOf = (line) => line.substring(line.indexOf(':') + 1).trim();
-      return {
-        date: raw['Date'] ? valueOf(raw['Date'][0]) : null,
-        received: (raw['Received'] || []).map(valueOf),
-      };
-    }
-    const authData = (result && result.authData) || {};
+    const block = (result && result.headers) || (result && result.authData && result.authData.rawHeaderBlock);
+    if (!block) return { dates: [], received: [] };
+    const raw = extractRawHeaderLines(block, ['Date', 'Received']);
+    const valueOf = (line) => line.substring(line.indexOf(':') + 1).trim();
     return {
-      date: authData.dateHeader || null,
-      received: Array.isArray(authData.receivedHeaders) ? authData.receivedHeaders : [],
+      dates: (raw['Date'] || []).map(valueOf),
+      received: (raw['Received'] || []).map(valueOf),
     };
   }
 
   /**
    * Flag delayed delivery / replay: compares the Date header (sent time) with the
-   * timestamp on the topmost Received header (final delivery hop). Returns
+   * timestamp on the topmost Received header (final delivery hop). If several
+   * Date headers exist, the oldest parseable one is used, so a prepended
+   * unsigned Date cannot mask a replayed DKIM-signed one. Returns
    * { delayHours, sentTime, receivedTime } when the delay exceeds 24h, else null.
    */
-  function detectTimestampAnomaly(dateValue, receivedValues) {
-    const sentTime = parseHeaderDate(dateValue);
-    if (!sentTime || !receivedValues || receivedValues.length === 0) return null;
+  function detectTimestampAnomaly(dateValues, receivedValues) {
+    const candidates = (Array.isArray(dateValues) ? dateValues : [dateValues])
+      .map(parseHeaderDate)
+      .filter(Boolean);
+    if (candidates.length === 0 || !receivedValues || receivedValues.length === 0) return null;
+    const sentTime = candidates.reduce((a, b) => (b < a ? b : a));
     const lastReceived = receivedValues[0];
     const semi = lastReceived.lastIndexOf(';');
     if (semi === -1) return null;
@@ -729,7 +730,7 @@
           return;
         }
         const ts = getTimestampHeaders(result);
-        timestampAnomaly = detectTimestampAnomaly(ts.date, ts.received);
+        timestampAnomaly = detectTimestampAnomaly(ts.dates, ts.received);
         authResults = result.authData || parseAuthResults(result.headers);
         if (authResults) {
           authResults.timestampAnomaly = timestampAnomaly;
@@ -2248,11 +2249,11 @@
       // Timestamp anomaly diagnostics: exact sent/received times for transparency
       {
         const ts = getTimestampHeaders(result);
-        const anomaly = detectTimestampAnomaly(ts.date, ts.received);
+        const anomaly = detectTimestampAnomaly(ts.dates, ts.received);
         const topReceived = ts.received[0] || '';
         const semi = topReceived.lastIndexOf(';');
         debugLines.push('--- Timestamps ---');
-        debugLines.push(`Date (sent): ${ts.date || '(not found)'}`);
+        debugLines.push(`Date (sent): ${ts.dates.length ? ts.dates.join(' | ') : '(not found)'}`);
         debugLines.push(`Received (last hop): ${semi !== -1 ? topReceived.substring(semi + 1).trim() : '(not found)'}`);
         debugLines.push(`Delayed >24h: ${anomaly ? `YES — ${anomaly.delayHours}h` : 'no'}`);
       }
