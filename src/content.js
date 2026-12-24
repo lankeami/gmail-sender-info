@@ -493,6 +493,64 @@
     return result;
   }
 
+  // --- Header timestamp anomaly detection ---
+
+  /** Parse an RFC 5322 date-time (trailing "(PST)"-style comments allowed). Returns Date or null. */
+  function parseHeaderDate(value) {
+    if (!value) return null;
+    const cleaned = String(value).replace(/\([^)]*\)\s*$/, '').trim();
+    if (!cleaned) return null;
+    const date = new Date(cleaned);
+    return isNaN(date.getTime()) ? null : date;
+  }
+
+  /**
+   * Collect the Date value and Received header values from a fetchEmailHeaders()
+   * result. Raw path parses result.headers; HTML path uses authData fields set by
+   * page-fetch.js. Received values are ordered topmost (most recent hop) first.
+   */
+  function getTimestampHeaders(result) {
+    if (result && result.headers) {
+      const raw = extractRawHeaderLines(result.headers, ['Date', 'Received']);
+      const valueOf = (line) => line.substring(line.indexOf(':') + 1).trim();
+      return {
+        date: raw['Date'] ? valueOf(raw['Date'][0]) : null,
+        received: (raw['Received'] || []).map(valueOf),
+      };
+    }
+    const authData = (result && result.authData) || {};
+    return {
+      date: authData.dateHeader || null,
+      received: Array.isArray(authData.receivedHeaders) ? authData.receivedHeaders : [],
+    };
+  }
+
+  /**
+   * Flag delayed delivery / replay: compares the Date header (sent time) with the
+   * timestamp on the topmost Received header (final delivery hop). Returns
+   * { delayHours, sentTime, receivedTime } when the delay exceeds 24h, else null.
+   */
+  function detectTimestampAnomaly(dateValue, receivedValues) {
+    const sentTime = parseHeaderDate(dateValue);
+    if (!sentTime || !receivedValues || receivedValues.length === 0) return null;
+    const lastReceived = receivedValues[0];
+    const semi = lastReceived.lastIndexOf(';');
+    if (semi === -1) return null;
+    const receivedTime = parseHeaderDate(lastReceived.substring(semi + 1));
+    if (!receivedTime) return null;
+    const delayHours = (receivedTime - sentTime) / (1000 * 60 * 60);
+    const thresholdHours = 24; // tolerates moderation queues and scheduled sends
+    if (delayHours > thresholdHours) {
+      return { delayHours: Math.round(delayHours), sentTime, receivedTime };
+    }
+    return null;
+  }
+
+  /** Compact delay label for the pill: "30h" under two days, otherwise "3d". */
+  function formatDelay(delayHours) {
+    return delayHours < 48 ? `${delayHours}h` : `${Math.round(delayHours / 24)}d`;
+  }
+
   // --- Root domain extraction (mirrors background.js) ---
 
   const MULTI_PART_TLDS = new Set([
@@ -663,14 +721,27 @@
 
       const { id: messageId } = msgResult;
       let authResults = securityCache.get(messageId);
+      let timestampAnomaly = authResults ? authResults.timestampAnomaly : null;
       if (!authResults) {
         const result = await fetchEmailHeaders(messageId);
         if (result.error) {
           finish('caution');
           return;
         }
+        const ts = getTimestampHeaders(result);
+        timestampAnomaly = detectTimestampAnomaly(ts.date, ts.received);
         authResults = result.authData || parseAuthResults(result.headers);
-        if (authResults) securityCache.set(messageId, authResults);
+        if (authResults) {
+          authResults.timestampAnomaly = timestampAnomaly;
+          securityCache.set(messageId, authResults);
+        }
+      }
+
+      if (timestampAnomaly && pills.timestamp) {
+        pills.timestamp.textContent = `DELAYED ${formatDelay(timestampAnomaly.delayHours)}`;
+        pills.timestamp.title = `Delivered ${timestampAnomaly.delayHours}h after its Date header (possible delayed delivery or replay). `
+          + `Sent: ${timestampAnomaly.sentTime.toLocaleString()} | Received: ${timestampAnomaly.receivedTime.toLocaleString()}`;
+        pills.timestamp.style.display = '';
       }
 
       if (!authResults) {
@@ -1594,6 +1665,13 @@
     replyToPill.style.display = 'none';
     stripRow.appendChild(replyToPill);
 
+    const timestampPill = document.createElement('span');
+    timestampPill.classList.add('gsi-pill', 'gsi-pill-warn');
+    timestampPill.textContent = 'DELAYED';
+    timestampPill.title = 'Delivered more than 24 hours after its Date header';
+    timestampPill.style.display = 'none';
+    stripRow.appendChild(timestampPill);
+
     // Spacer
     const spacer = document.createElement('div');
     spacer.style.flex = '1';
@@ -1724,7 +1802,7 @@
     subjectEl.parentElement.insertBefore(banner, subjectEl);
 
     createSecuritySection(
-      { spf: spfPill, dkim: dkimPill, dmarc: dmarcPill, verdict: verdictPill },
+      { spf: spfPill, dkim: dkimPill, dmarc: dmarcPill, verdict: verdictPill, timestamp: timestampPill },
       geminiIcon,
       info,
       envelopeEmail,
@@ -2165,6 +2243,18 @@
         debugLines.push(`Cc: ${(rh?.cc || '(none)').substring(0, 300)}`);
         if (rh?.bcc) debugLines.push(`Bcc: ${rh.bcc.substring(0, 300)}`);
         debugLines.push(`status: ${bccSt || '(null)'}`);
+      }
+
+      // Timestamp anomaly diagnostics: exact sent/received times for transparency
+      {
+        const ts = getTimestampHeaders(result);
+        const anomaly = detectTimestampAnomaly(ts.date, ts.received);
+        const topReceived = ts.received[0] || '';
+        const semi = topReceived.lastIndexOf(';');
+        debugLines.push('--- Timestamps ---');
+        debugLines.push(`Date (sent): ${ts.date || '(not found)'}`);
+        debugLines.push(`Received (last hop): ${semi !== -1 ? topReceived.substring(semi + 1).trim() : '(not found)'}`);
+        debugLines.push(`Delayed >24h: ${anomaly ? `YES — ${anomaly.delayHours}h` : 'no'}`);
       }
 
       // Profile image diagnostics

@@ -97,6 +97,8 @@ Each check is displayed with a pass/fail/neutral badge in the banner's details a
 
 **Gateway SPF:** Some emails pass through Google Workspace relay allow-lists, which produce a `gateway.spf=pass` result instead of a standard `spf=pass`. The extension distinguishes these: gateway SPF is displayed as a neutral SPF pill with an explanatory tooltip and is not treated as a genuine SPF pass for trust evaluation.
 
+**Header timestamp anomaly:** The same fetched headers are used to compare the `Date` header (when the sender says it was written) with the timestamp on the topmost `Received` header (final delivery hop). If delivery happened **more than 24 hours** after the `Date`, an orange `DELAYED` pill (e.g. `DELAYED 3d`) appears in the banner. This catches delayed-delivery campaigns and replays of old messages. The 24-hour threshold tolerates normal delays such as mailing-list moderation queues and scheduled sends. Negative delays (clock skew) are ignored. The pill tooltip and the Debug section show the exact sent and received times. This is a warning only and does not change the SPF/DKIM/DMARC verdict. No new permissions or network requests are involved.
+
 ### 3. Mailing List / Google Groups Resolution
 
 When an email arrives via a Google Groups address or mailing list, Gmail's DOM shows the **group address** as the sender. The extension detects the real sender using the `X-Original-Sender` header:

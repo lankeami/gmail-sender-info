@@ -125,6 +125,16 @@ window.addEventListener('message', async (event) => {
         authData.isMailingList = true;
       }
 
+      // Date + Received (topmost first) for timestamp anomaly detection.
+      // Anchored to line starts so body text like "Due Date:" is not matched;
+      // Received continuation lines are the indented lines that follow.
+      const dateMatch = stripped.match(/(?:^|\n)[ \t]*Date:[ \t]*([^\n]+)/);
+      if (dateMatch) authData.dateHeader = dateMatch[1].trim();
+      const receivedMatches = [...stripped.matchAll(/(?:^|\n)[ \t]*Received:([^\n]*(?:\n[ \t]+[^\n]*)*)/g)];
+      if (receivedMatches.length > 0) {
+        authData.receivedHeaders = receivedMatches.map(m => m[1].replace(/\s+/g, ' ').trim());
+      }
+
       // Extract raw header lines from the stripped HTML text
       // The full email headers are embedded in the HTML page
       const headerNames = ['Authentication-Results', 'Received-SPF', 'DKIM-Signature', 'ARC-Authentication-Results', 'Reply-To'];
