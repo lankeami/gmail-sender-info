@@ -2,6 +2,8 @@
 
 ## 2026-12-24
 
+- [8b8affe](https://github.com/lankeami/gmail-sender-info/commit/8b8affed7882013ded1d3ab9453756e09470ba2f) Address review: DELAYED blocks the review prompt, round delay up, test wiring (#21)
+  - A DELAYED email counts as a warning for the review prompt (removes a visible row, sets gsi_warned_at). A replayed DKIM-signed email can pass auth, so the "Rate it" ask must not appear next to the DELAYED pill. - Round the reported delay up so a flagged email never reads "24h". - Tests: banner wiring under jsdom (pill text/tooltip, Trusted verdict kept, prompt blocked, cache reuse, rawHeaderBlock not retained, 1h negative), the real page-fetch handler attaching rawHeaderBlock (vm), entity-decoder branches, CRLF/no-blank-line blocks, 24h/48h boundaries.
 - [4031cf6](https://github.com/lankeami/gmail-sender-info/commit/4031cf617bafbe778141b4ab4ebfd5f14fe2e803) Don't keep raw header text in the security cache (#21)
 - [57b4f45](https://github.com/lankeami/gmail-sender-info/commit/57b4f456956507b29cc9be1fba9c6dce4fb57e2b) Harden timestamp anomaly parsing against header injection (#21)
   - HTML "Show original" path: read Date/Received only from the raw-message <pre> header block, decoding entities once, instead of regexing the whole tag-stripped page (summary table and body were attacker-reachable, and double entity decoding let "&amp;#10;" become a newline). - Both paths now share extractRawHeaderLines (case-insensitive, unfolded). - Use the oldest of multiple Date headers so a prepended unsigned Date cannot mask a replayed DKIM-signed one.
