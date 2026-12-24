@@ -734,6 +734,8 @@
         authResults = result.authData || parseAuthResults(result.headers);
         if (authResults) {
           authResults.timestampAnomaly = timestampAnomaly;
+          // Keep only computed results in memory, never the raw header text
+          delete authResults.rawHeaderBlock;
           securityCache.set(messageId, authResults);
         }
       }
