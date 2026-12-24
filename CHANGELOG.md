@@ -1,8 +1,12 @@
 # Changelog
 
+## 2026-12-24
+
+- [c1ae225](https://github.com/lankeami/gmail-sender-info/commit/c1ae2254b151588e6d32b6e2a275bff700b23ba6) Flag delayed delivery from Date vs Received headers (#21)
+  Compare the Date header with the timestamp on the topmost Received header and show an orange DELAYED pill when delivery lagged by more than 24 hours (delayed-delivery and replay patterns). Works on both the raw and HTML "Show original" header paths, runs in createSecuritySection so it is not gated on on-device AI, and shows the exact sent/received times in the tooltip and Debug section.
+
 ## Unreleased
 
-- Flag delayed delivery: an orange `DELAYED` pill (e.g. `DELAYED 3d`) appears when the last `Received` hop is more than 24 hours after the `Date` header, a sign of delayed-delivery or replayed mail. Exact sent/received times are in the tooltip and the Debug section. Works on both the raw and HTML "Show original" header paths and does not depend on on-device AI (#21).
 - Replace the in-email review nag with one calm prompt. It shows only when that email's final auth verdict is Trusted and on-device AI has finished without Caution or Reject (a failed or unavailable AI check does not block), after 7 days and 20 opened emails, and only once a warning has been shown or 30 days have passed with none. The ask waits until AI is done, so it does not appear and then vanish. Seeing it once consumes that Gmail tab. A warning removes the row if it is up and does not change that, and it does not snooze. A warning before the prompt has been shown leaves the tab free to ask on the next Trusted email. Rate it opens the Chrome Web Store reviews page and never asks again. Not now waits 30 days; a second Not now, or Report a problem, never asks again. The row is one full-width line: "Checked {count} emails for you." on the left, buttons on the right.
 - Chrome Web Store summary in `manifest.json` is now the approved 129-character description. The version is unchanged.
 
