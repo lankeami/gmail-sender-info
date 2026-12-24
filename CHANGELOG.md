@@ -2,6 +2,8 @@
 
 ## 2026-12-24
 
+- [57b4f45](https://github.com/lankeami/gmail-sender-info/commit/57b4f456956507b29cc9be1fba9c6dce4fb57e2b) Harden timestamp anomaly parsing against header injection (#21)
+  - HTML "Show original" path: read Date/Received only from the raw-message <pre> header block, decoding entities once, instead of regexing the whole tag-stripped page (summary table and body were attacker-reachable, and double entity decoding let "&amp;#10;" become a newline). - Both paths now share extractRawHeaderLines (case-insensitive, unfolded). - Use the oldest of multiple Date headers so a prepended unsigned Date cannot mask a replayed DKIM-signed one.
 - [c1ae225](https://github.com/lankeami/gmail-sender-info/commit/c1ae2254b151588e6d32b6e2a275bff700b23ba6) Flag delayed delivery from Date vs Received headers (#21)
   Compare the Date header with the timestamp on the topmost Received header and show an orange DELAYED pill when delivery lagged by more than 24 hours (delayed-delivery and replay patterns). Works on both the raw and HTML "Show original" header paths, runs in createSecuritySection so it is not gated on on-device AI, and shows the exact sent/received times in the tooltip and Debug section.
 
