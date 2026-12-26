@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- [fdea2f8](https://github.com/lankeami/gmail-sender-info/commit/fdea2f80a9b1512c4940afbcc51b2583ab81679c) fix: extract recipient headers from raw header block only
+  Recipient headers (Reply-To, Delivered-To, X-Original-Sender, To, Cc, Bcc, mailing-list markers) were extracted from the full stripped HTML text of Gmail's "Show original" page. An attacker could inject fake header values via the summary-table Subject field or the message body.
 - [a45d980](https://github.com/lankeami/gmail-sender-info/commit/a45d980ddc944aeaa4a790489ba5aef918b9a433) Share timestamp analysis between pill and Debug; one threshold (#21)
   Review follow-ups: - analyzeTimestamps() is the single path for the DELAYED pill and the Debug section, so they can't disagree. Debug now shows every Date value, which oldest Date was used, and the last-hop receive time, even when nothing is flagged. - timestampDelayThresholdHours() replaces the three hardcoded copies of 24 (detection, pill title, Debug label).
 
