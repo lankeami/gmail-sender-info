@@ -259,6 +259,63 @@ function buildFakePage({
       auth && { bccHeader: auth.bccHeader });
   }
 
+  console.log('Header names inside the real Subject value (inside the <pre>)');
+  {
+    const page = buildFakePage({
+      realHeaders: [
+        'Delivered-To: real@example.com',
+        'From: sender@legit.com',
+        'To: real@example.com',
+        'Subject: Invoice Reply-To: evil@attacker.com Delivered-To: spoof@evil.com List-Id: <x.evil>',
+        'Date: Mon, 21 Dec 2026 10:00:00 +0000',
+      ].join('\n'),
+      bodyText: 'Body.',
+    });
+    const auth = (await runPageFetchHandler(page) || {}).authData || {};
+    assert('no replyTo from text inside Subject', !auth.replyTo, auth.replyTo);
+    assert('deliveredTo is the real header', auth.deliveredTo === 'real@example.com', auth.deliveredTo);
+    assert('no mailing list from text inside Subject', !auth.isMailingList, auth.isMailingList);
+    assert('rawHeaderLines has no Reply-To from Subject', !(auth.rawHeaderLines && auth.rawHeaderLines['Reply-To']),
+      auth.rawHeaderLines);
+  }
+
+  console.log('Folded Reply-To header');
+  {
+    const page = buildFakePage({
+      realHeaders: [
+        'Delivered-To: real@example.com',
+        'From: sender@legit.com',
+        'To: real@example.com',
+        'Reply-To: "Billing Team"',
+        '\t&lt;billing@attacker.test&gt;',
+        'Subject: Invoice',
+        'Date: Mon, 21 Dec 2026 10:00:00 +0000',
+      ].join('\n'),
+      bodyText: 'Body.',
+    });
+    const auth = (await runPageFetchHandler(page) || {}).authData || {};
+    assert('folded Reply-To is unfolded and captured',
+      typeof auth.replyTo === 'string' && auth.replyTo.includes('billing@attacker.test'), auth.replyTo);
+  }
+
+  console.log('Folded To header');
+  {
+    const page = buildFakePage({
+      realHeaders: [
+        'Delivered-To: real@example.com',
+        'From: sender@legit.com',
+        'To: a@legit.com,',
+        ' real@example.com',
+        'Subject: Hi',
+      ].join('\n'),
+      bodyText: 'Body.',
+    });
+    const auth = (await runPageFetchHandler(page) || {}).authData || {};
+    assert('folded To keeps both recipients',
+      typeof auth.toHeader === 'string' && auth.toHeader.includes('a@legit.com') && auth.toHeader.includes('real@example.com'),
+      auth.toHeader);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
 })();

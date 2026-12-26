@@ -116,7 +116,7 @@ The banner (`#gsi-banner`) is a compact horizontal strip with three sections sta
 
 **Warning pill states:** `.gsi-pill-warn` (orange). Shown conditionally for BCC recipient and empty body detection. `.gsi-pill-fail` (red) used for Reply-To mismatch.
 
-**BCC detection:** Compares user's email (from `Delivered-To` header) against `To` and `Cc` headers. If absent from both, user was BCC'd. On the HTML path, `To`, `Cc`, `Bcc`, and `Delivered-To` are extracted from the raw header block only (`rawHeaderBlock` in `authData`, built by `extractRawHeaderBlock()` in page-fetch.js), not from the full page text, so sender-controlled content (summary-table Subject, message body) cannot inject fake values. Detected via `parseRecipientHeaders()` / `detectBccStatus()` in content.js.
+**BCC detection:** Compares user's email (from `Delivered-To` header) against `To` and `Cc` headers. If absent from both, user was BCC'd. On the HTML path, `To`, `Cc`, `Bcc`, and `Delivered-To` are extracted from the raw header block only (`rawHeaderBlock` in `authData`, built by `extractRawHeaderBlock()` in page-fetch.js), not from the full page text, so sender-controlled content (summary-table Subject, message body) cannot inject fake values. The block is unfolded and header names match only at line start (first occurrence wins), mirroring `parseRecipientHeaders()`; with no block these fields stay unset. Tested by `tests/html-recipient-headers.js`. Detected via `parseRecipientHeaders()` / `detectBccStatus()` in content.js.
 
 **Empty body detection:** Flagged when `bodyText.trim().length < 10` in `extractEmailData()`.
 
