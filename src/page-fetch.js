@@ -132,41 +132,56 @@ window.addEventListener('message', async (event) => {
       const stripped = text.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(parseInt(n)));
       const authData = parseAuthResultsHtml(stripped);
 
-      const origSenderMatch = stripped.match(/X-Original-Sender[:\s]+([^\s<]+@[^\s>]+)/i);
-      if (origSenderMatch) authData.originalSender = origSenderMatch[1].toLowerCase().trim();
-
-      // Extract To, Cc, Bcc, Delivered-To, and mailing list headers for BCC detection
-      // Recipient lists can span multiple lines in the HTML source; capture
-      // continuation lines that don't start with a header name (Word:).
-      const hdrVal = '[^\\n]*(?:\\n(?![A-Za-z][\\w-]*\\s*:)[^\\n]*)*';
-      const toMatch = stripped.match(new RegExp('(?<![\\w-])To[:\\s]+(' + hdrVal + ')', 'i'));
-      if (toMatch) authData.toHeader = toMatch[1].replace(/\n/g, ' ').trim();
-      const ccMatch = stripped.match(new RegExp('(?<=\\s)Cc[:\\s]+(' + hdrVal + ')', 'i'));
-      if (ccMatch) authData.ccHeader = ccMatch[1].replace(/\n/g, ' ').trim();
-      const bccMatch = stripped.match(new RegExp('(?<=\\s)Bcc[:\\s]+(' + hdrVal + ')', 'i'));
-      if (bccMatch) authData.bccHeader = bccMatch[1].replace(/\n/g, ' ').trim();
-      const deliveredToMatch = stripped.match(/Delivered-To[:\s]+([^\s<]+@[^\s>]+)/i);
-      if (deliveredToMatch) authData.deliveredTo = deliveredToMatch[1].toLowerCase().trim();
-      const replyToMatch = stripped.match(/\bReply-To\s*:\s*([^\n]*@[^\n]*)/i);
-      if (replyToMatch) authData.replyTo = replyToMatch[1].trim();
-      if (/\b(List-Id|X-Google-Group-Id|Mailing-List)\s*:/i.test(stripped)) {
-        authData.isMailingList = true;
-      }
-
-      // Raw header block (from the raw-message <pre> only) for timestamp
-      // anomaly detection; content.js parses it with the same logic as the
-      // raw-headers path.
+      // Raw header block (from the raw-message <pre> only) — the single
+      // trusted source for recipient headers, mailing-list detection, and raw
+      // header lines. Extracting these from `stripped` (the full page text)
+      // would let an attacker inject fake headers via the summary-table
+      // Subject or the message body.
       const rawHeaderBlock = extractRawHeaderBlock(text);
       if (rawHeaderBlock) authData.rawHeaderBlock = rawHeaderBlock;
 
-      // Extract raw header lines from the stripped HTML text
-      // The full email headers are embedded in the HTML page
+      // Recipient/envelope headers come only from the raw header block, unfolded
+      // and matched at line start, the same way parseRecipientHeaders reads the
+      // raw path. No whole-page fallback: the summary table and body are
+      // sender-controlled, and a header name inside a Subject value must not match.
+      const headerLines = rawHeaderBlock
+        ? rawHeaderBlock.replace(/\r?\n[ \t]+/g, ' ').split(/\r?\n/)
+        : [];
+      const firstHeader = (name) => {
+        const prefix = name.toLowerCase() + ':';
+        const line = headerLines.find(l => l.toLowerCase().startsWith(prefix));
+        return line === undefined ? null : line.substring(prefix.length).trim();
+      };
+      const allHeaderLines = (name) => {
+        const prefix = name.toLowerCase() + ':';
+        return headerLines.filter(l => l.toLowerCase().startsWith(prefix)).map(l => l.replace(/\s+/g, ' ').trim());
+      };
+      const firstAddress = (value) => {
+        const m = value && value.match(/([^\s<>"]+@[^\s<>"]+)/);
+        return m ? m[1].toLowerCase() : null;
+      };
+
+      const originalSender = firstAddress(firstHeader('X-Original-Sender'));
+      if (originalSender) authData.originalSender = originalSender;
+      const toHeader = firstHeader('To');
+      if (toHeader) authData.toHeader = toHeader;
+      const ccHeader = firstHeader('Cc');
+      if (ccHeader) authData.ccHeader = ccHeader;
+      const bccHeader = firstHeader('Bcc');
+      if (bccHeader) authData.bccHeader = bccHeader;
+      const deliveredTo = firstAddress(firstHeader('Delivered-To'));
+      if (deliveredTo) authData.deliveredTo = deliveredTo;
+      const replyTo = firstHeader('Reply-To');
+      if (replyTo && replyTo.includes('@')) authData.replyTo = replyTo;
+      if (['List-Id', 'X-Google-Group-Id', 'Mailing-List'].some(n => firstHeader(n) !== null)) {
+        authData.isMailingList = true;
+      }
+
       const headerNames = ['Authentication-Results', 'Received-SPF', 'DKIM-Signature', 'ARC-Authentication-Results', 'Reply-To'];
       const rawHeaderLines = {};
       for (const name of headerNames) {
-        const re = new RegExp(name + '\\s*:[^\\n]+', 'gi');
-        const matches = stripped.match(re);
-        if (matches) rawHeaderLines[name] = matches.map(m => m.replace(/\s+/g, ' ').trim());
+        const matches = allHeaderLines(name);
+        if (matches.length) rawHeaderLines[name] = matches;
       }
       if (Object.keys(rawHeaderLines).length > 0) {
         authData.rawHeaderLines = rawHeaderLines;

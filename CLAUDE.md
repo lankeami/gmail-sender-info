@@ -11,6 +11,7 @@ gmail-sender-info/
 │   ├── content.js          # MutationObserver, tooltip, banner, logo fallback chain
 │   ├── background.js       # Service worker: BIMI DNS lookup, caching
 │   ├── page-fetch.js       # MAIN world: fetches raw headers, AI analysis (Gemini Nano)
+│   ├── security-cache.js   # Bounded in-memory cache (5 min TTL, 20 entries max) for auth results
 │   └── styles.css          # Styles for tooltip (#gsi-tooltip) and banner (#gsi-banner)
 ├── images/
 │   ├── icon.svg            # Source SVG for icon (512×512)
@@ -19,8 +20,11 @@ gmail-sender-info/
 │   ├── promo-large.png     # Chrome Web Store large/marquee promo tile (1400×560)
 │   └── caution.svg         # Amber warning triangle fallback
 ├── tests/
-│   ├── parse-auth-results.js # Auth-results parser assertions (node tests/parse-auth-results.js); extracts the parsers from src/ at runtime
-│   └── timestamp-anomaly.js  # Date vs Received delay detection assertions (node tests/timestamp-anomaly.js)
+│   ├── parse-auth-results.js    # Auth-results parser assertions (node tests/parse-auth-results.js); extracts the parsers from src/ at runtime
+│   ├── timestamp-anomaly.js     # Date vs Received delay detection assertions (node tests/timestamp-anomaly.js)
+│   ├── header-fetch-dedupe.js   # In-flight fetch sharing assertions (node tests/header-fetch-dedupe.js)
+│   ├── security-cache-expiry.js # Cache TTL and size-cap assertions (node tests/security-cache-expiry.js)
+│   └── html-recipient-headers.js # Header-block-only parsing assertions (node tests/html-recipient-headers.js)
 └── CLAUDE.md
 ```
 
@@ -112,11 +116,11 @@ The banner (`#gsi-banner`) is a compact horizontal strip with three sections sta
 
 **Warning pill states:** `.gsi-pill-warn` (orange). Shown conditionally for BCC recipient and empty body detection. `.gsi-pill-fail` (red) used for Reply-To mismatch.
 
-**BCC detection:** Compares user's email (from `Delivered-To` header) against `To` and `Cc` headers. If absent from both, user was BCC'd. Detected via `parseRecipientHeaders()` / `detectBccStatus()` in content.js.
+**BCC detection:** Compares user's email (from `Delivered-To` header) against `To` and `Cc` headers. If absent from both, user was BCC'd. On the HTML path, `To`, `Cc`, `Bcc`, and `Delivered-To` are extracted from the raw header block only (`rawHeaderBlock` in `authData`, built by `extractRawHeaderBlock()` in page-fetch.js), not from the full page text, so sender-controlled content (summary-table Subject, message body) cannot inject fake values. The block is unfolded and header names match only at line start (first occurrence wins), mirroring `parseRecipientHeaders()`; with no block these fields stay unset. Tested by `tests/html-recipient-headers.js`. Detected via `parseRecipientHeaders()` / `detectBccStatus()` in content.js.
 
 **Empty body detection:** Flagged when `bodyText.trim().length < 10` in `extractEmailData()`.
 
-**Reply-To mismatch detection:** Compares Reply-To header domain (root) against sender From domain (root). If different, shows red pill. Detected via `parseRecipientHeaders()` / `detectReplyToMismatch()` in content.js. Also fed to AI analysis as a high-severity signal.
+**Reply-To mismatch detection:** Compares Reply-To header domain (root) against sender From domain (root). If different, shows red pill. On the HTML path, the `Reply-To` header is extracted from the raw header block only (same `rawHeaderBlock` source as BCC detection), preventing injection from the summary table or body. Detected via `parseRecipientHeaders()` / `detectReplyToMismatch()` in content.js. Also fed to AI analysis as a high-severity signal.
 
 **Timestamp anomaly detection:** `getTimestampHeaders()` runs `extractRawHeaderLines()` over the raw headers, or on the HTML path over `authData.rawHeaderBlock`. page-fetch.js `extractRawHeaderBlock()` builds that block from the raw-message `<pre>` only (never the summary table or body), decodes entities once, and stops at the first blank line, so attacker text cannot inject headers. `detectTimestampAnomaly()` compares the **oldest** `Date` (a prepended unsigned `Date` cannot mask a replayed DKIM-signed one) with the timestamp after the last `;` of the topmost `Received` and flags delays >24h. The reported delay is rounded up, so a flagged email never reads "24h". When flagged, it sets `bannerState.delayed` and calls `noteReviewWarning()`, so the review prompt treats the email as a warning (`reviewVerdicts()` feeds `delayed` to `reviewPromptSkipReason` / `reviewPromptWarningEffect`). Runs in `createSecuritySection()` (not gated on AI) and is cached on the security cache entry as `timestampAnomaly`. Exact times go in the pill tooltip and the Debug section (`--- Timestamps ---`). Tested by `tests/timestamp-anomaly.js`.
 
