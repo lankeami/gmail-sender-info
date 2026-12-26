@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-26
+
+- [a45d980](https://github.com/lankeami/gmail-sender-info/commit/a45d980ddc944aeaa4a790489ba5aef918b9a433) Share timestamp analysis between pill and Debug; one threshold (#21)
+  Review follow-ups: - analyzeTimestamps() is the single path for the DELAYED pill and the Debug section, so they can't disagree. Debug now shows every Date value, which oldest Date was used, and the last-hop receive time, even when nothing is flagged. - timestampDelayThresholdHours() replaces the three hardcoded copies of 24 (detection, pill title, Debug label).
+
 ## 2026-12-24
 
 - [8b8affe](https://github.com/lankeami/gmail-sender-info/commit/8b8affed7882013ded1d3ab9453756e09470ba2f) Address review: DELAYED blocks the review prompt, round delay up, test wiring (#21)
