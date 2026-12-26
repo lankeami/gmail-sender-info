@@ -199,7 +199,7 @@
 
   // --- Email security header checks ---
 
-  const securityCache = new Map(); // messageId → authResults
+  const securityCache = new SecurityCache(); // messageId → authResults (5 min TTL, 20 max)
 
   function getAccountNumber() {
     const match = window.location.pathname.match(/\/mail\/u\/(\d+)/);
@@ -763,12 +763,16 @@
         }
         const ts = getTimestampHeaders(result);
         timestampAnomaly = detectTimestampAnomaly(ts.dates, ts.received);
-        authResults = result.authData || parseAuthResults(result.headers);
-        if (authResults) {
-          authResults.timestampAnomaly = timestampAnomaly;
-          // Keep only computed results in memory, never the raw header text
-          delete authResults.rawHeaderBlock;
+        const parsed = result.authData || parseAuthResults(result.headers);
+        if (parsed) {
+          // Copy: fetchEmailHeaders shares one result across concurrent callers,
+          // and the cache keeps only computed results, never the raw header text
+          const { rawHeaderBlock, ...computed } = parsed;
+          computed.timestampAnomaly = timestampAnomaly;
+          authResults = computed;
           securityCache.set(messageId, authResults);
+        } else {
+          authResults = parsed;
         }
       }
 

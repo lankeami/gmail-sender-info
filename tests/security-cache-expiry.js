@@ -196,5 +196,20 @@ console.log('delete of non-existent key is a no-op');
   check('size unchanged after deleting non-existent key', c.size() === 1);
 }
 
+console.log('extension wiring');
+{
+  const fs = require('fs');
+  const root = path.join(__dirname, '..');
+  const content = fs.readFileSync(path.join(root, 'src', 'content.js'), 'utf8');
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
+  check('content.js builds securityCache from SecurityCache',
+    /const securityCache = new SecurityCache\(/.test(content));
+  check('content.js has no plain Map securityCache', !/securityCache = new Map\(/.test(content));
+  const gmailScript = manifest.content_scripts.find(cs => cs.js.includes('src/content.js'));
+  const js = gmailScript ? gmailScript.js : [];
+  check('manifest loads security-cache.js before content.js',
+    js.indexOf('src/security-cache.js') !== -1 && js.indexOf('src/security-cache.js') < js.indexOf('src/content.js'), js);
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

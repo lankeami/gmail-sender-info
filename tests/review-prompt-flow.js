@@ -14,6 +14,7 @@ const { JSDOM } = require('jsdom');
 
 const contentPath = path.join(__dirname, '..', 'src', 'content.js');
 const contentSource = fs.readFileSync(contentPath, 'utf8');
+const cacheSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'security-cache.js'), 'utf8');
 
 let passed = 0;
 let failed = 0;
@@ -161,6 +162,7 @@ function boot(store) {
       return String(value).replace(/[^a-zA-Z0-9_-]/g, (ch) => '\\' + ch);
     },
   };
+  vm.runInContext(cacheSource, context);
   vm.runInContext(contentSource, context);
   return { window, skips, scripted };
 }
@@ -316,7 +318,10 @@ async function openEmail(session, { email, messageId, auth, ai }) {
     check('DELAYED email does not show the review prompt', delayed.prompt === false);
     check('DELAYED email is skipped as a warning', delayed.skips.some((line) => line.indexOf('warning') !== -1));
     check('DELAYED email sets gsi_warned_at', store.gsi_warned_at != null);
-    check('raw header text is not kept on the cached auth entry', !('rawHeaderBlock' in delayedAuth));
+    check('shared header result is not mutated for concurrent callers', 'rawHeaderBlock' in delayedAuth);
+    check('cached auth entry is a copy without the raw header text',
+      /const \{ rawHeaderBlock, \.\.\.computed \} = parsed;[\s\S]{0,200}securityCache\.set\(messageId, authResults\)/.test(contentSource)
+      && !/delete authResults\.rawHeaderBlock/.test(contentSource));
 
     // Reopen the same message: the cached entry must still produce the pill,
     // even though the scripted reply no longer contains a delayed header block.
