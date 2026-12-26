@@ -24,7 +24,7 @@ function extractFunction(source, name) {
 
 // eval is safe here: input is this repo's own committed source.
 const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'content.js'), 'utf8');
-const names = ['extractRawHeaderLines', 'parseHeaderDate', 'getTimestampHeaders', 'detectTimestampAnomaly', 'formatDelay'];
+const names = ['extractRawHeaderLines', 'parseHeaderDate', 'getTimestampHeaders', 'timestampDelayThresholdHours', 'analyzeTimestamps', 'detectTimestampAnomaly', 'formatDelay'];
 const fns = new Function(names.map(n => extractFunction(src, n)).join('\n') + `\nreturn { ${names.join(', ')} };`)();
 const { getTimestampHeaders, detectTimestampAnomaly, parseHeaderDate, formatDelay } = fns;
 const pfSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'page-fetch.js'), 'utf8');
@@ -175,6 +175,34 @@ async function runPageFetchHandler(html) {
 
   const noPre = await runPageFetchHandler('<html><td>SPF:</td><td>PASS</td></html>');
   assert('no <pre>: no rawHeaderBlock attached', noPre && noPre.authData && !('rawHeaderBlock' in noPre.authData), noPre);
+
+  console.log('shared timestamp analysis (pill + Debug use one path)');
+  {
+    const hasFn = (n) => src.indexOf(`function ${n}(`) !== -1;
+    assert('timestampDelayThresholdHours is a single function', hasFn('timestampDelayThresholdHours'));
+    assert('analyzeTimestamps is a single function', hasFn('analyzeTimestamps'));
+    if (hasFn('timestampDelayThresholdHours') && hasFn('analyzeTimestamps')) {
+      const shared = new Function(
+        ['timestampDelayThresholdHours', 'analyzeTimestamps', 'parseHeaderDate']
+          .map(n => extractFunction(src, n)).join('\n') + '\nreturn { timestampDelayThresholdHours, analyzeTimestamps };'
+      )();
+      const a = shared.analyzeTimestamps(
+        ['Mon, 21 Dec 2026 10:00:00 +0000', 'Sun, 20 Dec 2026 10:00:00 +0000'],
+        ['x; Wed, 23 Dec 2026 12:00:00 +0000']
+      );
+      assert('threshold is 24h', shared.timestampDelayThresholdHours() === 24);
+      assert('reports the oldest Date used, even when not flagged',
+        a.sentTime && a.sentTime.toISOString() === '2026-12-20T10:00:00.000Z', a);
+      assert('reports the last-hop receive time',
+        a.receivedTime && a.receivedTime.toISOString() === '2026-12-23T12:00:00.000Z', a);
+      assert('flags a 74h delay (Dec 20 10:00 to Dec 23 12:00)', a.flagged === true && a.delayHours === 74, a);
+      const quiet = shared.analyzeTimestamps(['Mon, 21 Dec 2026 10:00:00 +0000'], ['x; Mon, 21 Dec 2026 10:05:00 +0000']);
+      assert('no anomaly: flagged=false, times still reported',
+        quiet.flagged === false && !!quiet.sentTime && !!quiet.receivedTime, quiet);
+    }
+    assert('no hardcoded "more than 24 hours" copy in content.js', src.indexOf('more than 24 hours') === -1);
+    assert('no hardcoded "Delayed >24h" label in content.js', src.indexOf('Delayed >24h') === -1);
+  }
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);

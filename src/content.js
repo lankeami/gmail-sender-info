@@ -529,23 +529,42 @@
    * { delayHours, sentTime, receivedTime } when the delay exceeds 24h, else null.
    */
   function detectTimestampAnomaly(dateValues, receivedValues) {
+    const a = analyzeTimestamps(dateValues, receivedValues);
+    return a.flagged ? { delayHours: a.delayHours, sentTime: a.sentTime, receivedTime: a.receivedTime } : null;
+  }
+
+  /** Delays above this are flagged. Tolerates moderation queues and scheduled sends. */
+  function timestampDelayThresholdHours() {
+    return 24;
+  }
+
+  /**
+   * Single analysis path used by the pill and the Debug section, so they can
+   * never disagree. Returns the oldest parseable Date used (sentTime), the
+   * topmost Received hop's time (receivedTime), the rounded-up delay in hours
+   * (delayHours, null when unknown) and whether it exceeds the threshold.
+   */
+  function analyzeTimestamps(dateValues, receivedValues) {
+    const none = { sentTime: null, receivedTime: null, delayHours: null, flagged: false };
     const candidates = (Array.isArray(dateValues) ? dateValues : [dateValues])
       .map(parseHeaderDate)
       .filter(Boolean);
-    if (candidates.length === 0 || !receivedValues || receivedValues.length === 0) return null;
-    const sentTime = candidates.reduce((a, b) => (b < a ? b : a));
-    const lastReceived = receivedValues[0];
+    if (candidates.length === 0) return none;
+    const sentTime = candidates.reduce((x, y) => (y < x ? y : x));
+    const lastReceived = receivedValues && receivedValues[0];
+    if (!lastReceived) return { ...none, sentTime };
     const semi = lastReceived.lastIndexOf(';');
-    if (semi === -1) return null;
+    if (semi === -1) return { ...none, sentTime };
     const receivedTime = parseHeaderDate(lastReceived.substring(semi + 1));
-    if (!receivedTime) return null;
-    const delayHours = (receivedTime - sentTime) / (1000 * 60 * 60);
-    const thresholdHours = 24; // tolerates moderation queues and scheduled sends
-    if (delayHours > thresholdHours) {
+    if (!receivedTime) return { ...none, sentTime };
+    const exactHours = (receivedTime - sentTime) / (1000 * 60 * 60);
+    return {
+      sentTime,
+      receivedTime,
       // Round up so a flagged delay never reads as "24h"
-      return { delayHours: Math.ceil(delayHours), sentTime, receivedTime };
-    }
-    return null;
+      delayHours: Math.ceil(exactHours),
+      flagged: exactHours > timestampDelayThresholdHours(),
+    };
   }
 
   /** Compact delay label for the pill: "30h" under two days, otherwise "3d". */
@@ -1681,7 +1700,7 @@
     const timestampPill = document.createElement('span');
     timestampPill.classList.add('gsi-pill', 'gsi-pill-warn');
     timestampPill.textContent = 'DELAYED';
-    timestampPill.title = 'Delivered more than 24 hours after its Date header';
+    timestampPill.title = `Delivered more than ${timestampDelayThresholdHours()} hours after its Date header`;
     timestampPill.style.display = 'none';
     stripRow.appendChild(timestampPill);
 
@@ -2261,13 +2280,13 @@
       // Timestamp anomaly diagnostics: exact sent/received times for transparency
       {
         const ts = getTimestampHeaders(result);
-        const anomaly = detectTimestampAnomaly(ts.dates, ts.received);
-        const topReceived = ts.received[0] || '';
-        const semi = topReceived.lastIndexOf(';');
+        const a = analyzeTimestamps(ts.dates, ts.received);
+        const threshold = timestampDelayThresholdHours();
         debugLines.push('--- Timestamps ---');
-        debugLines.push(`Date (sent): ${ts.dates.length ? ts.dates.join(' | ') : '(not found)'}`);
-        debugLines.push(`Received (last hop): ${semi !== -1 ? topReceived.substring(semi + 1).trim() : '(not found)'}`);
-        debugLines.push(`Delayed >24h: ${anomaly ? `YES — ${anomaly.delayHours}h` : 'no'}`);
+        debugLines.push(`Date values (${ts.dates.length}): ${ts.dates.length ? ts.dates.join(' | ') : '(not found)'}`);
+        debugLines.push(`Date used (oldest): ${a.sentTime ? a.sentTime.toISOString() : '(none parseable)'}`);
+        debugLines.push(`Received (last hop): ${a.receivedTime ? a.receivedTime.toISOString() : '(not found)'}`);
+        debugLines.push(`Delayed >${threshold}h: ${a.flagged ? `YES — ${a.delayHours}h` : 'no'}`);
       }
 
       // Profile image diagnostics
