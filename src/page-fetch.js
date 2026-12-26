@@ -64,6 +64,34 @@ function parseAuthResultsHtml(stripped) {
   return authData;
 }
 
+/**
+ * Pull the raw message header block out of Gmail's "Show original" HTML page.
+ * Reads only the raw-message <pre> (never the summary table or the body), strips
+ * Gmail's markup, decodes HTML entities in a single pass (so "&amp;#10;" stays
+ * literal text instead of becoming a newline), and stops at the first blank line.
+ */
+function extractRawHeaderBlock(html) {
+  let pre = html.match(/<pre\b[^>]*id=["']?raw_message_text["']?[^>]*>([\s\S]*?)<\/pre>/i)?.[1];
+  if (!pre) {
+    for (const m of html.matchAll(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi)) {
+      if (!pre || m[1].length > pre.length) pre = m[1];
+    }
+  }
+  if (!pre) return null;
+  const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+  const decoded = pre.replace(/<[^>]*>/g, '').replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (entity, ref) => {
+    if (ref[0] === '#') {
+      const code = ref[1] === 'x' || ref[1] === 'X' ? parseInt(ref.slice(2), 16) : parseInt(ref.slice(1), 10);
+      return Number.isFinite(code) && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+    }
+    return Object.prototype.hasOwnProperty.call(named, ref.toLowerCase()) ? named[ref.toLowerCase()] : entity;
+  });
+  const text = decoded.replace(/^\s+/, '');
+  const end = text.search(/\r?\n\r?\n/);
+  const block = end === -1 ? text : text.substring(0, end);
+  return block || null;
+}
+
 window.addEventListener('message', async (event) => {
   if (event.source !== window) return;
   if (event.data?.type !== 'gsi-fetch-headers') return;
@@ -124,6 +152,12 @@ window.addEventListener('message', async (event) => {
       if (/\b(List-Id|X-Google-Group-Id|Mailing-List)\s*:/i.test(stripped)) {
         authData.isMailingList = true;
       }
+
+      // Raw header block (from the raw-message <pre> only) for timestamp
+      // anomaly detection; content.js parses it with the same logic as the
+      // raw-headers path.
+      const rawHeaderBlock = extractRawHeaderBlock(text);
+      if (rawHeaderBlock) authData.rawHeaderBlock = rawHeaderBlock;
 
       // Extract raw header lines from the stripped HTML text
       // The full email headers are embedded in the HTML page

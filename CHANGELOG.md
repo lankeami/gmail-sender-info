@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-26
+
+- [a45d980](https://github.com/lankeami/gmail-sender-info/commit/a45d980ddc944aeaa4a790489ba5aef918b9a433) Share timestamp analysis between pill and Debug; one threshold (#21)
+  Review follow-ups: - analyzeTimestamps() is the single path for the DELAYED pill and the Debug section, so they can't disagree. Debug now shows every Date value, which oldest Date was used, and the last-hop receive time, even when nothing is flagged. - timestampDelayThresholdHours() replaces the three hardcoded copies of 24 (detection, pill title, Debug label).
+
+## 2026-12-24
+
+- [8b8affe](https://github.com/lankeami/gmail-sender-info/commit/8b8affed7882013ded1d3ab9453756e09470ba2f) Address review: DELAYED blocks the review prompt, round delay up, test wiring (#21)
+  - A DELAYED email counts as a warning for the review prompt (removes a visible row, sets gsi_warned_at). A replayed DKIM-signed email can pass auth, so the "Rate it" ask must not appear next to the DELAYED pill. - Round the reported delay up so a flagged email never reads "24h". - Tests: banner wiring under jsdom (pill text/tooltip, Trusted verdict kept, prompt blocked, cache reuse, rawHeaderBlock not retained, 1h negative), the real page-fetch handler attaching rawHeaderBlock (vm), entity-decoder branches, CRLF/no-blank-line blocks, 24h/48h boundaries.
+- [4031cf6](https://github.com/lankeami/gmail-sender-info/commit/4031cf617bafbe778141b4ab4ebfd5f14fe2e803) Don't keep raw header text in the security cache (#21)
+- [57b4f45](https://github.com/lankeami/gmail-sender-info/commit/57b4f456956507b29cc9be1fba9c6dce4fb57e2b) Harden timestamp anomaly parsing against header injection (#21)
+  - HTML "Show original" path: read Date/Received only from the raw-message <pre> header block, decoding entities once, instead of regexing the whole tag-stripped page (summary table and body were attacker-reachable, and double entity decoding let "&amp;#10;" become a newline). - Both paths now share extractRawHeaderLines (case-insensitive, unfolded). - Use the oldest of multiple Date headers so a prepended unsigned Date cannot mask a replayed DKIM-signed one.
+- [c1ae225](https://github.com/lankeami/gmail-sender-info/commit/c1ae2254b151588e6d32b6e2a275bff700b23ba6) Flag delayed delivery from Date vs Received headers (#21)
+  Compare the Date header with the timestamp on the topmost Received header and show an orange DELAYED pill when delivery lagged by more than 24 hours (delayed-delivery and replay patterns). Works on both the raw and HTML "Show original" header paths, runs in createSecuritySection so it is not gated on on-device AI, and shows the exact sent/received times in the tooltip and Debug section.
+
 ## Unreleased
 
 - Replace the in-email review nag with one calm prompt. It shows only when that email's final auth verdict is Trusted and on-device AI has finished without Caution or Reject (a failed or unavailable AI check does not block), after 7 days and 20 opened emails, and only once a warning has been shown or 30 days have passed with none. The ask waits until AI is done, so it does not appear and then vanish. Seeing it once consumes that Gmail tab. A warning removes the row if it is up and does not change that, and it does not snooze. A warning before the prompt has been shown leaves the tab free to ask on the next Trusted email. Rate it opens the Chrome Web Store reviews page and never asks again. Not now waits 30 days; a second Not now, or Report a problem, never asks again. The row is one full-width line: "Checked {count} emails for you." on the left, buttons on the right.

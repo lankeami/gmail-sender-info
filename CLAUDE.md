@@ -19,7 +19,8 @@ gmail-sender-info/
 │   ├── promo-large.png     # Chrome Web Store large/marquee promo tile (1400×560)
 │   └── caution.svg         # Amber warning triangle fallback
 ├── tests/
-│   └── parse-auth-results.js # Auth-results parser assertions (node tests/parse-auth-results.js); extracts the parsers from src/ at runtime
+│   ├── parse-auth-results.js # Auth-results parser assertions (node tests/parse-auth-results.js); extracts the parsers from src/ at runtime
+│   └── timestamp-anomaly.js  # Date vs Received delay detection assertions (node tests/timestamp-anomaly.js)
 └── CLAUDE.md
 ```
 
@@ -101,6 +102,7 @@ The banner (`#gsi-banner`) is a compact horizontal strip with three sections sta
 | BCC pill | `.gsi-pill .gsi-pill-warn` | Orange warning, shown when user is BCC'd (hidden by default) |
 | Empty pill | `.gsi-pill .gsi-pill-warn` | Orange warning, shown when email body is empty/near-empty (hidden by default) |
 | Reply-To pill | `.gsi-pill .gsi-pill-fail` | Red warning, shown when Reply-To domain differs from sender domain (hidden by default) |
+| Delayed pill | `.gsi-pill .gsi-pill-warn` | Orange `DELAYED <n>h/<n>d`, shown when the topmost `Received` timestamp is >24h after the `Date` header (hidden by default) |
 | Gemini sparkle | `.gsi-gemini-icon` | 24×24 circle, color matches verdict |
 | Expand arrow | `.gsi-strip-expand` | `▼`/`▲` toggles details panel |
 
@@ -115,6 +117,8 @@ The banner (`#gsi-banner`) is a compact horizontal strip with three sections sta
 **Empty body detection:** Flagged when `bodyText.trim().length < 10` in `extractEmailData()`.
 
 **Reply-To mismatch detection:** Compares Reply-To header domain (root) against sender From domain (root). If different, shows red pill. Detected via `parseRecipientHeaders()` / `detectReplyToMismatch()` in content.js. Also fed to AI analysis as a high-severity signal.
+
+**Timestamp anomaly detection:** `getTimestampHeaders()` runs `extractRawHeaderLines()` over the raw headers, or on the HTML path over `authData.rawHeaderBlock`. page-fetch.js `extractRawHeaderBlock()` builds that block from the raw-message `<pre>` only (never the summary table or body), decodes entities once, and stops at the first blank line, so attacker text cannot inject headers. `detectTimestampAnomaly()` compares the **oldest** `Date` (a prepended unsigned `Date` cannot mask a replayed DKIM-signed one) with the timestamp after the last `;` of the topmost `Received` and flags delays >24h. The reported delay is rounded up, so a flagged email never reads "24h". When flagged, it sets `bannerState.delayed` and calls `noteReviewWarning()`, so the review prompt treats the email as a warning (`reviewVerdicts()` feeds `delayed` to `reviewPromptSkipReason` / `reviewPromptWarningEffect`). Runs in `createSecuritySection()` (not gated on AI) and is cached on the security cache entry as `timestampAnomaly`. Exact times go in the pill tooltip and the Debug section (`--- Timestamps ---`). Tested by `tests/timestamp-anomaly.js`.
 
 **Logo-source override:** If the logo chain falls through to caution.svg (source = unknown), the verdict is capped at caution even if SPF/DKIM/DMARC all pass. Coordinated via a shared `bannerState` object.
 
@@ -147,6 +151,7 @@ Conditionally visible below the AI line, above the details panel. One calm ask p
 
 **Show conditions (all must be true):**
 - Final auth verdict for this email is `trusted` (not `caution` / `dangerous`, and not while the pill still says Checking)
+- No DELAYED (timestamp anomaly) warning on this email (`bannerState.delayed`). A DELAYED email counts as a warning: it removes a visible row and sets `gsi_warned_at`
 - On-device AI is finished (`aiDone`): a result of `Ok`, a failed run, or AI unavailable/disabled. Not while analysis or a model download is still in progress. `Caution` or `Reject` blocks the row
 - No `gsi_review_clicked_at` (already rated — never again)
 - `gsi_review_dismiss_count` < 2 (a pre-counter `gsi_review_snoozed_at` counts as 1)

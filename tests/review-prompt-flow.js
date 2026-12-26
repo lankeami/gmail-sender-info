@@ -291,6 +291,54 @@ async function openEmail(session, { email, messageId, auth, ai }) {
       next.skips.some((line) => line.indexOf('shown-this-tab') !== -1));
   }
 
+  console.log('DELAYED (timestamp anomaly) pill wiring');
+  {
+    // Eligible except no warning yet (first use 40 days ago still allows the prompt)
+    const store = eligibleStore();
+    delete store.gsi_warned_at;
+    const session = boot(store);
+    const block = (sent, received) => 'Received: by mx.google.com with SMTP id q;\n        ' + received
+      + '\nDate: ' + sent + '\nFrom: a@alpha.test';
+    const delayedAuth = {
+      spf: 'pass', dkim: 'pass', dmarc: 'pass',
+      rawHeaderBlock: block('Mon, 21 Dec 2026 10:00:00 +0000', 'Wed, 23 Dec 2026 12:00:00 +0000'),
+    };
+    const delayed = await openEmail(session, {
+      email: 'a@alpha.test', messageId: 'aaa111', auth: delayedAuth, ai: 'Ok',
+    });
+    const pill = delayed.banner && Array.from(delayed.banner.querySelectorAll('.gsi-pill-warn'))
+      .find((el) => el.textContent.indexOf('DELAYED') === 0);
+    check('50h delay shows a visible DELAYED 2d pill', !!pill && pill.textContent === 'DELAYED 2d' && pill.style.display === '');
+    check('pill tooltip carries the delay and sent/received times',
+      !!pill && pill.title.indexOf('Delivered 50h after its Date header') === 0 && pill.title.indexOf('Received:') !== -1);
+    check('verdict stays Trusted (DELAYED is a warning, not an auth result)',
+      delayed.banner.querySelector('.gsi-pill-verdict').textContent.indexOf('Trusted') !== -1);
+    check('DELAYED email does not show the review prompt', delayed.prompt === false);
+    check('DELAYED email is skipped as a warning', delayed.skips.some((line) => line.indexOf('warning') !== -1));
+    check('DELAYED email sets gsi_warned_at', store.gsi_warned_at != null);
+    check('raw header text is not kept on the cached auth entry', !('rawHeaderBlock' in delayedAuth));
+
+    // Reopen the same message: the cached entry must still produce the pill,
+    // even though the scripted reply no longer contains a delayed header block.
+    const reopened = await openEmail(session, {
+      email: 'a@alpha.test', messageId: 'aaa111', auth: { spf: 'pass', dkim: 'pass', dmarc: 'pass' }, ai: 'Ok',
+    });
+    const cachedPill = reopened.banner && Array.from(reopened.banner.querySelectorAll('.gsi-pill-warn'))
+      .find((el) => el.textContent.indexOf('DELAYED') === 0);
+    check('reopened message reuses the cached anomaly', !!cachedPill && cachedPill.style.display === '');
+
+    const fresh = boot(eligibleStore());
+    const onTime = await openEmail(fresh, {
+      email: 'b@beta.test', messageId: 'bbb222', ai: 'Ok',
+      auth: { spf: 'pass', dkim: 'pass', dmarc: 'pass',
+        rawHeaderBlock: block('Wed, 23 Dec 2026 11:00:00 +0000', 'Wed, 23 Dec 2026 12:00:00 +0000') },
+    });
+    const hiddenPill = onTime.banner && Array.from(onTime.banner.querySelectorAll('.gsi-pill-warn'))
+      .find((el) => el.textContent.indexOf('DELAYED') === 0);
+    check('1h delay keeps the DELAYED pill hidden', !!hiddenPill && hiddenPill.style.display === 'none');
+    check('on-time Trusted email still shows the review prompt', onTime.prompt === true);
+  }
+
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);
 })().catch((err) => {

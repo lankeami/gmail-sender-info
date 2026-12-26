@@ -493,6 +493,85 @@
     return result;
   }
 
+  // --- Header timestamp anomaly detection ---
+
+  /** Parse an RFC 5322 date-time (trailing "(PST)"-style comments allowed). Returns Date or null. */
+  function parseHeaderDate(value) {
+    if (!value) return null;
+    const cleaned = String(value).replace(/\([^)]*\)\s*$/, '').trim();
+    if (!cleaned) return null;
+    const date = new Date(cleaned);
+    return isNaN(date.getTime()) ? null : date;
+  }
+
+  /**
+   * Collect all Date values and Received values from a fetchEmailHeaders()
+   * result. Both paths go through extractRawHeaderLines: result.headers on the
+   * raw path, authData.rawHeaderBlock (raw-message header block from
+   * page-fetch.js) on the HTML path. Received values are topmost hop first.
+   */
+  function getTimestampHeaders(result) {
+    const block = (result && result.headers) || (result && result.authData && result.authData.rawHeaderBlock);
+    if (!block) return { dates: [], received: [] };
+    const raw = extractRawHeaderLines(block, ['Date', 'Received']);
+    const valueOf = (line) => line.substring(line.indexOf(':') + 1).trim();
+    return {
+      dates: (raw['Date'] || []).map(valueOf),
+      received: (raw['Received'] || []).map(valueOf),
+    };
+  }
+
+  /**
+   * Flag delayed delivery / replay: compares the Date header (sent time) with the
+   * timestamp on the topmost Received header (final delivery hop). If several
+   * Date headers exist, the oldest parseable one is used, so a prepended
+   * unsigned Date cannot mask a replayed DKIM-signed one. Returns
+   * { delayHours, sentTime, receivedTime } when the delay exceeds 24h, else null.
+   */
+  function detectTimestampAnomaly(dateValues, receivedValues) {
+    const a = analyzeTimestamps(dateValues, receivedValues);
+    return a.flagged ? { delayHours: a.delayHours, sentTime: a.sentTime, receivedTime: a.receivedTime } : null;
+  }
+
+  /** Delays above this are flagged. Tolerates moderation queues and scheduled sends. */
+  function timestampDelayThresholdHours() {
+    return 24;
+  }
+
+  /**
+   * Single analysis path used by the pill and the Debug section, so they can
+   * never disagree. Returns the oldest parseable Date used (sentTime), the
+   * topmost Received hop's time (receivedTime), the rounded-up delay in hours
+   * (delayHours, null when unknown) and whether it exceeds the threshold.
+   */
+  function analyzeTimestamps(dateValues, receivedValues) {
+    const none = { sentTime: null, receivedTime: null, delayHours: null, flagged: false };
+    const candidates = (Array.isArray(dateValues) ? dateValues : [dateValues])
+      .map(parseHeaderDate)
+      .filter(Boolean);
+    if (candidates.length === 0) return none;
+    const sentTime = candidates.reduce((x, y) => (y < x ? y : x));
+    const lastReceived = receivedValues && receivedValues[0];
+    if (!lastReceived) return { ...none, sentTime };
+    const semi = lastReceived.lastIndexOf(';');
+    if (semi === -1) return { ...none, sentTime };
+    const receivedTime = parseHeaderDate(lastReceived.substring(semi + 1));
+    if (!receivedTime) return { ...none, sentTime };
+    const exactHours = (receivedTime - sentTime) / (1000 * 60 * 60);
+    return {
+      sentTime,
+      receivedTime,
+      // Round up so a flagged delay never reads as "24h"
+      delayHours: Math.ceil(exactHours),
+      flagged: exactHours > timestampDelayThresholdHours(),
+    };
+  }
+
+  /** Compact delay label for the pill: "30h" under two days, otherwise "3d". */
+  function formatDelay(delayHours) {
+    return delayHours < 48 ? `${delayHours}h` : `${Math.round(delayHours / 24)}d`;
+  }
+
   // --- Root domain extraction (mirrors background.js) ---
 
   const MULTI_PART_TLDS = new Set([
@@ -663,14 +742,34 @@
 
       const { id: messageId } = msgResult;
       let authResults = securityCache.get(messageId);
+      let timestampAnomaly = authResults ? authResults.timestampAnomaly : null;
       if (!authResults) {
         const result = await fetchEmailHeaders(messageId);
         if (result.error) {
           finish('caution');
           return;
         }
+        const ts = getTimestampHeaders(result);
+        timestampAnomaly = detectTimestampAnomaly(ts.dates, ts.received);
         authResults = result.authData || parseAuthResults(result.headers);
-        if (authResults) securityCache.set(messageId, authResults);
+        if (authResults) {
+          authResults.timestampAnomaly = timestampAnomaly;
+          // Keep only computed results in memory, never the raw header text
+          delete authResults.rawHeaderBlock;
+          securityCache.set(messageId, authResults);
+        }
+      }
+
+      if (timestampAnomaly && pills.timestamp) {
+        pills.timestamp.textContent = `DELAYED ${formatDelay(timestampAnomaly.delayHours)}`;
+        pills.timestamp.title = `Delivered ${timestampAnomaly.delayHours}h after its Date header (possible delayed delivery or replay). `
+          + `Sent: ${timestampAnomaly.sentTime.toLocaleString()} | Received: ${timestampAnomaly.receivedTime.toLocaleString()}`;
+        pills.timestamp.style.display = '';
+      }
+      if (timestampAnomaly && bannerState) {
+        // A replayed DKIM-signed email can still pass auth: never ask for a review on it
+        bannerState.delayed = true;
+        noteReviewWarning();
       }
 
       if (!authResults) {
@@ -1206,7 +1305,8 @@
     const auth = verdicts && verdicts.auth;
     const ai = verdicts && verdicts.ai;
     const shownThisTab = !!(session && session.shownThisTab);
-    const warning = auth === 'caution' || auth === 'dangerous' || ai === 'Caution' || ai === 'Reject';
+    const delayed = !!(verdicts && verdicts.delayed);
+    const warning = auth === 'caution' || auth === 'dangerous' || ai === 'Caution' || ai === 'Reject' || delayed;
     if (warning) return { shownThisTab: shownThisTab, storage: null, removeRow: true };
     return { shownThisTab: shownThisTab, storage: null, removeRow: false };
   }
@@ -1219,6 +1319,7 @@
     const DAY = 86400000;
     if (!state || !verdicts) return 'missing-state';
     if (verdicts.auth === 'caution' || verdicts.auth === 'dangerous') return 'warning';
+    if (verdicts.delayed) return 'warning';
     if (verdicts.auth !== 'trusted') return 'auth-pending';
     if (verdicts.aiDone !== true) return 'ai-pending';
     if (verdicts.ai === 'Caution' || verdicts.ai === 'Reject') return 'warning';
@@ -1367,13 +1468,19 @@
     else banner.appendChild(row);
   }
 
-  function syncReviewPrompt(banner, bannerState) {
-    if (!banner || !banner.isConnected) return;
-    const verdicts = {
+  /** Verdict inputs for the review prompt; delayed is a DELAYED (timestamp anomaly) warning. */
+  function reviewVerdicts(bannerState) {
+    return {
       auth: bannerState.authVerdict,
       ai: bannerState.aiVerdict,
       aiDone: bannerState.aiDone,
+      delayed: !!bannerState.delayed,
     };
+  }
+
+  function syncReviewPrompt(banner, bannerState) {
+    if (!banner || !banner.isConnected) return;
+    const verdicts = reviewVerdicts(bannerState);
     const effect = reviewPromptWarningEffect(
       { shownThisTab: reviewPromptShownThisTab },
       verdicts
@@ -1406,7 +1513,7 @@
       if (!banner.isConnected) return;
       const again = reviewPromptWarningEffect(
         { shownThisTab: reviewPromptShownThisTab },
-        { auth: bannerState.authVerdict, ai: bannerState.aiVerdict, aiDone: bannerState.aiDone }
+        reviewVerdicts(bannerState)
       );
       if (again.removeRow) {
         const existing = banner.querySelector('.gsi-review-prompt');
@@ -1417,11 +1524,7 @@
       }
       if (banner.querySelector('.gsi-review-prompt')) return;
       const state = Object.assign({}, rs, { shownThisTab: reviewPromptShownThisTab });
-      const reason = reviewPromptSkipReason(state, Date.now(), {
-        auth: bannerState.authVerdict,
-        ai: bannerState.aiVerdict,
-        aiDone: bannerState.aiDone,
-      });
+      const reason = reviewPromptSkipReason(state, Date.now(), reviewVerdicts(bannerState));
       if (reason) {
         logReviewSkip(reason);
         return;
@@ -1450,7 +1553,7 @@
     // authVerdict stays null until the final verdict (trusted/caution/dangerous).
     // aiDone stays false until analysis finishes, fails, or on-device AI is unavailable.
     // aiVerdict stays null unless Gemini Nano returns Ok, Caution, or Reject.
-    const bannerState = { resolvedLogoSource: null, authVerdict: null, aiVerdict: null, aiDone: false };
+    const bannerState = { resolvedLogoSource: null, authVerdict: null, aiVerdict: null, aiDone: false, delayed: false };
     bannerState.onVerdict = () => syncReviewPrompt(banner, bannerState);
 
     // Logo source text element (in details panel, created later but referenced in callback)
@@ -1594,6 +1697,13 @@
     replyToPill.style.display = 'none';
     stripRow.appendChild(replyToPill);
 
+    const timestampPill = document.createElement('span');
+    timestampPill.classList.add('gsi-pill', 'gsi-pill-warn');
+    timestampPill.textContent = 'DELAYED';
+    timestampPill.title = `Delivered more than ${timestampDelayThresholdHours()} hours after its Date header`;
+    timestampPill.style.display = 'none';
+    stripRow.appendChild(timestampPill);
+
     // Spacer
     const spacer = document.createElement('div');
     spacer.style.flex = '1';
@@ -1724,7 +1834,7 @@
     subjectEl.parentElement.insertBefore(banner, subjectEl);
 
     createSecuritySection(
-      { spf: spfPill, dkim: dkimPill, dmarc: dmarcPill, verdict: verdictPill },
+      { spf: spfPill, dkim: dkimPill, dmarc: dmarcPill, verdict: verdictPill, timestamp: timestampPill },
       geminiIcon,
       info,
       envelopeEmail,
@@ -2165,6 +2275,18 @@
         debugLines.push(`Cc: ${(rh?.cc || '(none)').substring(0, 300)}`);
         if (rh?.bcc) debugLines.push(`Bcc: ${rh.bcc.substring(0, 300)}`);
         debugLines.push(`status: ${bccSt || '(null)'}`);
+      }
+
+      // Timestamp anomaly diagnostics: exact sent/received times for transparency
+      {
+        const ts = getTimestampHeaders(result);
+        const a = analyzeTimestamps(ts.dates, ts.received);
+        const threshold = timestampDelayThresholdHours();
+        debugLines.push('--- Timestamps ---');
+        debugLines.push(`Date values (${ts.dates.length}): ${ts.dates.length ? ts.dates.join(' | ') : '(not found)'}`);
+        debugLines.push(`Date used (oldest): ${a.sentTime ? a.sentTime.toISOString() : '(none parseable)'}`);
+        debugLines.push(`Received (last hop): ${a.receivedTime ? a.receivedTime.toISOString() : '(not found)'}`);
+        debugLines.push(`Delayed >${threshold}h: ${a.flagged ? `YES — ${a.delayHours}h` : 'no'}`);
       }
 
       // Profile image diagnostics
