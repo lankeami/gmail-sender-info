@@ -7,7 +7,7 @@ Chrome extension that displays sender domain information and email authenticatio
 - [External Services](#external-services)
 - [Security Measures](#security-measures)
   - [Permissions (Minimal)](#permissions-minimal)
-  - [Header Fetching Without Extra Permissions](#header-fetching-without-extra-permissions)
+  - [Header Fetching and Caching](#header-fetching-and-caching)
   - [Content Security](#content-security)
   - [Caching](#caching)
 - [How Sender Safety Is Determined](#how-sender-safety-is-determined)
@@ -48,9 +48,15 @@ The extension requests only two permissions:
 - **`storage`** -- Caches BIMI/favicon results locally with a 24-hour TTL. Cache is cleared on extension install/update.
 - **`host_permissions`** for `dns.google` and `*.gstatic.com` -- Required for BIMI DNS lookups and globe-icon detection. No broad host access.
 
-### Header Fetching Without Extra Permissions
+### Header Fetching and Caching
 
 Email headers are fetched using a MAIN-world content script (`page-fetch.js`) that runs in Gmail's own page context. This means `fetch()` calls to Gmail's `view=om` endpoint are same-origin and use the existing session cookies -- no additional permissions (like `cookies` or broad host access) are needed.
+
+**In-flight fetch sharing:** Multiple callers (security checks, AI analysis, original-sender resolution) share a single in-flight `fetchEmailHeaders()` request per message ID. If a fetch is already pending for a given message, additional callers receive the same promise. The pending entry is removed as soon as the promise settles (success, error, or timeout), so no raw header data is retained after the response is consumed.
+
+**Auth-results cache:** Computed authentication results (SPF/DKIM/DMARC verdicts, timestamp anomaly, recipient metadata) are held in a bounded in-memory cache (`SecurityCache` in `src/security-cache.js`). Entries expire after **5 minutes** and the cache holds at most **20 entries**. Expired entries are removed lazily on read and swept eagerly on write; inserting a 21st entry evicts the oldest by insertion time. The cache lives only in the content script's JavaScript heap -- nothing is written to `chrome.storage` or persisted across page reloads.
+
+**Header-block-only parsing:** On Gmail's HTML "Show original" page, recipient and envelope headers (`To`, `Cc`, `Bcc`, `Delivered-To`, `Reply-To`, `X-Original-Sender`, and mailing-list headers such as `List-Id`) are extracted exclusively from the raw message's header block (the `<pre>` element containing the RFC 5322 headers), not from the full page text. This prevents sender-controlled content in the summary table or message body from injecting fake header values via double-decoded HTML entities (e.g. `&amp;#10;` becoming a real newline). If no raw-message `<pre>` is present, the values fall back to the full stripped page text. The same approach is used for `Date` and `Received` headers (see **Header timestamp anomaly** below).
 
 ### Content Security
 
@@ -60,8 +66,8 @@ Email headers are fetched using a MAIN-world content script (`page-fetch.js`) th
 
 ### Caching
 
-- Results are stored in `chrome.storage.local` keyed by sender domain (`gsi_cache:<domain>`) with a 24-hour TTL.
-- Stale entries are evicted on read. All cache is cleared on extension install or update.
+- **Sender info** (BIMI/favicon results) is stored in `chrome.storage.local` keyed by sender domain (`gsi_cache:<domain>`) with a 24-hour TTL. Stale entries are evicted on read. All cache is cleared on extension install or update.
+- **Auth results** are held in a bounded in-memory cache with a 5-minute TTL and a 20-entry cap (see **Header Fetching and Caching** above). Nothing is written to `chrome.storage`.
 - In-memory request deduplication prevents redundant concurrent lookups for the same email.
 
 ## How Sender Safety Is Determined
