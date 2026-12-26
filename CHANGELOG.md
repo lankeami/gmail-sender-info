@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- [12f6c1b](https://github.com/lankeami/gmail-sender-info/commit/12f6c1bd1ce437ac9794fbfdd2c1135c41ea0bbf) Add SecurityCache helper with TTL expiry, size cap, and tests (#69)
+  Bounded in-memory cache for content-script auth-results lookups: 5-min TTL with lazy removal on read and eager sweep on write, max 20 entries with oldest-insertion eviction. Includes 33 assertions covering expiry, eviction, overwrite, and delete.
 - [a45d980](https://github.com/lankeami/gmail-sender-info/commit/a45d980ddc944aeaa4a790489ba5aef918b9a433) Share timestamp analysis between pill and Debug; one threshold (#21)
   Review follow-ups: - analyzeTimestamps() is the single path for the DELAYED pill and the Debug section, so they can't disagree. Debug now shows every Date value, which oldest Date was used, and the last-hop receive time, even when nothing is flagged. - timestampDelayThresholdHours() replaces the three hardcoded copies of 24 (detection, pill title, Debug label).
 
