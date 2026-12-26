@@ -269,7 +269,8 @@
   // --- Header fetch via MAIN world page-fetch.js (postMessage) ---
 
   let headerRequestId = 0;
-  const pendingHeaderRequests = new Map();
+  const pendingHeaderRequests = new Map(); // requestId → resolve
+  const pendingHeaderFetches = new Map();  // messageId → Promise (dedup)
   const pendingAiRequests = new Map();
 
   window.addEventListener('message', (event) => {
@@ -297,21 +298,32 @@
    * Fetch raw email headers via the MAIN world script.
    * The MAIN world script runs in Gmail's page context, so its fetch()
    * is same-origin with session cookies — no extra permissions needed.
+   * Deduplicates by messageId: concurrent callers share one postMessage
+   * and one promise until it resolves.
    */
   function fetchEmailHeaders(messageId) {
-    return new Promise((resolve) => {
+    if (pendingHeaderFetches.has(messageId)) return pendingHeaderFetches.get(messageId);
+
+    const promise = new Promise((resolve) => {
       const requestId = ++headerRequestId;
-      pendingHeaderRequests.set(requestId, resolve);
+      pendingHeaderRequests.set(requestId, (result) => {
+        pendingHeaderFetches.delete(messageId);
+        resolve(result);
+      });
       window.postMessage({ type: 'gsi-fetch-headers', messageId, requestId }, window.location.origin);
 
       // Timeout after 10 seconds
       setTimeout(() => {
         if (pendingHeaderRequests.has(requestId)) {
           pendingHeaderRequests.delete(requestId);
+          pendingHeaderFetches.delete(messageId);
           resolve({ error: 'timeout' });
         }
       }, 10000);
     });
+
+    pendingHeaderFetches.set(messageId, promise);
+    return promise;
   }
 
   /**
