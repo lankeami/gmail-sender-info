@@ -100,12 +100,11 @@ window.addEventListener('message', async (event) => {
     // rawHeaderBlock (resolveAuthResults), because page text such as the
     // summary-table Subject and the body is sender-controlled.
     if (headers.trimStart().startsWith('<')) {
-      const stripped = text.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(parseInt(n)));
       const authData = {};
 
       // Raw header block (from the raw-message <pre> only) — the single
       // trusted source for recipient headers, mailing-list detection, and raw
-      // header lines. Extracting these from `stripped` (the full page text)
+      // header lines. Extracting these from the full page text
       // would let an attacker inject fake headers via the summary-table
       // Subject or the message body.
       const rawHeaderBlock = extractRawHeaderBlock(text);
@@ -162,6 +161,7 @@ window.addEventListener('message', async (event) => {
         window.postMessage({ type: 'gsi-headers-result', requestId, authData }, window.location.origin);
       } else {
         // Send a debug snippet so we can see the actual format
+        const stripped = text.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(parseInt(n)));
         const snippet = stripped.substring(0, 3000).replace(/\s+/g, ' ');
         window.postMessage({ type: 'gsi-headers-result', requestId, error: 'no auth data in HTML', debug: snippet }, window.location.origin);
       }
