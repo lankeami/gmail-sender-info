@@ -16,13 +16,22 @@ function check(name, cond) {
 }
 
 function atLeast(version, min) {
-  const a = version.split('-')[0].split('.').map(Number);
+  const [core, pre] = version.split('-');
+  const a = core.split('.').map(Number);
   const b = min.split('.').map(Number);
   for (let i = 0; i < 3; i++) {
     if ((a[i] || 0) !== b[i]) return (a[i] || 0) > b[i];
   }
-  return true;
+  // A prerelease sorts before its release (8.23.0-beta < 8.23.0).
+  return !pre;
 }
+
+console.log('atLeast semver comparison');
+check('8.23.0 >= 8.23.0', atLeast('8.23.0', '8.23.0'));
+check('8.23.4 >= 8.23.0', atLeast('8.23.4', '8.23.0'));
+check('8.22.2 < 8.23.0', !atLeast('8.22.2', '8.23.0'));
+check('8.23.0-beta.1 < 8.23.0', !atLeast('8.23.0-beta.1', '8.23.0'));
+check('8.24.0-beta.1 >= 8.23.0', atLeast('8.24.0-beta.1', '8.23.0'));
 
 const root = path.join(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -36,6 +45,17 @@ check('lockfile contains at least one ws entry', wsEntries.length > 0);
 for (const [key, entry] of wsEntries) {
   check(`${key} is ${entry.version} (>= 8.23.0)`, atLeast(entry.version, '8.23.0'));
   check(`${key} is dev-only`, entry.dev === true);
+}
+
+console.log('ws override in package.json');
+const override = pkg.overrides && pkg.overrides.ws;
+check('overrides.ws is present', typeof override === 'string');
+// Must keep jsdom's major (^8) while flooring at the fixed release.
+check(`overrides.ws is ^8.23.x or higher within major 8 (got ${override})`,
+  typeof override === 'string' && /^\^8\.(\d+)\.\d+$/.test(override) &&
+  atLeast(override.slice(1), '8.23.0'));
+for (const [key, entry] of wsEntries) {
+  check(`${key} stays on major 8`, Number(entry.version.split('.')[0]) === 8);
 }
 
 console.log('ws is not a direct dependency');
