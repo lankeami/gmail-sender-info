@@ -783,7 +783,7 @@
         if (parsed) {
           // Copy: fetchEmailHeaders shares one result across concurrent callers,
           // and the cache keeps only computed results, never the raw header text
-          const { rawHeaderBlock, ...computed } = parsed;
+          const { rawHeaderBlock, rawHeaderLines, ...computed } = parsed;
           computed.timestampAnomaly = timestampAnomaly;
           authResults = computed;
           securityCache.set(messageId, authResults);

@@ -338,8 +338,8 @@ async function openEmail(session, { email, messageId, auth, ai }) {
     check('DELAYED email is skipped as a warning', delayed.skips.some((line) => line.indexOf('warning') !== -1));
     check('DELAYED email sets gsi_warned_at', store.gsi_warned_at != null);
     check('shared header result is not mutated for concurrent callers', 'rawHeaderBlock' in delayedAuth);
-    check('cached auth entry is a copy without the raw header text',
-      /const \{ rawHeaderBlock, \.\.\.computed \} = parsed;[\s\S]{0,200}securityCache\.set\(messageId, authResults\)/.test(contentSource)
+    check('cached auth entry is a copy without the raw header text or raw header lines',
+      /const \{ rawHeaderBlock, rawHeaderLines, \.\.\.computed \} = parsed;[\s\S]{0,200}securityCache\.set\(messageId, authResults\)/.test(contentSource)
       && !/delete authResults\.rawHeaderBlock/.test(contentSource));
 
     // Reopen the same message: the cached entry must still produce the pill,
