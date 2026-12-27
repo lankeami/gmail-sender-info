@@ -176,8 +176,8 @@ async function runPageFetchHandler(html) {
   const noPre = await runPageFetchHandler('<html><td>SPF:</td><td>PASS</td></html>');
   // Page text (the SPF: PASS row) is never read, so with no <pre> there is no
   // header data at all and the handler replies with an error (Use Caution).
-  assert('no <pre>: no rawHeaderBlock attached',
-    !!noPre && !(noPre.authData && 'rawHeaderBlock' in noPre.authData) && (noPre.error === 'no auth data in HTML' || !!noPre.authData), noPre);
+  assert('no <pre>: error reply with no authData',
+    !!noPre && noPre.error === 'no auth data in HTML' && noPre.authData === undefined, noPre);
 
   console.log('shared timestamp analysis (pill + Debug use one path)');
   {
