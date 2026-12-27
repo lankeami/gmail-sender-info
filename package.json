@@ -4,5 +4,8 @@
   "description": "Test runner dependencies for Gmail Sender Info. The extension itself has no build step.",
   "devDependencies": {
     "jsdom": "^25.0.1"
+  },
+  "overrides": {
+    "ws": "^8.23.0"
   }
 }
