@@ -2242,15 +2242,15 @@
           }
         }
       } else if (result.authData) {
-        // HTML path — show raw header lines if extracted, otherwise parsed values
-        const raw = result.authData.rawHeaderLines;
-        if (raw && Object.keys(raw).length > 0) {
-          for (const [name, lines] of Object.entries(raw)) {
-            for (const line of lines) {
-              debugLines.push(line);
-            }
+        // HTML path — show the raw header lines that were extracted, and say so
+        // when Authentication-Results is missing (auth is then unknown)
+        const raw = result.authData.rawHeaderLines || {};
+        for (const lines of Object.values(raw)) {
+          for (const line of lines) {
+            debugLines.push(line);
           }
-        } else {
+        }
+        if (!raw['Authentication-Results']) {
           debugLines.push('Authentication-Results: not found in raw header block (auth unknown)');
         }
       }

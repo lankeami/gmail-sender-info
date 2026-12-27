@@ -276,6 +276,23 @@ async function openEmail(session, { email, messageId, auth, ai }) {
     check('no review prompt on the spoofed email', spoofed.prompt === false);
   }
 
+  console.log('HTML path: Debug says auth is unknown when Authentication-Results is missing');
+  {
+    const session = boot(eligibleStore());
+    const spfLine = 'Received-SPF: pass (google.com: domain of a@noar.test designates 1.2.3.4 as permitted sender)';
+    const noAr = await openEmail(session, {
+      email: 'a@noar.test', messageId: 'ggg777', ai: 'Ok',
+      auth: { rawHeaderBlock: spfLine + '\nFrom: a@noar.test', rawHeaderLines: { 'Received-SPF': [spfLine] } },
+    });
+    const debug = await waitFor(() => {
+      const el = noAr.banner && noAr.banner.querySelector('.gsi-debug-section');
+      return el && el.textContent.indexOf('Received-SPF: pass') !== -1 ? el : null;
+    }, 4000);
+    check('Debug lists the extracted Received-SPF line', !!debug);
+    check('Debug says Authentication-Results was not found',
+      !!debug && debug.textContent.indexOf('Authentication-Results: not found in raw header block') !== -1);
+  }
+
   console.log('warning on the visible prompt leaves the tab consumed');
   {
     const store = eligibleStore();
