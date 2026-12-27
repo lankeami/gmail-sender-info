@@ -24,7 +24,8 @@ gmail-sender-info/
 │   ├── timestamp-anomaly.js     # Date vs Received delay detection assertions (node tests/timestamp-anomaly.js)
 │   ├── header-fetch-dedupe.js   # In-flight fetch sharing assertions (node tests/header-fetch-dedupe.js)
 │   ├── security-cache-expiry.js # Cache TTL and size-cap assertions (node tests/security-cache-expiry.js)
-│   └── html-recipient-headers.js # Header-block-only parsing assertions (node tests/html-recipient-headers.js)
+│   ├── html-recipient-headers.js # Header-block-only parsing assertions (node tests/html-recipient-headers.js)
+│   └── auth-html-spoofing.js     # HTML-path SPF/DKIM/DMARC come only from the topmost Authentication-Results (node tests/auth-html-spoofing.js)
 └── CLAUDE.md
 ```
 
@@ -109,6 +110,8 @@ The banner (`#gsi-banner`) is a compact horizontal strip with three sections sta
 | Delayed pill | `.gsi-pill .gsi-pill-warn` | Orange `DELAYED <n>h/<n>d`, shown when the topmost `Received` timestamp is >24h after the `Date` header (hidden by default) |
 | Gemini sparkle | `.gsi-gemini-icon` | 24×24 circle, color matches verdict |
 | Expand arrow | `.gsi-strip-expand` | `▼`/`▲` toggles details panel |
+
+**Auth results source:** SPF/DKIM/DMARC/gateway SPF come only from the topmost `Authentication-Results` header, parsed by `parseAuthResults()` in content.js. `resolveAuthResults(result)` handles both paths: raw headers, or on the HTML path `authData.rawHeaderBlock` (any `spf`/`dkim`/`dmarc`/`gatewaySpf` already on `authData` is ignored). page-fetch.js does not read auth values from the page text, so the summary-table Subject and the body cannot set them. With no raw-message `<pre>` or no `Authentication-Results` in the block, auth is null and the verdict is Use Caution. Tested by `tests/auth-html-spoofing.js`.
 
 **Security pill states:** `.gsi-pill-pass` (green), `.gsi-pill-fail` (red), `.gsi-pill-loading` (grey). Show ✓/✗ with label text.
 

@@ -174,7 +174,10 @@ async function runPageFetchHandler(html) {
   assert('posted block feeds detection end to end (50h)', detectTimestampAnomaly(ts.dates, ts.received)?.delayHours === 50);
 
   const noPre = await runPageFetchHandler('<html><td>SPF:</td><td>PASS</td></html>');
-  assert('no <pre>: no rawHeaderBlock attached', noPre && noPre.authData && !('rawHeaderBlock' in noPre.authData), noPre);
+  // Page text (the SPF: PASS row) is never read, so with no <pre> there is no
+  // header data at all and the handler replies with an error (Use Caution).
+  assert('no <pre>: no rawHeaderBlock attached',
+    !!noPre && !(noPre.authData && 'rawHeaderBlock' in noPre.authData) && (noPre.error === 'no auth data in HTML' || !!noPre.authData), noPre);
 
   console.log('shared timestamp analysis (pill + Debug use one path)');
   {

@@ -398,6 +398,22 @@
   }
 
   /**
+   * Auth results for a fetchEmailHeaders() result. Raw path: parse the headers.
+   * HTML path: SPF/DKIM/DMARC come only from the topmost Authentication-Results
+   * in authData.rawHeaderBlock (the raw-message <pre>), never from page text, so
+   * a sender cannot set them via the summary-table Subject or the body. Any
+   * spf/dkim/dmarc/gatewaySpf already on authData is ignored. Returns the other
+   * authData fields merged with the parsed results, or null when none are found.
+   */
+  function resolveAuthResults(result) {
+    if (!result) return null;
+    if (!result.authData) return result.headers ? parseAuthResults(result.headers) : null;
+    const { spf, dkim, dmarc, gatewaySpf, ...rest } = result.authData;
+    const parsed = rest.rawHeaderBlock ? parseAuthResults(rest.rawHeaderBlock) : null;
+    return parsed ? { ...rest, ...parsed } : null;
+  }
+
+  /**
    * Parse X-Original-Sender from raw email headers (non-HTML path).
    * Returns { originalSender } or null.
    */
@@ -763,7 +779,7 @@
         }
         const ts = getTimestampHeaders(result);
         timestampAnomaly = detectTimestampAnomaly(ts.dates, ts.received);
-        const parsed = result.authData || parseAuthResults(result.headers);
+        const parsed = resolveAuthResults(result);
         if (parsed) {
           // Copy: fetchEmailHeaders shares one result across concurrent callers,
           // and the cache keeps only computed results, never the raw header text
@@ -2235,7 +2251,7 @@
             }
           }
         } else {
-          debugLines.push(`SPF: ${result.authData.spf || 'n/a'} | DKIM: ${result.authData.dkim || 'n/a'} | DMARC: ${result.authData.dmarc || 'n/a'} (raw headers not available)`);
+          debugLines.push('Authentication-Results: not found in raw header block (auth unknown)');
         }
       }
 
@@ -2438,8 +2454,7 @@
       origSection.appendChild(origLabel);
 
       // Original sender security info
-      let origAuth = result.authData || null;
-      if (!origAuth && result.headers) origAuth = parseAuthResults(result.headers);
+      const origAuth = resolveAuthResults(result);
 
       const checks = [
         { key: 'spf', label: 'SPF' },

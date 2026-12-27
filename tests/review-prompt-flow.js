@@ -59,6 +59,9 @@ function installImageOnload(window) {
   });
 }
 
+// HTML-path auth comes only from Authentication-Results in rawHeaderBlock.
+const PASS_AR = 'Authentication-Results: mx.google.com; spf=pass; dkim=pass; dmarc=pass';
+
 function boot(store) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
     url: 'https://mail.google.com/mail/u/0/',
@@ -219,8 +222,8 @@ async function openEmail(session, { email, messageId, auth, ai }) {
   {
     const store = eligibleStore();
     const session = boot(store);
-    const trusted = { spf: 'pass', dkim: 'pass', dmarc: 'pass' };
-    const caution = { spf: 'neutral', dkim: 'neutral', dmarc: 'none' };
+    const trusted = { rawHeaderBlock: PASS_AR };
+    const caution = { rawHeaderBlock: 'Authentication-Results: mx.google.com; spf=neutral; dkim=neutral; dmarc=none' };
 
     const a = await openEmail(session, {
       email: 'a@alpha.test', messageId: 'aaa111', auth: trusted, ai: 'Ok',
@@ -260,7 +263,7 @@ async function openEmail(session, { email, messageId, auth, ai }) {
   {
     const store = eligibleStore();
     const session = boot(store);
-    const trusted = { spf: 'pass', dkim: 'pass', dmarc: 'pass' };
+    const trusted = { rawHeaderBlock: PASS_AR };
     const shown = await openEmail(session, {
       email: 'a@alpha.test', messageId: 'aaa111', auth: trusted, ai: 'Ok',
     });
@@ -302,8 +305,7 @@ async function openEmail(session, { email, messageId, auth, ai }) {
     const block = (sent, received) => 'Received: by mx.google.com with SMTP id q;\n        ' + received
       + '\nDate: ' + sent + '\nFrom: a@alpha.test';
     const delayedAuth = {
-      spf: 'pass', dkim: 'pass', dmarc: 'pass',
-      rawHeaderBlock: block('Mon, 21 Dec 2026 10:00:00 +0000', 'Wed, 23 Dec 2026 12:00:00 +0000'),
+      rawHeaderBlock: block('Mon, 21 Dec 2026 10:00:00 +0000', 'Wed, 23 Dec 2026 12:00:00 +0000') + '\n' + PASS_AR,
     };
     const delayed = await openEmail(session, {
       email: 'a@alpha.test', messageId: 'aaa111', auth: delayedAuth, ai: 'Ok',
@@ -326,7 +328,7 @@ async function openEmail(session, { email, messageId, auth, ai }) {
     // Reopen the same message: the cached entry must still produce the pill,
     // even though the scripted reply no longer contains a delayed header block.
     const reopened = await openEmail(session, {
-      email: 'a@alpha.test', messageId: 'aaa111', auth: { spf: 'pass', dkim: 'pass', dmarc: 'pass' }, ai: 'Ok',
+      email: 'a@alpha.test', messageId: 'aaa111', auth: { rawHeaderBlock: PASS_AR }, ai: 'Ok',
     });
     const cachedPill = reopened.banner && Array.from(reopened.banner.querySelectorAll('.gsi-pill-warn'))
       .find((el) => el.textContent.indexOf('DELAYED') === 0);
@@ -335,8 +337,7 @@ async function openEmail(session, { email, messageId, auth, ai }) {
     const fresh = boot(eligibleStore());
     const onTime = await openEmail(fresh, {
       email: 'b@beta.test', messageId: 'bbb222', ai: 'Ok',
-      auth: { spf: 'pass', dkim: 'pass', dmarc: 'pass',
-        rawHeaderBlock: block('Wed, 23 Dec 2026 11:00:00 +0000', 'Wed, 23 Dec 2026 12:00:00 +0000') },
+      auth: { rawHeaderBlock: block('Wed, 23 Dec 2026 11:00:00 +0000', 'Wed, 23 Dec 2026 12:00:00 +0000') + '\n' + PASS_AR },
     });
     const hiddenPill = onTime.banner && Array.from(onTime.banner.querySelectorAll('.gsi-pill-warn'))
       .find((el) => el.textContent.indexOf('DELAYED') === 0);
