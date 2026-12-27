@@ -1,8 +1,9 @@
 /**
  * Assertion script for Authentication-Results parsing.
- * Extracts parseAuthResults() from src/content.js and parseAuthResultsHtml()
- * from src/page-fetch.js at runtime, so the tests exercise the shipped code
- * rather than a hand-maintained copy that can drift.
+ * Extracts parseAuthResults() from src/content.js at runtime, so the tests
+ * exercise the shipped code rather than a hand-maintained copy that can drift.
+ * The HTML "Show original" path uses the same parser on the raw header block;
+ * see tests/auth-html-spoofing.js.
  * Run: node tests/parse-auth-results.js
  */
 
@@ -32,7 +33,6 @@ function extractFunction(filePath, name) {
 // disk in a local test harness — never remote or user-supplied data.
 const srcDir = path.join(__dirname, '..', 'src');
 const parseAuthResults = eval('(' + extractFunction(path.join(srcDir, 'content.js'), 'parseAuthResults') + ')');
-const parseAuthResultsHtml = eval('(' + extractFunction(path.join(srcDir, 'page-fetch.js'), 'parseAuthResultsHtml') + ')');
 
 // --- Test helpers ---
 let passed = 0;
@@ -151,29 +151,6 @@ const t14 = parseAuthResults('Authentication-Results: mx.google.com; gateway.spf
 assertNoKey('gateway.spf=passive should not set gatewaySpf', t14, 'gatewaySpf');
 assert('gateway.spf=passive excluded, only dkim kept', t14, { dkim: 'pass' });
 
-// --- parseAuthResultsHtml tests (HTML "Show Original" path) ---
-console.log('\n=== parseAuthResultsHtml (HTML path) ===');
-
-const h1 = parseAuthResultsHtml("SPF: 'PASS' DKIM: 'PASS' DMARC: 'PASS'");
-assert('html plain pass', h1, { spf: 'pass', dkim: 'pass', dmarc: 'pass' });
-
-const h2 = parseAuthResultsHtml("Gateway SPF: PASS DKIM: 'PASS' DMARC: 'PASS'");
-assertNoKey('html gateway SPF should not set spf key', h2, 'spf');
-assert('html gateway SPF → gatewaySpf', h2, { gatewaySpf: 'pass', dkim: 'pass', dmarc: 'pass' });
-
-const h3 = parseAuthResultsHtml("Gateway SPF: PASS SPF: NONE DKIM: 'PASS'");
-assert('html gateway SPF + plain SPF coexist', h3, { gatewaySpf: 'pass', spf: 'none', dkim: 'pass' });
-
-// Word boundary: PASSIVE should not match as PASS
-const h4 = parseAuthResultsHtml("SPF: PASSIVE DKIM: 'PASS'");
-assertNoKey('PASSIVE should not match as SPF pass', h4, 'spf');
-assert('PASSIVE excluded, only dkim kept', h4, { dkim: 'pass' });
-
-// Multi-space "Gateway   SPF:" should not also set spf
-const h5 = parseAuthResultsHtml("Gateway   SPF: PASS DKIM: 'PASS'");
-assertNoKey('multi-space gateway SPF should not set spf key', h5, 'spf');
-assert('multi-space gateway SPF parsed correctly', h5, { gatewaySpf: 'pass', dkim: 'pass' });
-
 // --- Quoted strings and comments (RFC 7601 CFWS) ---
 console.log('\n=== quoted strings and comments ===');
 
@@ -242,23 +219,6 @@ console.log('\n=== per-method value lists ===');
 
 const v1 = parseAuthResults('Authentication-Results: mx.google.com; dkim=softfail; dmarc=softfail; spf=bestguesspass');
 assert('nonstandard per-method values rejected', v1, null);
-
-const v2 = parseAuthResultsHtml('DKIM: SOFTFAIL DMARC: SOFTFAIL SPF: BESTGUESSPASS');
-assert('html nonstandard per-method values rejected', v2, {});
-
-// --- HTML path: Received-SPF and repeated Gateway SPF ---
-console.log('\n=== html Received-SPF / repeated gateway ===');
-
-// The raw Received-SPF: header embedded in the Show Original page must not
-// be read as a direct SPF result on gateway-only emails
-const g1 = parseAuthResultsHtml("Gateway SPF: PASS DKIM: 'PASS' Received-SPF: pass (google.com: domain of a@b.com designates 1.2.3.4 as permitted sender)");
-assertNoKey('Received-SPF not treated as direct SPF', g1, 'spf');
-assert('Received-SPF page: gateway + dkim only', g1, { gatewaySpf: 'pass', dkim: 'pass' });
-
-// Every Gateway SPF occurrence must be excised before the plain-SPF match
-const g2 = parseAuthResultsHtml("Gateway SPF: PASS summary repeated Gateway SPF: PASS DKIM: 'PASS'");
-assertNoKey('second Gateway SPF not treated as plain SPF', g2, 'spf');
-assert('double gateway: gatewaySpf + dkim only', g2, { gatewaySpf: 'pass', dkim: 'pass' });
 
 // --- Summary ---
 console.log(`\n${passed} passed, ${failed} failed`);

@@ -59,6 +59,9 @@ function installImageOnload(window) {
   });
 }
 
+// HTML-path auth comes only from Authentication-Results in rawHeaderBlock.
+const PASS_AR = 'Authentication-Results: mx.google.com; spf=pass; dkim=pass; dmarc=pass';
+
 function boot(store) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
     url: 'https://mail.google.com/mail/u/0/',
@@ -219,8 +222,8 @@ async function openEmail(session, { email, messageId, auth, ai }) {
   {
     const store = eligibleStore();
     const session = boot(store);
-    const trusted = { spf: 'pass', dkim: 'pass', dmarc: 'pass' };
-    const caution = { spf: 'neutral', dkim: 'neutral', dmarc: 'none' };
+    const trusted = { rawHeaderBlock: PASS_AR };
+    const caution = { rawHeaderBlock: 'Authentication-Results: mx.google.com; spf=neutral; dkim=neutral; dmarc=none' };
 
     const a = await openEmail(session, {
       email: 'a@alpha.test', messageId: 'aaa111', auth: trusted, ai: 'Ok',
@@ -256,11 +259,45 @@ async function openEmail(session, { email, messageId, auth, ai }) {
     check('Trusted+OK shows when this tab has not shown the prompt yet', afterUnseen.prompt === true);
   }
 
+  console.log('HTML path: spoofed pass values on authData are ignored by the banner');
+  {
+    const session = boot(eligibleStore());
+    const failAr = 'Authentication-Results: mx.google.com; spf=fail smtp.mailfrom=a@evil.test; '
+      + 'dkim=fail header.i=@evil.test; dmarc=fail header.from=evil.test';
+    const spoofed = await openEmail(session, {
+      email: 'a@evil.test', messageId: 'fff666', ai: 'Ok',
+      auth: { spf: 'pass', dkim: 'pass', dmarc: 'pass', rawHeaderBlock: 'From: a@evil.test\n' + failAr },
+    });
+    const verdict = spoofed.banner && spoofed.banner.querySelector('.gsi-pill-verdict');
+    check('verdict pill is not Trusted', !!verdict && !verdict.classList.contains('gsi-pill-trusted'));
+    check('verdict pill is Dangerous', !!verdict && verdict.classList.contains('gsi-pill-dangerous'));
+    const failPills = spoofed.banner ? spoofed.banner.querySelectorAll('.gsi-pill-fail').length : 0;
+    check('SPF, DKIM and DMARC pills show fail', failPills >= 3);
+    check('no review prompt on the spoofed email', spoofed.prompt === false);
+  }
+
+  console.log('HTML path: Debug says auth is unknown when Authentication-Results is missing');
+  {
+    const session = boot(eligibleStore());
+    const spfLine = 'Received-SPF: pass (google.com: domain of a@noar.test designates 1.2.3.4 as permitted sender)';
+    const noAr = await openEmail(session, {
+      email: 'a@noar.test', messageId: 'ggg777', ai: 'Ok',
+      auth: { rawHeaderBlock: spfLine + '\nFrom: a@noar.test', rawHeaderLines: { 'Received-SPF': [spfLine] } },
+    });
+    const debug = await waitFor(() => {
+      const el = noAr.banner && noAr.banner.querySelector('.gsi-debug-section');
+      return el && el.textContent.indexOf('Received-SPF: pass') !== -1 ? el : null;
+    }, 4000);
+    check('Debug lists the extracted Received-SPF line', !!debug);
+    check('Debug says Authentication-Results was not found',
+      !!debug && debug.textContent.indexOf('Authentication-Results: not found in raw header block') !== -1);
+  }
+
   console.log('warning on the visible prompt leaves the tab consumed');
   {
     const store = eligibleStore();
     const session = boot(store);
-    const trusted = { spf: 'pass', dkim: 'pass', dmarc: 'pass' };
+    const trusted = { rawHeaderBlock: PASS_AR };
     const shown = await openEmail(session, {
       email: 'a@alpha.test', messageId: 'aaa111', auth: trusted, ai: 'Ok',
     });
@@ -302,8 +339,7 @@ async function openEmail(session, { email, messageId, auth, ai }) {
     const block = (sent, received) => 'Received: by mx.google.com with SMTP id q;\n        ' + received
       + '\nDate: ' + sent + '\nFrom: a@alpha.test';
     const delayedAuth = {
-      spf: 'pass', dkim: 'pass', dmarc: 'pass',
-      rawHeaderBlock: block('Mon, 21 Dec 2026 10:00:00 +0000', 'Wed, 23 Dec 2026 12:00:00 +0000'),
+      rawHeaderBlock: block('Mon, 21 Dec 2026 10:00:00 +0000', 'Wed, 23 Dec 2026 12:00:00 +0000') + '\n' + PASS_AR,
     };
     const delayed = await openEmail(session, {
       email: 'a@alpha.test', messageId: 'aaa111', auth: delayedAuth, ai: 'Ok',
@@ -319,14 +355,14 @@ async function openEmail(session, { email, messageId, auth, ai }) {
     check('DELAYED email is skipped as a warning', delayed.skips.some((line) => line.indexOf('warning') !== -1));
     check('DELAYED email sets gsi_warned_at', store.gsi_warned_at != null);
     check('shared header result is not mutated for concurrent callers', 'rawHeaderBlock' in delayedAuth);
-    check('cached auth entry is a copy without the raw header text',
-      /const \{ rawHeaderBlock, \.\.\.computed \} = parsed;[\s\S]{0,200}securityCache\.set\(messageId, authResults\)/.test(contentSource)
+    check('cached auth entry is a copy without the raw header text or raw header lines',
+      /const \{ rawHeaderBlock, rawHeaderLines, \.\.\.computed \} = parsed;[\s\S]{0,200}securityCache\.set\(messageId, authResults\)/.test(contentSource)
       && !/delete authResults\.rawHeaderBlock/.test(contentSource));
 
     // Reopen the same message: the cached entry must still produce the pill,
     // even though the scripted reply no longer contains a delayed header block.
     const reopened = await openEmail(session, {
-      email: 'a@alpha.test', messageId: 'aaa111', auth: { spf: 'pass', dkim: 'pass', dmarc: 'pass' }, ai: 'Ok',
+      email: 'a@alpha.test', messageId: 'aaa111', auth: { rawHeaderBlock: PASS_AR }, ai: 'Ok',
     });
     const cachedPill = reopened.banner && Array.from(reopened.banner.querySelectorAll('.gsi-pill-warn'))
       .find((el) => el.textContent.indexOf('DELAYED') === 0);
@@ -335,8 +371,7 @@ async function openEmail(session, { email, messageId, auth, ai }) {
     const fresh = boot(eligibleStore());
     const onTime = await openEmail(fresh, {
       email: 'b@beta.test', messageId: 'bbb222', ai: 'Ok',
-      auth: { spf: 'pass', dkim: 'pass', dmarc: 'pass',
-        rawHeaderBlock: block('Wed, 23 Dec 2026 11:00:00 +0000', 'Wed, 23 Dec 2026 12:00:00 +0000') },
+      auth: { rawHeaderBlock: block('Wed, 23 Dec 2026 11:00:00 +0000', 'Wed, 23 Dec 2026 12:00:00 +0000') + '\n' + PASS_AR },
     });
     const hiddenPill = onTime.banner && Array.from(onTime.banner.querySelectorAll('.gsi-pill-warn'))
       .find((el) => el.textContent.indexOf('DELAYED') === 0);
