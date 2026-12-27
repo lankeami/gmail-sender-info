@@ -259,6 +259,23 @@ async function openEmail(session, { email, messageId, auth, ai }) {
     check('Trusted+OK shows when this tab has not shown the prompt yet', afterUnseen.prompt === true);
   }
 
+  console.log('HTML path: spoofed pass values on authData are ignored by the banner');
+  {
+    const session = boot(eligibleStore());
+    const failAr = 'Authentication-Results: mx.google.com; spf=fail smtp.mailfrom=a@evil.test; '
+      + 'dkim=fail header.i=@evil.test; dmarc=fail header.from=evil.test';
+    const spoofed = await openEmail(session, {
+      email: 'a@evil.test', messageId: 'fff666', ai: 'Ok',
+      auth: { spf: 'pass', dkim: 'pass', dmarc: 'pass', rawHeaderBlock: 'From: a@evil.test\n' + failAr },
+    });
+    const verdict = spoofed.banner && spoofed.banner.querySelector('.gsi-pill-verdict');
+    check('verdict pill is not Trusted', !!verdict && !verdict.classList.contains('gsi-pill-trusted'));
+    check('verdict pill is Dangerous', !!verdict && verdict.classList.contains('gsi-pill-dangerous'));
+    const failPills = spoofed.banner ? spoofed.banner.querySelectorAll('.gsi-pill-fail').length : 0;
+    check('SPF, DKIM and DMARC pills show fail', failPills >= 3);
+    check('no review prompt on the spoofed email', spoofed.prompt === false);
+  }
+
   console.log('warning on the visible prompt leaves the tab consumed');
   {
     const store = eligibleStore();
