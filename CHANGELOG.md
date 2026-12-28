@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-28
+
+- [500b681](https://github.com/lankeami/gmail-sender-info/commit/500b6811cedf7490a5fa5cf364f9ba1a38626f66) Document .gsi-profile-fallback and its data flow in CLAUDE.md (#75)
+
 ## 2026-12-26
 
 - [62a0ef7](https://github.com/lankeami/gmail-sender-info/commit/62a0ef79b6d7fd675d6da1ef82a7fe5156ae022c) Deduplicate concurrent fetchEmailHeaders calls by messageId (#69)
