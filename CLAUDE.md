@@ -98,7 +98,8 @@ The banner (`#gsi-banner`) is a compact horizontal strip with three sections sta
 | Domain | `.gsi-strip-domain` | 13px bold domain text |
 | Root domain | `.gsi-strip-root` | 11px grey `(rootDomain)` shown if different from fullDomain |
 | Country flag | `.gsi-country-flag` | Flag emoji from ccTLD lookup. `title` = country name. Hidden for non-ccTLD domains |
-| Profile image | `.gsi-profile-img` | 20×20 circular Gmail avatar (conditional — only real photos). Retries at 500ms/1500ms |
+| Profile image | `.gsi-profile-link` > `.gsi-profile-img` | 20×20 circular Gmail avatar (only real photos), wrapped in a link (`target=_top`) to `gmailSenderSearchHref(email)` (`#search/from%3A<encoded email>`). Built by `createProfileLink()`. Retries at 500/1500/3000/5000ms; the retry guard checks `.gsi-profile-img`, so retries continue while the fallback is shown |
+| Profile fallback | `.gsi-profile-link .gsi-profile-fallback` | 20×20 round grey glyph link, same href/target as the photo link, title `Search mail from <email>`, no `<img>`. Built by `createSenderSearchFallback(email)` (`createElement`/`textContent` only). Inserted before the first `.gsi-strip-divider` when no photo resolves, on both the banner path (`tryAddProfileImage`) and the original-sender (Google Groups) path, using the resolved original sender's address. A later photo replaces it via the shared `.gsi-profile-link, .gsi-profile-img` selector, so only one profile link exists; a photo's `onerror` swaps the fallback back in (`link.replaceWith(...)`) instead of removing the link. Tested by `tests/domain-search-link.js` |
 | Via badge | `.gsi-via-badge` | "via domain" for mailing list emails |
 | Divider | `.gsi-strip-divider` | `\|` visual separator |
 | SPF pill | `.gsi-pill` | Pass (green) / fail (red) / loading (grey). When only `gateway.spf` is present (no direct `spf=`), stays grey with a tooltip explaining the result comes from a gateway relay allow-list |
