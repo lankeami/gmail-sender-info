@@ -26,6 +26,7 @@ gmail-sender-info/
 │   ├── security-cache-expiry.js # Cache TTL and size-cap assertions (node tests/security-cache-expiry.js)
 │   ├── html-recipient-headers.js # Header-block-only parsing assertions (node tests/html-recipient-headers.js)
 │   ├── auth-html-spoofing.js     # HTML-path SPF/DKIM/DMARC come only from the topmost Authentication-Results (node tests/auth-html-spoofing.js)
+│   ├── profile-fallback-style.js # .gsi-profile-fallback is 20x20, round, grey glyph, hover matches .gsi-profile-link (node tests/profile-fallback-style.js)
 │   └── ws-version.js             # Lockfile ws (jsdom test dep) is >= 8.23.0 and dev-only; enforced by the `overrides` entry in package.json (node tests/ws-version.js)
 └── CLAUDE.md
 ```
@@ -99,6 +100,7 @@ The banner (`#gsi-banner`) is a compact horizontal strip with three sections sta
 | Root domain | `.gsi-strip-root` | 11px grey `(rootDomain)` shown if different from fullDomain |
 | Country flag | `.gsi-country-flag` | Flag emoji from ccTLD lookup. `title` = country name. Hidden for non-ccTLD domains |
 | Profile image | `.gsi-profile-img` | 20×20 circular Gmail avatar (conditional — only real photos). Retries at 500ms/1500ms |
+| Profile fallback | `.gsi-profile-fallback` | 20×20 round grey (`#5f6368` on `#f1f3f4`) generic avatar glyph for senders with no real photo; same border and blue hover border inside `.gsi-profile-link` as `.gsi-profile-img` |
 | Via badge | `.gsi-via-badge` | "via domain" for mailing list emails |
 | Divider | `.gsi-strip-divider` | `\|` visual separator |
 | SPF pill | `.gsi-pill` | Pass (green) / fail (red) / loading (grey). When only `gateway.spf` is present (no direct `spf=`), stays grey with a tooltip explaining the result comes from a gateway relay allow-list |

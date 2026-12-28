@@ -75,6 +75,32 @@
   border: 1px solid #e8eaed;
 }
 
+/* Generic avatar glyph shown when the sender has no real Gmail photo. */
+#gsi-banner .gsi-profile-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1px solid #e8eaed;
+  background: #f1f3f4;
+  color: #5f6368;
+  overflow: hidden;
+}
+
+#gsi-banner .gsi-profile-fallback svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+
+#gsi-banner .gsi-profile-link:hover .gsi-profile-fallback {
+  border-color: #1a73e8;
+}
+
 .gsi-strip-row {
   display: flex;
   align-items: center;
