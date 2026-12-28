@@ -46,10 +46,21 @@ check('border matches .gsi-profile-img', decl(base, 'border') === decl(ruleBody(
 check('glyph is grey (#5f6368)', /#5f6368/i.test(decl(base, 'color') || ''));
 check('glyph is centered', decl(base, 'align-items') === 'center' && decl(base, 'justify-content') === 'center');
 
-const hover = ruleBody('#gsi-banner .gsi-profile-link:hover .gsi-profile-fallback');
-check('hover rule exists under .gsi-profile-link', hover !== null);
+// The fallback IS the .gsi-profile-link, so hover must target the link itself;
+// a descendant selector (.gsi-profile-link:hover .gsi-profile-fallback) never matches.
+const hover = ruleBody('#gsi-banner .gsi-profile-link.gsi-profile-fallback:hover');
+check('hover rule targets the fallback link itself', hover !== null);
+check('no dead descendant hover selector',
+  ruleBody('#gsi-banner .gsi-profile-link:hover .gsi-profile-fallback') === null);
+check('no dead svg rule (glyph is a text span)',
+  ruleBody('#gsi-banner .gsi-profile-fallback svg') === null);
 check('hover border color matches .gsi-profile-img hover',
   decl(hover, 'border-color') === decl(ruleBody('#gsi-banner .gsi-profile-link:hover .gsi-profile-img'), 'border-color'));
+
+const icon = ruleBody('#gsi-banner .gsi-profile-fallback-icon');
+check('glyph rule exists', icon !== null);
+check('glyph has an explicit font-size', /^\d+px$/.test(decl(icon, 'font-size') || ''));
+check('glyph line-height is 1 (centered in the 20px circle)', decl(icon, 'line-height') === '1');
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

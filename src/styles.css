@@ -91,13 +91,11 @@
   overflow: hidden;
 }
 
-#gsi-banner .gsi-profile-fallback svg {
-  width: 14px;
-  height: 14px;
-  fill: currentColor;
+#gsi-banner .gsi-profile-fallback-icon {
+  font-size: 11px;
+  line-height: 1;
 }
 
-#gsi-banner .gsi-profile-link:hover .gsi-profile-fallback,
 #gsi-banner .gsi-profile-link.gsi-profile-fallback:hover {
   border-color: #1a73e8;
 }
