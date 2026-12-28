@@ -80,5 +80,27 @@ check('restored domain link uses the same rule',
 check('root domain links always wildcard',
   (src.match(/gmailFromSearchHref\((info|origInfo)\.rootDomain, true\)/g) || []).length === 3);
 
+// Fallback link shown when Gmail has no real profile photo for the sender.
+let createSenderSearchFallback = null;
+try {
+  createSenderSearchFallback = eval('(' + extractFunction(src, 'createSenderSearchFallback') + ')');
+} catch (e) {
+  console.log(`  (createSenderSearchFallback unavailable: ${e.message})`);
+}
+check('createSenderSearchFallback exists', typeof createSenderSearchFallback === 'function');
+if (createSenderSearchFallback) {
+  const fb = createSenderSearchFallback('jane@example.com');
+  const hasImg = (el) => el.children.some((c) => c.tagName === 'img' || hasImg(c));
+  check('fallback is a link', fb && fb.tagName === 'a');
+  check('fallback has gsi-profile-link and gsi-profile-fallback classes',
+    fb.classes.has('gsi-profile-link') && fb.classes.has('gsi-profile-fallback'));
+  check('fallback searches that sender',
+    fb.href === gmailSenderSearchHref('jane@example.com') && fb.target === '_top');
+  check('fallback title names the sender', fb.title === 'Search mail from jane@example.com');
+  check('fallback has a text/icon child',
+    fb.children.length > 0 || (typeof fb.textContent === 'string' && fb.textContent.length > 0));
+  check('fallback has no <img>', !hasImg(fb));
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

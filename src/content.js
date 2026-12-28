@@ -1156,6 +1156,26 @@
   }
 
   /**
+   * Fallback sender-search link for when Gmail has no real profile photo.
+   * Same link and classes as the profile link, plus gsi-profile-fallback,
+   * with a small envelope glyph instead of an <img>. Built with
+   * createElement/textContent only.
+   */
+  function createSenderSearchFallback(email) {
+    const link = document.createElement('a');
+    link.classList.add('gsi-profile-link');
+    link.classList.add('gsi-profile-fallback');
+    link.href = gmailSenderSearchHref(email);
+    link.target = '_top';
+    link.title = `Search mail from ${email}`;
+    const glyph = document.createElement('span');
+    glyph.classList.add('gsi-profile-fallback-icon');
+    glyph.textContent = '✉';
+    link.appendChild(glyph);
+    return link;
+  }
+
+  /**
    * Gmail search link for mail from a domain. A root domain (e.g. example.com)
    * uses from:*domain so subdomain senders (mail.example.com) are included;
    * a subdomain keeps the exact from:@domain match.
