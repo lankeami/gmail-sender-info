@@ -97,7 +97,8 @@
   fill: currentColor;
 }
 
-#gsi-banner .gsi-profile-link:hover .gsi-profile-fallback {
+#gsi-banner .gsi-profile-link:hover .gsi-profile-fallback,
+#gsi-banner .gsi-profile-link.gsi-profile-fallback:hover {
   border-color: #1a73e8;
 }
 

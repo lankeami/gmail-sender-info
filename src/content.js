@@ -1150,7 +1150,7 @@
     img.width = 20;
     img.height = 20;
     img.alt = alt;
-    img.onerror = () => link.remove();
+    img.onerror = () => link.replaceWith(createSenderSearchFallback(email));
     link.appendChild(img);
     return link;
   }
@@ -1687,6 +1687,17 @@
           stripRow.appendChild(profileImg);
         }
         return true;
+      }
+      // No real photo yet: show the sender-search fallback once. Keep returning
+      // false so the retries (guarded on .gsi-profile-img) can still find a photo.
+      if (!stripRow.querySelector('.gsi-profile-link')) {
+        const fallback = createSenderSearchFallback(envelopeEmail);
+        const firstDivider = stripRow.querySelector('.gsi-strip-divider');
+        if (firstDivider) {
+          stripRow.insertBefore(fallback, firstDivider);
+        } else {
+          stripRow.appendChild(fallback);
+        }
       }
       return false;
     }
@@ -2390,19 +2401,17 @@
         // Update profile image to original sender's photo
         const oldProfile = stripRowEl.querySelector('.gsi-profile-link, .gsi-profile-img');
         const origProfileResult = extractProfileImageUrl(originalSender);
-        if (origProfileResult.url) {
-          const profileImg = createProfileLink(origProfileResult.url, origProfileResult.debug?.dataName || 'Sender profile', originalSender);
-          if (oldProfile) oldProfile.replaceWith(profileImg);
-          else {
-            const firstDivider = stripRowEl.querySelector('.gsi-strip-divider');
-            if (firstDivider) {
-              stripRowEl.insertBefore(profileImg, firstDivider);
-            } else {
-              stripRowEl.appendChild(profileImg);
-            }
+        const profileImg = origProfileResult.url
+          ? createProfileLink(origProfileResult.url, origProfileResult.debug?.dataName || 'Sender profile', originalSender)
+          : createSenderSearchFallback(originalSender);
+        if (oldProfile) oldProfile.replaceWith(profileImg);
+        else {
+          const firstDivider = stripRowEl.querySelector('.gsi-strip-divider');
+          if (firstDivider) {
+            stripRowEl.insertBefore(profileImg, firstDivider);
+          } else {
+            stripRowEl.appendChild(profileImg);
           }
-        } else if (oldProfile) {
-          oldProfile.remove();
         }
 
         const domainEl = stripRowEl.querySelector('.gsi-strip-domain');

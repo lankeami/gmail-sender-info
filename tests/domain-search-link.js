@@ -134,14 +134,11 @@ check('root domain links always wildcard',
   (src.match(/gmailFromSearchHref\((info|origInfo)\.rootDomain, true\)/g) || []).length === 3);
 
 // Fallback link shown when Gmail has no real profile photo for the sender.
-let createSenderSearchFallback = null;
-try {
-  createSenderSearchFallback = eval('(' + extractFunction(src, 'createSenderSearchFallback') + ')');
-} catch (e) {
-  console.log(`  (createSenderSearchFallback unavailable: ${e.message})`);
-}
-check('createSenderSearchFallback exists', typeof createSenderSearchFallback === 'function');
-if (createSenderSearchFallback) {
+// createSenderSearchFallback is loaded near the top (real helper, or a stub
+// when it is missing from src).
+const fallbackDefined = /function createSenderSearchFallback\(/.test(src);
+check('createSenderSearchFallback exists', fallbackDefined);
+if (fallbackDefined) {
   const fb = createSenderSearchFallback('jane@example.com');
   const hasImg = (el) => el.children.some((c) => c.tagName === 'img' || hasImg(c));
   check('fallback is a link', fb && fb.tagName === 'a');
