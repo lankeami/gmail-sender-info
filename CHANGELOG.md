@@ -4,6 +4,7 @@
 
 - [b7a0344](https://github.com/lankeami/gmail-sender-info/commit/b7a0344ff2ec1fe899b112fb48a7a494a17a1562) Add failing wiring assertions for sender-search fallback (#75)
 - [0343e25](https://github.com/lankeami/gmail-sender-info/commit/0343e2577d2cc5ce3cf8b910c7cc5672ec65145f) Style .gsi-profile-fallback avatar glyph (#75)
+- [500b681](https://github.com/lankeami/gmail-sender-info/commit/500b6811cedf7490a5fa5cf364f9ba1a38626f66) Document .gsi-profile-fallback and its data flow in CLAUDE.md (#75)
 
 ## 2026-12-26
 
