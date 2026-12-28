@@ -2,6 +2,12 @@
 
 ## 2026-12-28
 
+- [b8e8bba](https://github.com/lankeami/gmail-sender-info/commit/b8e8bbabd28af051105391efa4d2f1b811b5831c) Add createSenderSearchFallback helper and tests (#75)
+- [b959fbf](https://github.com/lankeami/gmail-sender-info/commit/b959fbf693cc83903c79692cc9c4ab86b90ee3af) Wire sender-search fallback into profile link paths (#75)
+- [f27e3bc](https://github.com/lankeami/gmail-sender-info/commit/f27e3bc80521550a566eb0272ef1ca1a03cde4a6) Update createProfileLink comment for fallback swap (#75)
+- [1b5838c](https://github.com/lankeami/gmail-sender-info/commit/1b5838cccaa55871eb0a2fd68a1d6ade847d85f3) Stop late envelope retries overwriting the original sender's profile link (#75)
+- [a956753](https://github.com/lankeami/gmail-sender-info/commit/a956753bf90093c872c2cc5d3d09b4534ddce3d5) Add aria-label and text-presentation glyph to the sender-search fallback (#75)
+- [b8d4ac1](https://github.com/lankeami/gmail-sender-info/commit/b8d4ac17d847d390657acca7f485e30e61d54b64) Size the fallback glyph and drop dead fallback CSS selectors (#75)
 - [b7a0344](https://github.com/lankeami/gmail-sender-info/commit/b7a0344ff2ec1fe899b112fb48a7a494a17a1562) Add failing wiring assertions for sender-search fallback (#75)
 - [0343e25](https://github.com/lankeami/gmail-sender-info/commit/0343e2577d2cc5ce3cf8b910c7cc5672ec65145f) Style .gsi-profile-fallback avatar glyph (#75)
 - [500b681](https://github.com/lankeami/gmail-sender-info/commit/500b6811cedf7490a5fa5cf364f9ba1a38626f66) Document .gsi-profile-fallback and its data flow in CLAUDE.md (#75)
