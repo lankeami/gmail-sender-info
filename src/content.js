@@ -1136,7 +1136,7 @@
   /**
    * Sender profile image wrapped in a link to a Gmail search for that sender.
    * The <img> keeps the gsi-profile-img class (styling, retry checks); the
-   * whole link is removed if the image fails to load.
+   * link is swapped for the sender-search fallback if the image fails to load.
    */
   function createProfileLink(url, alt, email) {
     const link = document.createElement('a');
@@ -1150,8 +1150,31 @@
     img.width = 20;
     img.height = 20;
     img.alt = alt;
-    img.onerror = () => link.remove();
+    img.onerror = () => link.replaceWith(createSenderSearchFallback(email));
     link.appendChild(img);
+    return link;
+  }
+
+  /**
+   * Fallback sender-search link for when Gmail has no real profile photo.
+   * Same link and classes as the profile link, plus gsi-profile-fallback,
+   * with a small envelope glyph instead of an <img>. Built with
+   * createElement/textContent only.
+   */
+  function createSenderSearchFallback(email) {
+    const link = document.createElement('a');
+    link.classList.add('gsi-profile-link');
+    link.classList.add('gsi-profile-fallback');
+    link.href = gmailSenderSearchHref(email);
+    link.target = '_top';
+    link.title = `Search mail from ${email}`;
+    link.setAttribute('aria-label', `Search mail from ${email}`);
+    const glyph = document.createElement('span');
+    glyph.classList.add('gsi-profile-fallback-icon');
+    glyph.setAttribute('aria-hidden', 'true');
+    // U+FE0E forces text presentation so the grey `color` applies (no color emoji).
+    glyph.textContent = '✉︎';
+    link.appendChild(glyph);
     return link;
   }
 
@@ -1653,6 +1676,10 @@
 
     // Profile image (20x20, conditional)
     function tryAddProfileImage() {
+      // The original-sender (Google Groups) path has taken over the profile
+      // slot: a late envelope retry must not swap in the group address's photo.
+      const owner = stripRow.dataset.gsiProfileSender;
+      if (owner && owner !== envelopeEmail) return true;
       const result = extractProfileImageUrl(envelopeEmail);
       banner.__gsiProfileDebug = result.debug;
       if (result.url) {
@@ -1667,6 +1694,17 @@
           stripRow.appendChild(profileImg);
         }
         return true;
+      }
+      // No real photo yet: show the sender-search fallback once. Keep returning
+      // false so the retries (guarded on .gsi-profile-img) can still find a photo.
+      if (!stripRow.querySelector('.gsi-profile-link')) {
+        const fallback = createSenderSearchFallback(envelopeEmail);
+        const firstDivider = stripRow.querySelector('.gsi-strip-divider');
+        if (firstDivider) {
+          stripRow.insertBefore(fallback, firstDivider);
+        } else {
+          stripRow.appendChild(fallback);
+        }
       }
       return false;
     }
@@ -2370,19 +2408,18 @@
         // Update profile image to original sender's photo
         const oldProfile = stripRowEl.querySelector('.gsi-profile-link, .gsi-profile-img');
         const origProfileResult = extractProfileImageUrl(originalSender);
-        if (origProfileResult.url) {
-          const profileImg = createProfileLink(origProfileResult.url, origProfileResult.debug?.dataName || 'Sender profile', originalSender);
-          if (oldProfile) oldProfile.replaceWith(profileImg);
-          else {
-            const firstDivider = stripRowEl.querySelector('.gsi-strip-divider');
-            if (firstDivider) {
-              stripRowEl.insertBefore(profileImg, firstDivider);
-            } else {
-              stripRowEl.appendChild(profileImg);
-            }
+        const profileImg = origProfileResult.url
+          ? createProfileLink(origProfileResult.url, origProfileResult.debug?.dataName || 'Sender profile', originalSender)
+          : createSenderSearchFallback(originalSender);
+        stripRowEl.dataset.gsiProfileSender = originalSender;
+        if (oldProfile) oldProfile.replaceWith(profileImg);
+        else {
+          const firstDivider = stripRowEl.querySelector('.gsi-strip-divider');
+          if (firstDivider) {
+            stripRowEl.insertBefore(profileImg, firstDivider);
+          } else {
+            stripRowEl.appendChild(profileImg);
           }
-        } else if (oldProfile) {
-          oldProfile.remove();
         }
 
         const domainEl = stripRowEl.querySelector('.gsi-strip-domain');
