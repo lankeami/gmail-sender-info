@@ -1136,7 +1136,7 @@
   /**
    * Sender profile image wrapped in a link to a Gmail search for that sender.
    * The <img> keeps the gsi-profile-img class (styling, retry checks); the
-   * whole link is removed if the image fails to load.
+   * link is swapped for the sender-search fallback if the image fails to load.
    */
   function createProfileLink(url, alt, email) {
     const link = document.createElement('a');
