@@ -1673,6 +1673,10 @@
 
     // Profile image (20x20, conditional)
     function tryAddProfileImage() {
+      // The original-sender (Google Groups) path has taken over the profile
+      // slot: a late envelope retry must not swap in the group address's photo.
+      const owner = stripRow.dataset.gsiProfileSender;
+      if (owner && owner !== envelopeEmail) return true;
       const result = extractProfileImageUrl(envelopeEmail);
       banner.__gsiProfileDebug = result.debug;
       if (result.url) {
@@ -2404,6 +2408,7 @@
         const profileImg = origProfileResult.url
           ? createProfileLink(origProfileResult.url, origProfileResult.debug?.dataName || 'Sender profile', originalSender)
           : createSenderSearchFallback(originalSender);
+        stripRowEl.dataset.gsiProfileSender = originalSender;
         if (oldProfile) oldProfile.replaceWith(profileImg);
         else {
           const firstDivider = stripRowEl.querySelector('.gsi-strip-divider');
