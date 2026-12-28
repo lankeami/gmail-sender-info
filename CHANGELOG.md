@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-28
+
+- [0343e25](https://github.com/lankeami/gmail-sender-info/commit/0343e2577d2cc5ce3cf8b910c7cc5672ec65145f) Style .gsi-profile-fallback avatar glyph (#75)
+
 ## 2026-12-26
 
 - [62a0ef7](https://github.com/lankeami/gmail-sender-info/commit/62a0ef79b6d7fd675d6da1ef82a7fe5156ae022c) Deduplicate concurrent fetchEmailHeaders calls by messageId (#69)
