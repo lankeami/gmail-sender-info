@@ -33,6 +33,8 @@ function makeEl(tag) {
     classList: { add(c) { el.classes.add(c); } },
     appendChild(c) { el.children.push(c); c.parent = el; },
     remove() { el.removed = true; },
+    attrs: {},
+    setAttribute(k, v) { el.attrs[k] = String(v); },
     replaceWith(n) { el.replacedWith = n; } };
   return el;
 }

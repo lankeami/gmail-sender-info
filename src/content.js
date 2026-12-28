@@ -1168,9 +1168,12 @@
     link.href = gmailSenderSearchHref(email);
     link.target = '_top';
     link.title = `Search mail from ${email}`;
+    link.setAttribute('aria-label', `Search mail from ${email}`);
     const glyph = document.createElement('span');
     glyph.classList.add('gsi-profile-fallback-icon');
-    glyph.textContent = '✉';
+    glyph.setAttribute('aria-hidden', 'true');
+    // U+FE0E forces text presentation so the grey `color` applies (no color emoji).
+    glyph.textContent = '✉︎';
     link.appendChild(glyph);
     return link;
   }
