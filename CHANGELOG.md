@@ -11,6 +11,7 @@
 - [7b2ae4f](https://github.com/lankeami/gmail-sender-info/commit/7b2ae4f8e025ef16ae77c1c1aaf83dc06268c57d) Add failing tests/lookalike.js for findLookalike (#79)
 - [00aa327](https://github.com/lankeami/gmail-sender-info/commit/00aa327ba285b8a8073cf4cdb96c3ec87d1c5ae6) Add failing tests for displayNameMismatch (#79)
   Covers address in display name, domain in display name, plain personal names untouched, and missing input. Red until displayNameMismatch() is added to src/content.js (step 10).
+- [6ad2091](https://github.com/lankeami/gmail-sender-info/commit/6ad2091e3f602cf69ba84899f290176ea9d26058) test: add failing check-domain-mx tests for checkDomain MX lookup (#79)
 - [84179d7](https://github.com/lankeami/gmail-sender-info/commit/84179d753121cbcab390d6f92cbbd1cca565ddf1) Use Gmail's placeholder avatar for the sender-search fallback
   When the sender has no real photo, reuse Gmail's own default-user avatar image (from the sender's avatar element) inside the fallback link instead of the envelope glyph. The glyph remains when no placeholder is found or the image fails to load, and a glyph fallback is upgraded on a later retry.
 

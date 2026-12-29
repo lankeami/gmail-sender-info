@@ -1,0 +1,133 @@
+/**
+ * Tests checkDomainMx(domain) and the { action: 'checkDomain', domain } message
+ * in src/background.js (thread participants, issue #79).
+ *
+ *   MX answer                    -> true
+ *   null MX ("0 .")              -> false
+ *   NXDOMAIN (Status 3)          -> false
+ *   no MX, A record exists       -> true   (RFC 5321 implicit MX)
+ *   no MX, no A                  -> false
+ *   error / timeout / SERVFAIL   -> null   (never flagged)
+ *
+ * Loads src/background.js into a vm sandbox with a mocked fetch that returns
+ * canned dns.google JSON answers keyed by query type.
+ * Run: node tests/check-domain-mx.js
+ */
+
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+let passed = 0;
+let failed = 0;
+function check(name, cond) {
+  if (cond) { passed++; console.log(`  PASS: ${name}`); }
+  else { failed++; console.log(`  FAIL: ${name}`); }
+}
+
+const MX = 15;
+const A = 1;
+const CNAME = 5;
+
+// responses: { MX: <dns json | Error | 'http500'>, A: ... }
+function load(responses) {
+  const calls = [];
+  const listeners = [];
+  const sandbox = {
+    chrome: {
+      storage: { local: { get: async () => ({}), set: async () => {}, remove: async () => {}, clear: async () => {} } },
+      runtime: { onInstalled: { addListener() {} }, onMessage: { addListener(fn) { listeners.push(fn); } } },
+    },
+    fetch: async (url) => {
+      calls.push(String(url));
+      const type = new URL(String(url)).searchParams.get('type');
+      const r = responses[type];
+      if (r instanceof Error) throw r;
+      if (r === 'http500') return { ok: false, status: 500, json: async () => ({}) };
+      if (r === undefined) return { ok: true, json: async () => ({ Status: 0 }) };
+      return { ok: true, json: async () => r };
+    },
+    console, URL, URLSearchParams, Promise, encodeURIComponent,
+    setTimeout, clearTimeout, AbortController,
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'src', 'background.js'), 'utf8'), sandbox);
+  return { sandbox, calls, listeners };
+}
+
+async function mx(responses, domain = 'example.com') {
+  const { sandbox, calls } = load(responses);
+  if (typeof sandbox.checkDomainMx !== 'function') throw new Error('checkDomainMx is not defined in src/background.js');
+  const result = await sandbox.checkDomainMx(domain);
+  return { result, calls };
+}
+
+const ans = (...records) => ({ Status: 0, Answer: records.map(([type, data]) => ({ type, data })) });
+
+(async () => {
+  // MX present
+  let r = await mx({ MX: ans([MX, '10 mx1.example.com.'], [MX, '20 mx2.example.com.']) });
+  check('MX answer -> true', r.result === true);
+  check('queries dns.google over https with type=MX', r.calls.some((u) => u.startsWith('https://dns.google/resolve?') && /[?&]type=MX\b/.test(u)));
+  check('query name is the domain', r.calls.some((u) => new URL(u).searchParams.get('name') === 'example.com'));
+  check('only dns.google is contacted', r.calls.every((u) => new URL(u).host === 'dns.google'));
+
+  // Null MX (RFC 7505)
+  r = await mx({ MX: ans([MX, '0 .']), A: ans([A, '93.184.216.34']) });
+  check('null MX "0 ." -> false (even when an A record exists)', r.result === false);
+
+  r = await mx({ MX: ans([MX, '0 .'], [MX, '10 mx.example.com.']) });
+  check('a real MX alongside "0 ." -> true', r.result === true);
+
+  // NXDOMAIN
+  r = await mx({ MX: { Status: 3 }, A: { Status: 3 } });
+  check('NXDOMAIN (Status 3) -> false', r.result === false);
+
+  // No MX, A fallback
+  r = await mx({ MX: { Status: 0 }, A: ans([A, '93.184.216.34']) });
+  check('no MX + A record -> true', r.result === true);
+  check('A fallback queries type=A', r.calls.some((u) => /[?&]type=A\b/.test(u)));
+
+  r = await mx({ MX: ans([CNAME, 'alias.example.net.']), A: ans([CNAME, 'alias.example.net.'], [A, '1.2.3.4']) });
+  check('CNAME-only MX answer falls back to A -> true', r.result === true);
+
+  r = await mx({ MX: { Status: 0 }, A: { Status: 0 } });
+  check('no MX + no A -> false', r.result === false);
+
+  // Errors -> null (never flagged)
+  r = await mx({ MX: new TypeError('Failed to fetch') });
+  check('network error -> null', r.result === null);
+
+  const abort = new Error('The operation was aborted.');
+  abort.name = 'AbortError';
+  r = await mx({ MX: abort });
+  check('timeout (AbortError) -> null', r.result === null);
+
+  r = await mx({ MX: 'http500' });
+  check('HTTP 500 -> null', r.result === null);
+
+  r = await mx({ MX: { Status: 2 } });
+  check('SERVFAIL (Status 2) -> null', r.result === null);
+
+  r = await mx({ MX: { Status: 0 }, A: new TypeError('Failed to fetch') });
+  check('no MX + A lookup error -> null', r.result === null);
+
+  // Message protocol: { action: 'checkDomain', domain } -> { domain, acceptsMail }
+  const { listeners } = load({ MX: ans([MX, '10 mx.example.org.']) });
+  let response;
+  const done = new Promise((resolve) => {
+    let keptOpen = false;
+    for (const fn of listeners) {
+      const ret = fn({ action: 'checkDomain', domain: 'example.org' }, {}, (res) => { response = res; resolve(); });
+      if (ret === true) keptOpen = true;
+    }
+    check('checkDomain listener returns true (async sendResponse)', keptOpen);
+    setTimeout(resolve, 1000);
+  });
+  await done;
+  check('checkDomain responds { domain, acceptsMail: true }',
+    !!response && response.domain === 'example.org' && response.acceptsMail === true);
+
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+})().catch((e) => { console.error(`  FAIL: ${e.message}`); console.log(`\n${passed} passed, ${failed + 1} failed`); process.exit(1); });
