@@ -327,6 +327,60 @@
   }
 
   /**
+   * Message IDs in the open thread that view=om can authenticate.
+   * Sources: every expanded [data-legacy-message-id] (the latest message is
+   * the last in DOM order) and the thread's first message
+   * (h2.hP[data-legacy-thread-id]). Never expands collapsed messages.
+   * Returns { ids, olderCount }: ids newest first, deduped, at most 20;
+   * olderCount is the number of unique IDs dropped by the cap.
+   */
+  function getThreadMessageIds(root = document) {
+    const CAP = 20;
+    const seen = new Set();
+    const ordered = [];
+    const add = (id) => {
+      const v = String(id || '').trim();
+      if (!v || seen.has(v)) return;
+      seen.add(v);
+      ordered.push(v);
+    };
+    const expanded = Array.from(root.querySelectorAll('[data-legacy-message-id]'))
+      .map(el => el.getAttribute('data-legacy-message-id'));
+    for (let i = expanded.length - 1; i >= 0; i--) add(expanded[i]);
+    const subject = root.querySelector('h2.hP[data-legacy-thread-id]');
+    if (subject) add(subject.getAttribute('data-legacy-thread-id'));
+    return { ids: ordered.slice(0, CAP), olderCount: Math.max(0, ordered.length - CAP) };
+  }
+
+  /**
+   * Fetch raw headers for several thread messages, at most `concurrency` at
+   * a time. Each id is fetched once (fetchEmailHeaders also dedupes in-flight
+   * requests and times out after 10s). Resolves to [{ id, result }] in input
+   * order; a fetcher error becomes { error } for that id only.
+   */
+  async function fetchThreadMessageHeaders(ids, fetcher = fetchEmailHeaders, concurrency = 3) {
+    const unique = [...new Set((ids || []).filter(Boolean))];
+    const out = new Array(unique.length);
+    let next = 0;
+    const worker = async () => {
+      while (next < unique.length) {
+        const i = next++;
+        const id = unique[i];
+        let result;
+        try {
+          result = await fetcher(id);
+        } catch (err) {
+          result = { error: (err && err.message) || String(err) };
+        }
+        out[i] = { id, result };
+      }
+    };
+    const n = Math.max(1, Math.min(concurrency, unique.length));
+    await Promise.all(Array.from({ length: unique.length ? n : 0 }, worker));
+    return out;
+  }
+
+  /**
    * Parse Authentication-Results header from raw email headers.
    * Returns { spf, dkim, dmarc, gatewaySpf } with string result values, or null.
    */

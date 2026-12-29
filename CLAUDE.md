@@ -28,6 +28,7 @@ gmail-sender-info/
 │   ├── auth-html-spoofing.js     # HTML-path SPF/DKIM/DMARC come only from the topmost Authentication-Results (node tests/auth-html-spoofing.js)
 │   ├── profile-fallback-style.js # .gsi-profile-fallback is 20x20, round, grey glyph, hover matches .gsi-profile-link (node tests/profile-fallback-style.js)
 │   ├── profile-fallback-flow.js  # jsdom: fallback inserted once, replaced by a photo, swapped back on onerror; Groups slot not overwritten by envelope retries (node tests/profile-fallback-flow.js)
+│   ├── thread-message-ids.js     # getThreadMessageIds (latest 20 newest-first, dedupe, older count, no auto-expand) and fetchThreadMessageHeaders (concurrency 3, dedupe) (node tests/thread-message-ids.js)
 │   └── ws-version.js             # Lockfile ws (jsdom test dep) is >= 8.23.0 and dev-only; enforced by the `overrides` entry in package.json (node tests/ws-version.js)
 └── CLAUDE.md
 ```
