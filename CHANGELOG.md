@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- [87b75bf](https://github.com/lankeami/gmail-sender-info/commit/87b75bfa6dd7d76e58451e66bfa78d310f247c43) Add failing review-prompt tests for thread people warnings (#79)
+  failed, unverified-sender and flagged people rows must block the review prompt and set gsi_warned_at, like DELAYED. Unit cases pin the peopleRowsWarning(rows) / reviewVerdicts().peopleWarning contract; the jsdom flow drives real print-view and view=om replies for each row state plus a clean-thread control. Red until step 26 wires bannerState.peopleWarning.
 - [42472d3](https://github.com/lankeami/gmail-sender-info/commit/42472d37fa75677c6dbbbf0322fa46b1418efa77) Add print-view participant parser to page-fetch.js (#79)
   parsePrintViewParticipants(html) reads only the header rows of each top-level table.message in Gmail's print view: the sender cell and date, then To:/Cc: rows up to the body row (first row holding a nested table). Body cells and table.message elements nested in a body are never read, so injected From:/To:/Cc: lines cannot add participants. Makes tests/print-view-participants.js pass.
 - [cd9cc1b](https://github.com/lankeami/gmail-sender-info/commit/cd9cc1b49b152d6bdc791d3c512801f49da7bc0a) Add failing address-list parser tests (#79)
