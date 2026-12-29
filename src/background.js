@@ -86,6 +86,75 @@ async function lookupBimi(domain) {
   return null;
 }
 
+// --- MX check (thread participants, To/Cc-only domains) ---
+
+const DNS_TIMEOUT_MS = 5000;
+const DNS_TYPE_A = 1;
+const DNS_TYPE_MX = 15;
+const DNS_NOERROR = 0;
+const DNS_NXDOMAIN = 3;
+
+/**
+ * One dns.google JSON query with a timeout. Returns the parsed body, or null
+ * on network error, timeout or non-2xx.
+ */
+async function dnsQuery(name, type) {
+  const url = `https://dns.google/resolve?name=${encodeURIComponent(name)}&type=${type}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), DNS_TIMEOUT_MS);
+  try {
+    const resp = await fetch(url, { signal: controller.signal });
+    if (!resp.ok) return null;
+    return await resp.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function answersOfType(data, type) {
+  return (data && Array.isArray(data.Answer) ? data.Answer : []).filter((a) => a && a.type === type);
+}
+
+/**
+ * Whether a domain can receive mail.
+ *   true  — real MX record, or no MX but an A record (RFC 5321 implicit MX)
+ *   false — NXDOMAIN, null MX "0 ." only (RFC 7505), or no MX and no A
+ *   null  — lookup failed (error, timeout, SERVFAIL); callers never flag this
+ */
+async function checkDomainMx(domain) {
+  const mx = await dnsQuery(domain, 'MX');
+  if (!mx || typeof mx.Status !== 'number') return null;
+  if (mx.Status === DNS_NXDOMAIN) return false;
+  if (mx.Status !== DNS_NOERROR) return null;
+
+  const mxRecords = answersOfType(mx, DNS_TYPE_MX);
+  if (mxRecords.length > 0) {
+    // "0 ." is the null MX; any other exchange means mail is accepted.
+    return mxRecords.some((r) => !/^\s*\d+\s+\.\s*$/.test(String(r.data || '')));
+  }
+
+  const a = await dnsQuery(domain, 'A');
+  if (!a || typeof a.Status !== 'number') return null;
+  if (a.Status === DNS_NXDOMAIN) return false;
+  if (a.Status !== DNS_NOERROR) return null;
+  return answersOfType(a, DNS_TYPE_A).length > 0;
+}
+
+/** Lowercased domain if it looks like a valid hostname with a TLD, else null. */
+function normalizeDomain(value) {
+  if (typeof value !== 'string') return null;
+  const d = value.trim().toLowerCase().replace(/\.$/, '');
+  if (d.length > 253 || !d.includes('.')) return null;
+  if (!/^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/.test(d)) return null;
+  return d;
+}
+
+function mxCacheKey(rootDomain) {
+  return `gsi_mx:${rootDomain}`;
+}
+
 /**
  * Build a Google favicon service URL for a domain.
  */
@@ -368,24 +437,32 @@ function cacheKey(domain) {
 }
 
 async function getCached(domain) {
-  const key = cacheKey(domain);
-  try {
-    const result = await chrome.storage.local.get(key);
-    const entry = result[key];
-    if (!entry) return null;
-    if (Date.now() - entry.ts > CACHE_TTL_MS) {
-      chrome.storage.local.remove(key);
-      return null;
-    }
-    return entry.data;
-  } catch {
-    return null;
-  }
+  return (await getCachedByKey(cacheKey(domain))) || null;
 }
 
 async function setCache(domain, data) {
+  return setCacheByKey(cacheKey(domain), data);
+}
+
+// Returns undefined on a miss, so a cached false value is distinguishable.
+async function getCachedByKey(key) {
   try {
-    await chrome.storage.local.set({ [cacheKey(domain)]: { data, ts: Date.now() } });
+    const result = await chrome.storage.local.get(key);
+    const entry = result[key];
+    if (!entry) return undefined;
+    if (typeof entry.ts !== 'number' || Date.now() - entry.ts > CACHE_TTL_MS) {
+      chrome.storage.local.remove(key);
+      return undefined;
+    }
+    return entry.data;
+  } catch {
+    return undefined;
+  }
+}
+
+async function setCacheByKey(key, data) {
+  try {
+    await chrome.storage.local.set({ [key]: { data, ts: Date.now() } });
   } catch {
     // Storage full or unavailable — continue without caching
   }
@@ -444,6 +521,37 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         if (!r.gsi_first_use_time) chrome.storage.local.set({ gsi_first_use_time: Date.now() });
       });
       sendResponse(info);
+    })();
+
+    return true;
+  }
+
+  if (msg.action === 'checkDomain') {
+    // Called only for To/Cc-only participant domains. Only the root domain is
+    // sent to dns.google, and the user's own domain is never looked up.
+    const domain = normalizeDomain(msg.domain);
+    if (!domain) {
+      sendResponse({ error: 'Invalid domain' });
+      return false;
+    }
+    const rootDomain = getRootDomain(domain);
+    const own = normalizeDomain(msg.ownDomain);
+    if (own && getRootDomain(own) === rootDomain) {
+      sendResponse({ domain: rootDomain, acceptsMail: null, skipped: 'own' });
+      return false;
+    }
+
+    (async () => {
+      const key = mxCacheKey(rootDomain);
+      const cached = await getCachedByKey(key);
+      if (typeof cached === 'boolean') {
+        sendResponse({ domain: rootDomain, acceptsMail: cached });
+        return;
+      }
+      const acceptsMail = await checkDomainMx(rootDomain);
+      // Failed lookups (null) are not cached, so they are retried next time.
+      if (acceptsMail !== null) await setCacheByKey(key, acceptsMail);
+      sendResponse({ domain: rootDomain, acceptsMail });
     })();
 
     return true;
