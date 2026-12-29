@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- [0d583c0](https://github.com/lankeami/gmail-sender-info/commit/0d583c0a0c3f626319ccb87f03e7129c38a2abf4) Add failing thread participants tests (#79)
+  Covers buildThreadParticipants(), groupByOrg() and classifyOrg(): sender vs To/Cc-only split, you labeled "You", raw/print-view match by address and minute, latest-20 cap with older count, root-domain grouping, and row states verified/failed/sender-unchecked/unverified-sender/domain-only/flagged/own. Red until step 6 implements the functions in src/content.js.
 - [84179d7](https://github.com/lankeami/gmail-sender-info/commit/84179d753121cbcab390d6f92cbbd1cca565ddf1) Use Gmail's placeholder avatar for the sender-search fallback
   When the sender has no real photo, reuse Gmail's own default-user avatar image (from the sender's avatar element) inside the fallback link instead of the envelope glyph. The glyph remains when no placeholder is found or the image fails to load, and a glyph fallback is upgraded on a later retry.
 
