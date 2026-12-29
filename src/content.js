@@ -1277,6 +1277,12 @@
     return list;
   }
 
+  /** True when any people row is failed, unverified-sender or flagged (a review warning). */
+  function peopleRowsWarning(rows) {
+    if (!Array.isArray(rows)) return false;
+    return rows.some(r => !!r && (r.state === 'failed' || r.state === 'unverified-sender' || r.state === 'flagged'));
+  }
+
   /**
    * Render the chip state/text and rebuild the org rows (one per root domain).
    * Collapsed by default; failed / unverified-sender / flagged rows show
@@ -1594,7 +1600,14 @@
         bannerState.peopleRows = rows;
         // Cached rows carry no opener domain: the INTRO line waits for the fresh pass.
         bannerState.introText = openerDomain === null ? null : introLineText(rows, openerDomain);
+        // Failed / unverified-sender / flagged rows are review warnings, like DELAYED.
+        bannerState.peopleWarning = false;
+        if (peopleRowsWarning(rows)) {
+          bannerState.peopleWarning = true;
+          noteReviewWarning();
+        }
         if (typeof bannerState.onPeople === 'function') bannerState.onPeople();
+        if (typeof bannerState.onVerdict === 'function') bannerState.onVerdict();
       }
     };
 
@@ -2340,7 +2353,9 @@
     const ai = verdicts && verdicts.ai;
     const shownThisTab = !!(session && session.shownThisTab);
     const delayed = !!(verdicts && verdicts.delayed);
-    const warning = auth === 'caution' || auth === 'dangerous' || ai === 'Caution' || ai === 'Reject' || delayed;
+    const peopleWarning = !!(verdicts && verdicts.peopleWarning);
+    const warning = auth === 'caution' || auth === 'dangerous' || ai === 'Caution' || ai === 'Reject'
+      || delayed || peopleWarning;
     if (warning) return { shownThisTab: shownThisTab, storage: null, removeRow: true };
     return { shownThisTab: shownThisTab, storage: null, removeRow: false };
   }
@@ -2354,6 +2369,7 @@
     if (!state || !verdicts) return 'missing-state';
     if (verdicts.auth === 'caution' || verdicts.auth === 'dangerous') return 'warning';
     if (verdicts.delayed) return 'warning';
+    if (verdicts.peopleWarning) return 'warning';
     if (verdicts.auth !== 'trusted') return 'auth-pending';
     if (verdicts.aiDone !== true) return 'ai-pending';
     if (verdicts.ai === 'Caution' || verdicts.ai === 'Reject') return 'warning';
@@ -2502,13 +2518,17 @@
     else banner.appendChild(row);
   }
 
-  /** Verdict inputs for the review prompt; delayed is a DELAYED (timestamp anomaly) warning. */
+  /**
+   * Verdict inputs for the review prompt; delayed is a DELAYED (timestamp anomaly)
+   * warning and peopleWarning a failed / unverified-sender / flagged people row.
+   */
   function reviewVerdicts(bannerState) {
     return {
       auth: bannerState.authVerdict,
       ai: bannerState.aiVerdict,
       aiDone: bannerState.aiDone,
       delayed: !!bannerState.delayed,
+      peopleWarning: !!bannerState.peopleWarning,
     };
   }
 
@@ -2587,7 +2607,7 @@
     // authVerdict stays null until the final verdict (trusted/caution/dangerous).
     // aiDone stays false until analysis finishes, fails, or on-device AI is unavailable.
     // aiVerdict stays null unless Gemini Nano returns Ok, Caution, or Reject.
-    const bannerState = { resolvedLogoSource: null, authVerdict: null, aiVerdict: null, aiDone: false, delayed: false };
+    const bannerState = { resolvedLogoSource: null, authVerdict: null, aiVerdict: null, aiDone: false, delayed: false, peopleWarning: false };
     bannerState.onVerdict = () => syncReviewPrompt(banner, bannerState);
 
     // Logo source text element (in details panel, created later but referenced in callback)
