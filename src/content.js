@@ -929,6 +929,144 @@
     return 'caution';
   }
 
+  // --- Thread participants (issue #79) ---
+
+  /**
+   * Merge the print-view participant list with raw-header (view=om) auth.
+   * printView:   [{ from: { name, email }, to: [...], cc: [...], date }]
+   * rawMessages: [{ id, fromEmail, date, authResults }]; only the latest 20
+   *              by date are used, the rest are counted in `olderCount`.
+   * A raw message counts toward a sender's `checks` only when it matches one of
+   * that sender's print-view messages by address and Date to the minute.
+   * Returns { senders, recipients, uniqueCount, olderCount }.
+   */
+  function buildThreadParticipants({ printView = [], rawMessages = [], userEmail = '' } = {}) {
+    const RAW_CAP = 20;
+    const me = String(userEmail || '').trim().toLowerCase();
+    const norm = (email) => String(email || '').trim().toLowerCase();
+    const minuteOf = (date) => {
+      const t = date instanceof Date ? date.getTime() : Date.parse(date);
+      return Number.isFinite(t) ? Math.floor(t / 60000) : null;
+    };
+    const person = (entry) => {
+      const email = norm(entry && entry.email);
+      const name = String((entry && entry.name) || '').trim();
+      return { email, name, label: email === me ? 'You' : (name || email), isYou: email === me };
+    };
+
+    const senders = new Map();
+    const sentMessages = []; // { email, minute, sender }
+    for (const msg of printView) {
+      const from = person(msg && msg.from);
+      if (!from.email) continue;
+      let sender = senders.get(from.email);
+      if (!sender) {
+        sender = { ...from, sentCount: 0, checks: [] };
+        senders.set(from.email, sender);
+      } else if (!sender.name && from.name) {
+        sender.name = from.name;
+        if (!sender.isYou) sender.label = from.name;
+      }
+      sender.sentCount++;
+      sentMessages.push({ email: from.email, minute: minuteOf(msg.date), sender, matched: false });
+    }
+
+    const recipients = new Map();
+    for (const msg of printView) {
+      for (const entry of [...((msg && msg.to) || []), ...((msg && msg.cc) || [])]) {
+        const r = person(entry);
+        if (!r.email || senders.has(r.email)) continue;
+        const existing = recipients.get(r.email);
+        if (!existing) recipients.set(r.email, r);
+        else if (!existing.name && r.name) {
+          existing.name = r.name;
+          if (!existing.isYou) existing.label = r.name;
+        }
+      }
+    }
+
+    const dated = rawMessages
+      .map(m => ({ m, t: minuteOf(m && m.date) }))
+      .sort((a, b) => (b.t === null ? -Infinity : b.t) - (a.t === null ? -Infinity : a.t));
+    const kept = dated.slice(0, RAW_CAP);
+    for (const { m, t } of kept) {
+      if (t === null) continue;
+      const email = norm(m.fromEmail);
+      const match = sentMessages.find(s => !s.matched && s.email === email && s.minute === t);
+      if (!match) continue;
+      match.matched = true;
+      match.sender.checks.push(getVerdict(m.authResults || null));
+    }
+
+    return {
+      senders: [...senders.values()],
+      recipients: [...recipients.values()],
+      uniqueCount: senders.size + recipients.size,
+      olderCount: Math.max(0, rawMessages.length - RAW_CAP),
+    };
+  }
+
+  /**
+   * Group buildThreadParticipants() output by root domain.
+   * Returns [{ domain, isOwn, senders, recipients }].
+   */
+  function groupByOrg(participants, userEmail) {
+    const domainOf = (email) => {
+      const at = String(email || '').lastIndexOf('@');
+      return at === -1 ? '' : getRootDomain(email.slice(at + 1));
+    };
+    const ownDomain = domainOf(String(userEmail || '').trim().toLowerCase());
+    const orgs = new Map();
+    const orgFor = (email) => {
+      const domain = domainOf(email);
+      if (!domain) return null;
+      if (!orgs.has(domain)) orgs.set(domain, { domain, isOwn: domain === ownDomain, senders: [], recipients: [] });
+      return orgs.get(domain);
+    };
+    for (const s of (participants && participants.senders) || []) {
+      const org = orgFor(s.email);
+      if (org) org.senders.push(s);
+    }
+    for (const r of (participants && participants.recipients) || []) {
+      const org = orgFor(r.email);
+      if (org) org.recipients.push(r);
+    }
+    return [...orgs.values()];
+  }
+
+  /**
+   * Classify one org row. `checks` holds the To/Cc-only domain checks:
+   * { acceptsMail: true|false|null, lookalikeOf, nameMismatches: [email] }.
+   * Returns { state, facts } with state one of 'verified', 'failed',
+   * 'sender-unchecked', 'unverified-sender', 'domain-only', 'flagged', 'own'.
+   * A failed sender outranks `own`, so a spoofed own-domain message still shows.
+   */
+  function classifyOrg(org, checks) {
+    const c = checks || {};
+    const senders = (org && org.senders) || [];
+    const verdicts = senders.flatMap(s => s.checks || []);
+    const sentTotal = senders.reduce((n, s) => n + (s.sentCount || 0), 0);
+
+    if (verdicts.includes('dangerous')) return { state: 'failed', facts: ['auth failed'] };
+    if (org && org.isOwn) return { state: 'own', facts: ['your org'] };
+    if (verdicts.includes('caution')) return { state: 'unverified-sender', facts: ['auth incomplete'] };
+    if (verdicts.length > 0) {
+      const facts = ['DMARC pass'];
+      if (verdicts.length < sentTotal) facts.push(`${verdicts.length} of ${sentTotal} checked`);
+      return { state: 'verified', facts };
+    }
+    if (senders.length > 0) {
+      return { state: 'sender-unchecked', facts: [`sent ${sentTotal} · open a message to verify`] };
+    }
+
+    const flags = [];
+    if (c.lookalikeOf) flags.push(`looks like ${c.lookalikeOf}`);
+    if (c.acceptsMail === false) flags.push("doesn't accept mail");
+    if (Array.isArray(c.nameMismatches) && c.nameMismatches.length > 0) flags.push("name doesn't match address");
+    if (flags.length > 0) return { state: 'flagged', facts: flags };
+    return { state: 'domain-only', facts: ['CC only'] };
+  }
+
   // --- Strip pill helpers ---
 
   function createPill(label, state, isVerdict = false) {
