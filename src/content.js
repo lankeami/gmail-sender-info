@@ -1067,6 +1067,43 @@
     return { replyToEmail, replyToDomain, senderDomain };
   }
 
+  /**
+   * BCC and Reply-To checks from a fetchEmailHeaders() result. Header parsing
+   * only (not AI), so the pills work when Gemini Nano is unavailable.
+   * Returns computed values only, never raw header text, so it is safe to cache:
+   * { origSender, recipientStatus: 'bcc'|'direct'|null, replyToMismatch }.
+   */
+  function computeRecipientChecks(headerResult, envelopeEmail) {
+    let origSender = null;
+    if (headerResult.authData?.originalSender) {
+      origSender = headerResult.authData.originalSender;
+    } else if (headerResult.headers) {
+      const ml = parseMailingListHeaders(headerResult.headers);
+      if (ml) origSender = ml.originalSender;
+    }
+
+    let recipientHeaders = null;
+    if (headerResult.authData) {
+      recipientHeaders = {
+        to: headerResult.authData.toHeader || '',
+        cc: headerResult.authData.ccHeader || '',
+        bcc: headerResult.authData.bccHeader || '',
+        deliveredTo: headerResult.authData.deliveredTo || '',
+        isMailingList: headerResult.authData.isMailingList || false,
+        replyTo: headerResult.authData.replyTo || '',
+      };
+    } else if (headerResult.headers) {
+      recipientHeaders = parseRecipientHeaders(headerResult.headers);
+    }
+
+    // Reply-To mismatch is suppressed for mailing-list forwarding (origSender)
+    return {
+      origSender,
+      recipientStatus: detectBccStatus(recipientHeaders),
+      replyToMismatch: detectReplyToMismatch(recipientHeaders?.replyTo, envelopeEmail, origSender),
+    };
+  }
+
   // --- Verdict logic ---
 
   function getVerdict(authResults, info) {
@@ -1647,6 +1684,23 @@
     // Everyone on the thread, not only the open message's sender (not gated on AI)
     if (pills.people) checkThreadParticipants(pills.people, bannerState);
 
+    // BCC / Reply-To results for the AI request; resolves null when headers are unavailable
+    let resolveRecipientChecks;
+    const recipientChecks = new Promise((resolve) => { resolveRecipientChecks = resolve; });
+    if (bannerState) bannerState.recipientChecks = recipientChecks;
+
+    const applyRecipientChecks = (checks) => {
+      if (checks && checks.recipientStatus === 'bcc' && pills.bcc) {
+        pills.bcc.style.display = '';
+      }
+      const mismatch = checks && checks.replyToMismatch;
+      if (mismatch && pills.replyTo) {
+        pills.replyTo.style.display = '';
+        pills.replyTo.title = `Replies go to ${mismatch.replyToEmail} (${mismatch.replyToDomain}) instead of sender (${mismatch.senderDomain})`;
+      }
+      resolveRecipientChecks(checks || null);
+    };
+
     (async () => {
       const msgResult = getMessageId();
       if (!msgResult) {
@@ -1657,12 +1711,16 @@
       const { id: messageId } = msgResult;
       let authResults = securityCache.get(messageId);
       let timestampAnomaly = authResults ? authResults.timestampAnomaly : null;
-      if (!authResults) {
+      if (authResults) {
+        applyRecipientChecks(authResults.recipientChecks);
+      } else {
         const result = await fetchEmailHeaders(messageId);
         if (result.error) {
           finish('caution');
           return;
         }
+        const checks = computeRecipientChecks(result, envelopeEmail);
+        applyRecipientChecks(checks);
         const ts = getTimestampHeaders(result);
         timestampAnomaly = detectTimestampAnomaly(ts.dates, ts.received);
         const parsed = resolveAuthResults(result);
@@ -1671,6 +1729,7 @@
           // and the cache keeps only computed results, never the raw header text
           const { rawHeaderBlock, rawHeaderLines, ...computed } = parsed;
           computed.timestampAnomaly = timestampAnomaly;
+          computed.recipientChecks = checks;
           authResults = computed;
           securityCache.set(messageId, authResults);
         } else {
@@ -1722,7 +1781,7 @@
       }
 
       finish(verdictKey);
-    })();
+    })().finally(() => resolveRecipientChecks(null)); // no-op once checks are applied
   }
 
   // --- Tooltip (inbox hover) ---
@@ -2851,6 +2910,7 @@
     createSecuritySection(
       {
         spf: spfPill, dkim: dkimPill, dmarc: dmarcPill, verdict: verdictPill, timestamp: timestampPill,
+        bcc: bccPill, replyTo: replyToPill,
         people: { chip: peopleChip, list: peopleList },
       },
       geminiIcon,
@@ -2986,63 +3046,24 @@
         emptyBodyPill.style.display = '';
       }
 
-      // Use X-Original-Sender for AI scoring when it points to a different domain
-      // Also detect BCC status from To/Cc headers
-      if (msgResult) {
-        const headerResult = await fetchEmailHeaders(msgResult.id);
-        if (!headerResult.error) {
-          let origSender = null;
-          if (headerResult.authData?.originalSender) {
-            origSender = headerResult.authData.originalSender;
-          } else if (headerResult.headers) {
-            const ml = parseMailingListHeaders(headerResult.headers);
-            if (ml) origSender = ml.originalSender;
+      // BCC / Reply-To pills are set by createSecuritySection(); pass the same
+      // results to the AI. Use X-Original-Sender for AI scoring when it points
+      // to a different domain.
+      const recipientChecks = await bannerState.recipientChecks;
+      if (recipientChecks) {
+        const origSender = recipientChecks.origSender;
+        if (origSender && origSender !== envelopeEmail) {
+          const origDomain = origSender.split('@')[1];
+          const envDomain = envelopeEmail.split('@')[1];
+          if (origDomain && origDomain !== envDomain) {
+            emailData.senderEmail = origSender;
           }
-          if (origSender && origSender !== envelopeEmail) {
-            const origDomain = origSender.split('@')[1];
-            const envDomain = envelopeEmail.split('@')[1];
-            if (origDomain && origDomain !== envDomain) {
-              emailData.senderEmail = origSender;
-            }
-          }
-
-          // BCC detection from To/Cc headers
-          let recipientHeaders = null;
-          if (headerResult.authData) {
-            recipientHeaders = {
-              to: headerResult.authData.toHeader || '',
-              cc: headerResult.authData.ccHeader || '',
-              bcc: headerResult.authData.bccHeader || '',
-              deliveredTo: headerResult.authData.deliveredTo || '',
-              isMailingList: headerResult.authData.isMailingList || false,
-              replyTo: headerResult.authData.replyTo || '',
-            };
-          } else if (headerResult.headers) {
-            recipientHeaders = parseRecipientHeaders(headerResult.headers);
-          }
-          const bccStatus = detectBccStatus(recipientHeaders);
-          if (bccStatus === 'bcc') {
-            bccPill.style.display = '';
-            emailData.recipientStatus = 'bcc';
-          } else if (bccStatus === 'direct') {
-            emailData.recipientStatus = 'direct';
-          }
-          banner.__gsiBccDebug = {
-            deliveredTo: recipientHeaders?.deliveredTo || '',
-            to: (recipientHeaders?.to || '').substring(0, 300),
-            cc: (recipientHeaders?.cc || '').substring(0, 300),
-            bcc: (recipientHeaders?.bcc || '').substring(0, 300),
-            status: bccStatus,
-          };
-
-          // Reply-To mismatch detection (suppress for mailing-list forwarding)
-          const replyToHeader = recipientHeaders?.replyTo;
-          const replyToMismatch = detectReplyToMismatch(replyToHeader, envelopeEmail, origSender);
-          if (replyToMismatch) {
-            replyToPill.style.display = '';
-            replyToPill.title = `Replies go to ${replyToMismatch.replyToEmail} (${replyToMismatch.replyToDomain}) instead of sender (${replyToMismatch.senderDomain})`;
-            emailData.replyToMismatch = replyToMismatch;
-          }
+        }
+        if (recipientChecks.recipientStatus === 'bcc' || recipientChecks.recipientStatus === 'direct') {
+          emailData.recipientStatus = recipientChecks.recipientStatus;
+        }
+        if (recipientChecks.replyToMismatch) {
+          emailData.replyToMismatch = recipientChecks.replyToMismatch;
         }
       }
 

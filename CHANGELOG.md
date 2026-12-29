@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- [863b901](https://github.com/lankeami/gmail-sender-info/commit/863b901db17cc5aa1027d58e9f4ce9fd4718fabc) Move BCC and Reply-To detection into createSecuritySection (#79)
+  Pills now render from header parsing even when Gemini Nano is unavailable. Computed results (origSender, recipientStatus, replyToMismatch) are cached on the security cache entry and handed to the AI path via bannerState.recipientChecks, so the AI request fields are unchanged. Makes tests/bcc-replyto-no-ai.js pass.
 - [87b75bf](https://github.com/lankeami/gmail-sender-info/commit/87b75bfa6dd7d76e58451e66bfa78d310f247c43) Add failing review-prompt tests for thread people warnings (#79)
   failed, unverified-sender and flagged people rows must block the review prompt and set gsi_warned_at, like DELAYED. Unit cases pin the peopleRowsWarning(rows) / reviewVerdicts().peopleWarning contract; the jsdom flow drives real print-view and view=om replies for each row state plus a clean-thread control. Red until step 26 wires bannerState.peopleWarning.
 - [20071ea](https://github.com/lankeami/gmail-sender-info/commit/20071ea21540f92e93066f4355d4ae67ef72b98b) Add failing AI prompt tests for thread verifiedSenders/flagged context (#79)
