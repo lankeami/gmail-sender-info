@@ -867,6 +867,33 @@
   }
 
   /**
+   * Check whether a display name claims a different domain than its address.
+   * Looks for an email address or a `something.tld` domain inside the name and
+   * compares root domains. A plain personal name ("Dr. Jane Doe", "A.J. Smith")
+   * has no 2+ letter TLD and is never flagged.
+   * Returns { claimedDomain, actualDomain } (lowercase root domains) or null.
+   */
+  function displayNameMismatch(name, email) {
+    if (typeof name !== 'string' || typeof email !== 'string') return null;
+    const addr = email.trim().toLowerCase().match(/^[^@\s]+@([a-z0-9-]+(?:\.[a-z0-9-]+)+)$/);
+    if (!addr) return null;
+    const actualDomain = getRootDomain(addr[1]);
+    let text = name.toLowerCase();
+    const claimed = [];
+    const emailRe = /[^\s@<>()"',;|[\]]+@([a-z0-9-]+(?:\.[a-z0-9-]+)+)/g;
+    let m;
+    while ((m = emailRe.exec(text))) claimed.push(m[1]);
+    text = text.replace(emailRe, ' ');
+    const domainRe = /(?:^|[^a-z0-9.@-])((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24})(?![a-z0-9-]|\.[a-z0-9])/g;
+    while ((m = domainRe.exec(text))) claimed.push(m[1]);
+    for (const domain of claimed) {
+      const claimedDomain = getRootDomain(domain.replace(/\.$/, ''));
+      if (claimedDomain !== actualDomain) return { claimedDomain, actualDomain };
+    }
+    return null;
+  }
+
+  /**
    * Detect Reply-To domain mismatch against the sender domain.
    * When originalSenderEmail is provided (mailing-list forwarding), also
    * compares Reply-To against the original sender — suppresses the warning
