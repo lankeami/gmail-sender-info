@@ -1,0 +1,328 @@
+/**
+ * Assertions for thread participants (issue #79, spec
+ * docs/superpowers/specs/2026-12-29-thread-participants-design.md).
+ * Extracts buildThreadParticipants(), groupByOrg() and classifyOrg() from
+ * src/content.js at runtime so the tests exercise the shipped code.
+ * Run: node tests/thread-participants.js
+ *
+ * Contract (pure functions, no DOM):
+ *
+ * buildThreadParticipants({ printView, rawMessages, userEmail })
+ *   printView:   [{ from: { name, email }, to: [{ name, email }], cc: [{ name, email }], date }]
+ *                One entry per message, from the print-view parser. `date` is a
+ *                Date or a Date-parsable string.
+ *   rawMessages: [{ id, fromEmail, date, authResults: { spf, dkim, dmarc } | null }]
+ *                One entry per message fetched via view=om. `date` is the raw
+ *                Date header. Only the latest 20 (by date) are used; the rest
+ *                are reported as `olderCount`.
+ *   userEmail:   your address (Delivered-To).
+ *   Returns {
+ *     senders:    [{ email, name, label, isYou, sentCount, checks: [verdict] }],
+ *     recipients: [{ email, name, label, isYou }],   // To/Cc only, never sent
+ *     uniqueCount,                                   // unique addresses incl. you
+ *     olderCount,                                    // raw messages beyond the latest 20
+ *   }
+ *   Emails are lowercased. `label` is "You" for userEmail, else name || email.
+ *   A raw message counts toward a sender's `checks` (getVerdict() result) only
+ *   when it matches one of that sender's print-view messages by address
+ *   (case-insensitive) and Date to the minute.
+ *
+ * groupByOrg(participants, userEmail)
+ *   Returns [{ domain, isOwn, senders: [...], recipients: [...] }], one per
+ *   root domain (getRootDomain()). isOwn is true for userEmail's root domain.
+ *
+ * classifyOrg(org, checks)
+ *   checks: { acceptsMail: true|false|null, lookalikeOf: string|null,
+ *             nameMismatches: [email] } (To/Cc-only domain checks; optional)
+ *   Returns { state, facts: [string] } with state one of
+ *   'verified' | 'failed' | 'sender-unchecked' | 'unverified-sender' |
+ *   'domain-only' | 'flagged' | 'own'.
+ */
+
+const fs = require('fs');
+const path = require('path');
+
+function extractFunction(source, name) {
+  const marker = `function ${name}(`;
+  const start = source.indexOf(marker);
+  if (start === -1) throw new Error(`${name} not found in src/content.js`);
+  // Skip the parameter list first so destructured/default params ({ a = [] })
+  // are not mistaken for the body.
+  let parens = 0;
+  let bodyStart = -1;
+  for (let i = start + marker.length - 1; i < source.length; i++) {
+    if (source[i] === '(') parens++;
+    else if (source[i] === ')' && --parens === 0) { bodyStart = source.indexOf('{', i); break; }
+  }
+  if (bodyStart === -1) throw new Error(`Unbalanced parens extracting ${name}`);
+  let depth = 0;
+  for (let i = bodyStart; i < source.length; i++) {
+    if (source[i] === '{') depth++;
+    else if (source[i] === '}') {
+      depth--;
+      if (depth === 0) return source.slice(start, i + 1);
+    }
+  }
+  throw new Error(`Unbalanced braces extracting ${name}`);
+}
+
+// eval is safe here: input is this repo's own committed source.
+const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'content.js'), 'utf8');
+const tldMatch = src.match(/const MULTI_PART_TLDS = new Set\(\[[\s\S]*?\]\);/);
+// Existing dependencies plus the functions under test. Add any helper the
+// implementation introduces to this list.
+const names = ['getRootDomain', 'getVerdict', 'buildThreadParticipants', 'groupByOrg', 'classifyOrg'];
+
+let fns;
+try {
+  if (!tldMatch) throw new Error('MULTI_PART_TLDS not found in src/content.js');
+  fns = new Function(tldMatch[0] + '\n' + names.map(n => extractFunction(src, n)).join('\n') +
+    `\nreturn { ${names.join(', ')} };`)();
+} catch (err) {
+  console.log(`  FAIL: load functions — ${err.message}`);
+  console.log('\n0 passed, 1 failed');
+  process.exit(1);
+}
+const { buildThreadParticipants, groupByOrg, classifyOrg } = fns;
+
+let passed = 0;
+let failed = 0;
+function assert(name, cond, detail) {
+  if (cond) { console.log(`  PASS: ${name}`); passed++; }
+  else { console.log(`  FAIL: ${name}${detail !== undefined ? ' — ' + JSON.stringify(detail) : ''}`); failed++; }
+}
+function run(name, fn) {
+  try { fn(); } catch (err) { assert(`${name} (threw ${err.message})`, false); }
+}
+
+const PASS = { spf: 'pass', dkim: 'pass', dmarc: 'pass' };
+const FAIL = { spf: 'fail', dkim: 'fail', dmarc: 'fail' };
+const PARTIAL = { spf: 'pass', dkim: null, dmarc: null };
+
+const ME = 'me@acme.com';
+const p = (name, email) => ({ name, email });
+// Print-view date for minute m on 2026-12-21 (UTC).
+const pvDate = (m) => new Date(Date.UTC(2026, 11, 21, 10, m, 0));
+// Raw Date header for the same minute, with seconds.
+const rawDate = (m, s = 42) =>
+  `Mon, 21 Dec 2026 10:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')} +0000`;
+
+// Intro thread: alice@acme.com (colleague) introduces bob@globex.com to
+// carol@initech.co.uk; carol replies; dave@umbrella.org is Cc only.
+const introPrintView = [
+  { from: p('Alice A', 'Alice@Acme.com'), to: [p('Bob B', 'bob@globex.com'), p('Carol C', 'carol@initech.co.uk')],
+    cc: [p('Me', ME)], date: pvDate(0) },
+  { from: p('Carol C', 'carol@mail.initech.co.uk'), to: [p('Alice A', 'alice@acme.com')],
+    cc: [p('Bob B', 'bob@globex.com'), p('Dave D', 'dave@umbrella.org'), p('Me', 'ME@acme.com')], date: pvDate(5) },
+  { from: p('Bob B', 'bob@globex.com'), to: [p('Carol C', 'carol@mail.initech.co.uk')],
+    cc: [p('Alice A', 'alice@acme.com')], date: pvDate(9) },
+];
+const introRaw = [
+  { id: 'm1', fromEmail: 'alice@acme.com', date: rawDate(0), authResults: PASS },
+  { id: 'm2', fromEmail: 'CAROL@mail.initech.co.uk', date: rawDate(5, 3), authResults: PASS },
+];
+
+console.log('buildThreadParticipants: sender vs To/Cc-only split');
+run('split', () => {
+  const r = buildThreadParticipants({ printView: introPrintView, rawMessages: introRaw, userEmail: ME });
+  const senderEmails = r.senders.map(s => s.email).sort();
+  const recipientEmails = r.recipients.map(s => s.email).sort();
+  assert('senders are everyone who sent a message (lowercased)',
+    JSON.stringify(senderEmails) === JSON.stringify(['alice@acme.com', 'bob@globex.com', 'carol@mail.initech.co.uk']), senderEmails);
+  assert('recipients are To/Cc-only people',
+    JSON.stringify(recipientEmails) === JSON.stringify(['carol@initech.co.uk', 'dave@umbrella.org', ME]), recipientEmails);
+  assert('someone who was on To and later sent is a sender, not a recipient',
+    !r.recipients.some(x => x.email === 'bob@globex.com'));
+  assert('duplicate addresses (case-insensitive) appear once',
+    r.recipients.filter(x => x.email === ME).length === 1 && r.senders.filter(x => x.email === 'alice@acme.com').length === 1);
+  assert('uniqueCount counts unique addresses including you', r.uniqueCount === 6, r.uniqueCount);
+  const bob = r.senders.find(s => s.email === 'bob@globex.com');
+  assert('sentCount counts print-view messages', bob && bob.sentCount === 1, bob);
+  const alice = r.senders.find(s => s.email === 'alice@acme.com');
+  assert('sender label is the display name', alice && alice.label === 'Alice A', alice);
+});
+
+console.log('buildThreadParticipants: you labeled "You"');
+run('you', () => {
+  const r = buildThreadParticipants({ printView: introPrintView, rawMessages: introRaw, userEmail: 'Me@Acme.com' });
+  const me = r.recipients.find(x => x.email === ME);
+  assert('you (case-insensitive) are labeled "You"', me && me.label === 'You' && me.isYou === true, me);
+  assert('nobody else is labeled "You"',
+    [...r.senders, ...r.recipients].filter(x => x.label === 'You').length === 1);
+  const pv = [
+    { from: p('Me', ME), to: [p('Bob B', 'bob@globex.com')], cc: [], date: pvDate(1) },
+    { from: p('Bob B', 'bob@globex.com'), to: [p('Me', ME)], cc: [], date: pvDate(2) },
+  ];
+  const r2 = buildThreadParticipants({ printView: pv, rawMessages: [], userEmail: ME });
+  const meSender = r2.senders.find(x => x.email === ME);
+  assert('you as a sender are labeled "You"', meSender && meSender.label === 'You' && meSender.isYou === true, meSender);
+  const bob = r2.recipients.find(x => x.email === 'bob@globex.com') || r2.senders.find(x => x.email === 'bob@globex.com');
+  assert('a person without a display name falls back to the address',
+    buildThreadParticipants({ printView: [{ from: p('', 'x@y.com'), to: [], cc: [], date: pvDate(1) }], rawMessages: [], userEmail: ME })
+      .senders[0].label === 'x@y.com');
+  assert('other people keep their names', bob && bob.label === 'Bob B', bob);
+});
+
+console.log('buildThreadParticipants: raw messages matched by address + minute');
+run('matching', () => {
+  const r = buildThreadParticipants({ printView: introPrintView, rawMessages: introRaw, userEmail: ME });
+  const carol = r.senders.find(s => s.email === 'carol@mail.initech.co.uk');
+  assert('raw message with different seconds and case matches its print-view message',
+    carol && carol.checks.length === 1 && carol.checks[0] === 'trusted', carol);
+  const bob = r.senders.find(s => s.email === 'bob@globex.com');
+  assert('sender with no fetched message has no checks', bob && bob.checks.length === 0, bob);
+  const r2 = buildThreadParticipants({
+    printView: introPrintView,
+    rawMessages: [{ id: 'x', fromEmail: 'bob@globex.com', date: rawDate(30), authResults: PASS }],
+    userEmail: ME,
+  });
+  const bob2 = r2.senders.find(s => s.email === 'bob@globex.com');
+  assert('raw message whose minute matches none of the sender\'s messages is not counted',
+    bob2 && bob2.checks.length === 0, bob2);
+  const r3 = buildThreadParticipants({
+    printView: introPrintView,
+    rawMessages: [{ id: 'y', fromEmail: 'alice@acme.com', date: rawDate(9), authResults: PASS }],
+    userEmail: ME,
+  });
+  const alice3 = r3.senders.find(s => s.email === 'alice@acme.com');
+  assert('raw message matching another sender\'s minute is not counted for the wrong address',
+    alice3 && alice3.checks.length === 0, alice3);
+  const r4 = buildThreadParticipants({
+    printView: introPrintView,
+    rawMessages: [{ id: 'z', fromEmail: 'carol@mail.initech.co.uk', date: rawDate(5), authResults: FAIL }],
+    userEmail: ME,
+  });
+  const carol4 = r4.senders.find(s => s.email === 'carol@mail.initech.co.uk');
+  assert('check uses getVerdict() (fail → dangerous)', carol4 && carol4.checks[0] === 'dangerous', carol4);
+  const r5 = buildThreadParticipants({
+    printView: introPrintView,
+    rawMessages: [{ id: 'n', fromEmail: 'carol@mail.initech.co.uk', date: rawDate(5), authResults: null }],
+    userEmail: ME,
+  });
+  const carol5 = r5.senders.find(s => s.email === 'carol@mail.initech.co.uk');
+  assert('missing auth results → caution', carol5 && carol5.checks[0] === 'caution', carol5);
+});
+
+console.log('buildThreadParticipants: latest-20 cap with older count');
+run('cap', () => {
+  const pv = [];
+  const raw = [];
+  for (let m = 0; m < 25; m++) {
+    pv.push({ from: p('Bob B', 'bob@globex.com'), to: [p('Me', ME)], cc: [], date: pvDate(m) });
+    // Oldest 5 fail, latest 20 pass. Shuffled order: cap must sort by date.
+    raw.push({ id: `id${m}`, fromEmail: 'bob@globex.com', date: rawDate(m), authResults: m < 5 ? FAIL : PASS });
+  }
+  raw.reverse();
+  const r = buildThreadParticipants({ printView: pv, rawMessages: raw, userEmail: ME });
+  const bob = r.senders.find(s => s.email === 'bob@globex.com');
+  assert('older count reports raw messages beyond the latest 20', r.olderCount === 5, r.olderCount);
+  assert('only the latest 20 raw messages are checked', bob && bob.checks.length === 20, bob && bob.checks.length);
+  assert('the dropped messages are the oldest ones', bob && bob.checks.every(c => c === 'trusted'), bob && bob.checks);
+  assert('sentCount still covers every print-view message', bob && bob.sentCount === 25, bob && bob.sentCount);
+  const small = buildThreadParticipants({ printView: introPrintView, rawMessages: introRaw, userEmail: ME });
+  assert('olderCount is 0 under the cap', small.olderCount === 0, small.olderCount);
+});
+
+console.log('groupByOrg: grouping by root domain');
+run('group', () => {
+  const r = buildThreadParticipants({ printView: introPrintView, rawMessages: introRaw, userEmail: ME });
+  const orgs = groupByOrg(r, ME);
+  const domains = orgs.map(o => o.domain).sort();
+  assert('one org per root domain',
+    JSON.stringify(domains) === JSON.stringify(['acme.com', 'globex.com', 'initech.co.uk', 'umbrella.org']), domains);
+  const initech = orgs.find(o => o.domain === 'initech.co.uk');
+  assert('subdomain sender and root-domain recipient share an org (multi-part TLD)',
+    initech && initech.senders.length === 1 && initech.senders[0].email === 'carol@mail.initech.co.uk' &&
+    initech.recipients.length === 1 && initech.recipients[0].email === 'carol@initech.co.uk', initech);
+  const acme = orgs.find(o => o.domain === 'acme.com');
+  assert('your root domain is marked isOwn', acme && acme.isOwn === true, acme);
+  assert('other orgs are not isOwn', orgs.filter(o => o.isOwn).length === 1);
+  assert('acme holds Alice as sender and you as recipient',
+    acme && acme.senders.map(s => s.email).join() === 'alice@acme.com' && acme.recipients.map(s => s.email).join() === ME, acme);
+  const umbrella = orgs.find(o => o.domain === 'umbrella.org');
+  assert('To/Cc-only org has no senders', umbrella && umbrella.senders.length === 0 && umbrella.recipients.length === 1, umbrella);
+});
+
+console.log('classifyOrg: row states');
+const sender = (email, checks, sentCount = checks.length) => ({ email, name: '', label: email, isYou: false, sentCount, checks });
+const rcpt = (email) => ({ email, name: '', label: email, isYou: false });
+const org = (domain, senders, recipients = [], isOwn = false) => ({ domain, isOwn, senders, recipients });
+const facts = (res) => (res && res.facts || []).join(' | ');
+
+run('verified', () => {
+  const res = classifyOrg(org('globex.com', [sender('bob@globex.com', ['trusted', 'trusted'])]), {});
+  assert('every checked message trusted → verified', res.state === 'verified', res);
+  assert('verified facts mention DMARC pass', /DMARC pass/.test(facts(res)), res);
+  const partial = classifyOrg(org('globex.com', [sender('bob@globex.com', ['trusted', 'trusted', 'trusted'], 5)]), {});
+  assert('some unchecked messages still verified', partial.state === 'verified', partial);
+  assert('facts say "3 of 5 checked"', /3 of 5 checked/.test(facts(partial)), partial);
+  const two = classifyOrg(org('globex.com', [sender('bob@globex.com', ['trusted']), sender('eve@globex.com', [], 2)]), {});
+  assert('one checked sender verifies the org even if another is unchecked', two.state === 'verified', two);
+});
+
+run('failed', () => {
+  const res = classifyOrg(org('globex.com', [sender('bob@globex.com', ['trusted', 'dangerous'])]), {});
+  assert('any dangerous message → failed', res.state === 'failed', res);
+  const mixed = classifyOrg(org('globex.com', [sender('bob@globex.com', ['caution']), sender('eve@globex.com', ['dangerous'])]), {});
+  assert('failed outranks unverified-sender', mixed.state === 'failed', mixed);
+});
+
+run('sender-unchecked', () => {
+  const res = classifyOrg(org('globex.com', [sender('bob@globex.com', [], 3)]), {});
+  assert('sent messages but none checked → sender-unchecked', res.state === 'sender-unchecked', res);
+  assert('facts say "sent 3 · open a message to verify"', /sent 3 · open a message to verify/.test(facts(res)), res);
+  const withRcpt = classifyOrg(org('globex.com', [sender('bob@globex.com', [], 1)], [rcpt('ann@globex.com')]), { acceptsMail: true });
+  assert('an org with an unchecked sender is never domain-only', withRcpt.state === 'sender-unchecked', withRcpt);
+});
+
+run('unverified-sender', () => {
+  const res = classifyOrg(org('globex.com', [sender('bob@globex.com', ['trusted', 'caution'])]), {});
+  assert('a caution message → unverified-sender', res.state === 'unverified-sender', res);
+});
+
+run('domain-only', () => {
+  const res = classifyOrg(org('umbrella.org', [], [rcpt('dave@umbrella.org')]),
+    { acceptsMail: true, lookalikeOf: null, nameMismatches: [] });
+  assert('To/Cc only with clean checks → domain-only', res.state === 'domain-only', res);
+  assert('facts say "CC only"', /CC only/.test(facts(res)), res);
+  const unknown = classifyOrg(org('umbrella.org', [], [rcpt('dave@umbrella.org')]), { acceptsMail: null });
+  assert('MX lookup error (null) is never flagged', unknown.state === 'domain-only', unknown);
+  const noChecks = classifyOrg(org('umbrella.org', [], [rcpt('dave@umbrella.org')]));
+  assert('missing checks object → domain-only', noChecks.state === 'domain-only', noChecks);
+});
+
+run('flagged', () => {
+  const look = classifyOrg(org('guidepoint-security.co', [], [rcpt('x@guidepoint-security.co')]),
+    { acceptsMail: true, lookalikeOf: 'guidepointsecurity.com', nameMismatches: [] });
+  assert('lookalike → flagged', look.state === 'flagged', look);
+  assert('facts say "looks like guidepointsecurity.com"', /looks like guidepointsecurity\.com/.test(facts(look)), look);
+  const noMx = classifyOrg(org('nomail.example', [], [rcpt('x@nomail.example')]), { acceptsMail: false });
+  assert('no MX (acceptsMail false) → flagged', noMx.state === 'flagged', noMx);
+  assert('facts say "doesn\'t accept mail"', /doesn't accept mail/.test(facts(noMx)), noMx);
+  const name = classifyOrg(org('evil.com', [], [rcpt('x@evil.com')]),
+    { acceptsMail: true, lookalikeOf: null, nameMismatches: ['x@evil.com'] });
+  assert('display-name mismatch → flagged', name.state === 'flagged', name);
+  assert('facts say "name doesn\'t match address"', /name doesn't match address/.test(facts(name)), name);
+});
+
+run('own', () => {
+  const res = classifyOrg(org('acme.com', [sender('alice@acme.com', ['trusted'])], [rcpt(ME)], true), {});
+  assert('your root domain → own', res.state === 'own', res);
+  assert('facts say "your org"', /your org/.test(facts(res)), res);
+  const ownOnly = classifyOrg(org('acme.com', [], [rcpt(ME)], true), { acceptsMail: false });
+  assert('own domain is never flagged by domain checks', ownOnly.state === 'own', ownOnly);
+});
+
+console.log('end to end: intro thread');
+run('e2e', () => {
+  const r = buildThreadParticipants({ printView: introPrintView, rawMessages: introRaw, userEmail: ME });
+  const states = {};
+  for (const o of groupByOrg(r, ME)) states[o.domain] = classifyOrg(o, { acceptsMail: true, lookalikeOf: null, nameMismatches: [] }).state;
+  assert('acme.com → own', states['acme.com'] === 'own', states);
+  assert('initech.co.uk → verified', states['initech.co.uk'] === 'verified', states);
+  assert('globex.com → sender-unchecked', states['globex.com'] === 'sender-unchecked', states);
+  assert('umbrella.org → domain-only', states['umbrella.org'] === 'domain-only', states);
+});
+
+console.log(`\n${passed} passed, ${failed} failed`);
+if (failed > 0) process.exit(1);
