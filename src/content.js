@@ -457,6 +457,137 @@
   }
 
   /**
+   * Parse an RFC 5322 address-list header value (From, To, Cc, Reply-To).
+   * Handles quoted display names (commas, colons, escaped quotes), RFC 2047
+   * encoded words, group syntax, bare and <addr>-only addresses, folded values,
+   * and case-insensitive de-duplication (first position, first non-empty name).
+   * Self-contained so tests can extract it on its own.
+   * @param {string} value - raw header value
+   * @returns {Array<{name: string, email: string}>}
+   */
+  function parseAddressList(value) {
+    if (typeof value !== 'string' || !value.trim()) return [];
+    const input = value.replace(/\r?\n[ \t]+/g, ' ');
+    const EMAIL_RE = /^[^\s@<>()",;:\\]+@[^\s@<>()",;:\\]+$/;
+    const ENCODED_WORD = /=\?([^?\s]+)\?([BbQq])\?([^?\s]*)\?=/g;
+
+    function decodeBytes(bytes, charset) {
+      try {
+        return new TextDecoder(charset.toLowerCase(), { fatal: false }).decode(bytes);
+      } catch (e) {
+        return new TextDecoder('utf-8').decode(bytes);
+      }
+    }
+
+    function decodeEncodedWords(text) {
+      // Whitespace between adjacent encoded words is not part of the text.
+      const joined = text.replace(/(=\?[^?\s]+\?[BbQq]\?[^?\s]*\?=)\s+(?==\?[^?\s]+\?[BbQq]\?[^?\s]*\?=)/g, '$1');
+      return joined.replace(ENCODED_WORD, (match, charset, encoding, payload) => {
+        try {
+          let bytes;
+          if (encoding.toUpperCase() === 'B') {
+            const bin = atob(payload);
+            bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          } else {
+            const raw = payload.replace(/_/g, ' ');
+            const out = [];
+            for (let i = 0; i < raw.length; i++) {
+              const hex = raw.substr(i + 1, 2);
+              if (raw[i] === '=' && /^[0-9A-Fa-f]{2}$/.test(hex)) {
+                out.push(parseInt(hex, 16));
+                i += 2;
+              } else {
+                out.push(raw.charCodeAt(i) & 0xff);
+              }
+            }
+            bytes = new Uint8Array(out);
+          }
+          return decodeBytes(bytes, charset);
+        } catch (e) {
+          return match;
+        }
+      });
+    }
+
+    // Split into address tokens at top-level commas/semicolons, dropping
+    // group names (text before a top-level colon).
+    const tokens = [];
+    let buf = '';
+    let inQuote = false;
+    let inAngle = false;
+    for (let i = 0; i < input.length; i++) {
+      const ch = input[i];
+      if (inQuote) {
+        buf += ch;
+        if (ch === '\\' && i + 1 < input.length) {
+          buf += input[++i];
+        } else if (ch === '"') {
+          inQuote = false;
+        }
+        continue;
+      }
+      if (ch === '"') { inQuote = true; buf += ch; continue; }
+      if (inAngle) { if (ch === '>') inAngle = false; buf += ch; continue; }
+      if (ch === '<') { inAngle = true; buf += ch; continue; }
+      if (ch === ',' || ch === ';') { tokens.push(buf); buf = ''; continue; }
+      if (ch === ':') { buf = ''; continue; }
+      buf += ch;
+    }
+    tokens.push(buf);
+
+    function parseToken(token) {
+      let display = '';
+      let angle = null;
+      let q = false;
+      for (let i = 0; i < token.length; i++) {
+        const ch = token[i];
+        if (q) {
+          if (ch === '\\' && i + 1 < token.length) { display += token[++i]; continue; }
+          if (ch === '"') { q = false; continue; }
+          display += ch;
+          continue;
+        }
+        if (ch === '"') { q = true; continue; }
+        if (ch === '<') {
+          const end = token.indexOf('>', i + 1);
+          angle = token.slice(i + 1, end === -1 ? token.length : end);
+          i = end === -1 ? token.length : end;
+          continue;
+        }
+        display += ch;
+      }
+      let email;
+      let name = '';
+      if (angle !== null) {
+        email = angle;
+        name = decodeEncodedWords(display.replace(/\s+/g, ' ').trim()).replace(/\s+/g, ' ').trim();
+      } else {
+        email = display;
+      }
+      email = email.trim().toLowerCase();
+      if (!EMAIL_RE.test(email)) return null;
+      return { name, email };
+    }
+
+    const result = [];
+    const byEmail = new Map();
+    for (const token of tokens) {
+      if (!token.trim()) continue;
+      const addr = parseToken(token);
+      if (!addr) continue;
+      const existing = byEmail.get(addr.email);
+      if (existing) {
+        if (!existing.name && addr.name) existing.name = addr.name;
+        continue;
+      }
+      byEmail.set(addr.email, addr);
+      result.push(addr);
+    }
+    return result;
+  }
+
+  /**
    * Determine if the current user was BCC'd on this email.
    * Priority: explicit Bcc header > mailing list detection > To/Cc absence heuristic.
    * @param {Object} recipientHeaders - from parseRecipientHeaders or authData
