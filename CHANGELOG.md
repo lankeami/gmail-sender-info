@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 
+- [62e2c76](https://github.com/lankeami/gmail-sender-info/commit/62e2c768f8d8574d1400fd0c88ac8303368f144b) AI prompt: verifiedSenders exempts SENDER MISMATCH; flagged participants are a medium signal (#79)
 - [863b901](https://github.com/lankeami/gmail-sender-info/commit/863b901db17cc5aa1027d58e9f4ce9fd4718fabc) Move BCC and Reply-To detection into createSecuritySection (#79)
   Pills now render from header parsing even when Gemini Nano is unavailable. Computed results (origSender, recipientStatus, replyToMismatch) are cached on the security cache entry and handed to the AI path via bannerState.recipientChecks, so the AI request fields are unchanged. Makes tests/bcc-replyto-no-ai.js pass.
 - [87b75bf](https://github.com/lankeami/gmail-sender-info/commit/87b75bfa6dd7d76e58451e66bfa78d310f247c43) Add failing review-prompt tests for thread people warnings (#79)

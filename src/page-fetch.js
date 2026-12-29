@@ -302,12 +302,13 @@ window.addEventListener('message', async (event) => {
 const AI_SYSTEM_PROMPT = `You are a cybersecurity expert analyzing email metadata for spam and phishing indicators.
 
 Given the email data below, evaluate these criteria:
-1. SENDER MISMATCH: Does the display name, subject, OR the body content (including company names, department names, portal names, or "signed by" attributions) claim to be from an organization that the email DOMAIN doesn't belong to? This applies even when the display name itself is generic (e.g., "HR", "IT Support", "Billing") — if the BODY repeatedly asserts a specific company/brand identity while the sending domain and links are unrelated to that company's real domain, that is a sender mismatch regardless of what the display name says. IMPORTANT: Only the domain matters — the local part before @ is irrelevant. A personal name from a consumer email provider is NOT a mismatch — only flag when the domain itself doesn't belong to the brand/organization asserted in the display name OR body.
+1. SENDER MISMATCH: Does the display name, subject, OR the body content (including company names, department names, portal names, or "signed by" attributions) claim to be from an organization that the email DOMAIN doesn't belong to? This applies even when the display name itself is generic (e.g., "HR", "IT Support", "Billing") — if the BODY repeatedly asserts a specific company/brand identity while the sending domain and links are unrelated to that company's real domain, that is a sender mismatch regardless of what the display name says. IMPORTANT: Only the domain matters — the local part before @ is irrelevant. A personal name from a consumer email provider is NOT a mismatch — only flag when the domain itself doesn't belong to the brand/organization asserted in the display name OR body. THREAD CONTEXT: If "Verified senders in thread" is present, a different organization in the thread is not a mismatch when that domain appears in verifiedSenders. Replies from other organizations are normal in intro and vendor threads.
 2. URGENCY/THREAT LANGUAGE: Does the subject or body contain urgent threats, scare tactics, or pressure to act immediately? (e.g., "Account Suspended", "Unauthorized Login", "Act Now"). Casual urgency in personal conversation (e.g., "call me ASAP", "need this today") is NOT suspicious.
 3. LINK DISCREPANCIES: Do any links point to domains different from the sender's domain? Note: link shorteners (bit.ly, t.co, goo.gl, tinyurl.com, etc.) and subdomained links (e.g., sender.example.com linking to example.com) are generally acceptable and should NOT be flagged. Personal emails often share links to various sites — this is normal and should NOT be flagged unless the links appear to mimic login pages or financial sites.
 4. BCC RECIPIENT: If "Recipient: BCC" is present, the recipient was blind-copied — they are not in the To or Cc fields. BCC from an unknown sender with no body or a generic subject is highly suspicious (likely spam or phishing probe). BCC alone is not dangerous (newsletters, internal forwards), but combined with other signals (empty body, unknown sender, urgency) it should escalate the verdict.
 5. EMPTY BODY: If "Body: (empty)" is noted, the email has no meaningful content. An empty or near-empty body from an unknown sender is suspicious — legitimate emails almost always contain content. Combined with BCC, this is a strong spam/phishing indicator.
 6. REPLY-TO MISMATCH: If "Reply-To mismatch" data is present, the Reply-To header routes replies to a different domain than the sender's From address. This is the #1 phishing technique — the From address looks legitimate but replies go to an attacker-controlled mailbox. This is a HIGH severity signal that should significantly escalate the verdict toward Caution or Reject, especially combined with urgency language, link discrepancies, or sender mismatch.
+7. FLAGGED PARTICIPANTS: If "Flagged participants" is present, a To/Cc domain in the thread was flagged (lookalike of a known domain, does not accept mail, or display name naming a different address). This is a MEDIUM severity signal on its own — lean toward Caution, not Reject. Escalate the verdict when it is combined with urgency/threat language or link discrepancies (especially links to the flagged domain).
 
 AUTHENTICATION CONTEXT: The email data may include SPF, DKIM, and DMARC results. When all three pass, the sender is cryptographically verified — strongly favor "Ok" unless there are clear phishing indicators. However, passing authentication alone does NOT make a BCC'd empty-body email safe — spammers can have valid SPF/DKIM/DMARC. Passing SPF/DKIM/DMARC authenticates the sending domain's infrastructure but does NOT vouch for the domain being a legitimate business or affiliated with any brand the email claims to represent. Weigh authentication together with behavioral signals (BCC status, empty body, unknown sender).
 
@@ -411,6 +412,27 @@ function buildAiUserPrompt(data) {
     lines.push(`Authentication: SPF=${data.auth.spf || 'unknown'}, DKIM=${data.auth.dkim || 'unknown'}, DMARC=${data.auth.dmarc || 'unknown'}`);
     if (!data.auth.spf && data.auth.gatewaySpf) {
       lines.push(`Note: SPF result is from a gateway relay allow-list (gateway.spf=${data.auth.gatewaySpf}), not direct sender authentication. Treat SPF as unknown for trust evaluation.`);
+    }
+  }
+  if (data.thread) {
+    const verified = Array.isArray(data.thread.verifiedSenders)
+      ? data.thread.verifiedSenders.filter(v => v && typeof v.domain === 'string' && v.domain)
+      : [];
+    if (verified.length > 0) {
+      const list = verified.slice(0, 20)
+        .map(v => `${sanitizeForPrompt(v.domain, 200)} (${Number.isFinite(v.count) ? v.count : 1})`)
+        .join(', ');
+      lines.push(`Verified senders in thread: ${list}`);
+    }
+    const flagged = Array.isArray(data.thread.flagged)
+      ? data.thread.flagged.filter(f => f && typeof f.domain === 'string' && f.domain)
+      : [];
+    if (flagged.length > 0) {
+      lines.push('Flagged participants:');
+      for (const f of flagged.slice(0, 20)) {
+        const reason = sanitizeForPrompt(f.reason, 200);
+        lines.push(`  - ${sanitizeForPrompt(f.domain, 200)}${reason ? `: ${reason}` : ''}`);
+      }
     }
   }
   if (data.links && data.links.length > 0) {
