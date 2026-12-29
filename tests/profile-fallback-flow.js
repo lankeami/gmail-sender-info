@@ -53,8 +53,8 @@ function setup() {
   banner.appendChild(stripRow);
   document.body.appendChild(banner);
 
-  const photo = { url: null };
-  const extractProfileImageUrl = () => ({ url: photo.url, debug: { dataName: 'Sender' } });
+  const photo = { url: null, placeholderUrl: null };
+  const extractProfileImageUrl = () => ({ url: photo.url, placeholderUrl: photo.placeholderUrl, debug: { dataName: 'Sender' } });
 
   // eval is safe here: input is this repo's own committed source.
   const factory = new Function(
@@ -126,6 +126,34 @@ const links = (row) => row.querySelectorAll('.gsi-profile-link');
   const seg = origStart !== -1 && origEnd !== -1 ? src.slice(origStart, origEnd) : '';
   check('original-sender path sets stripRowEl.dataset.gsiProfileSender = originalSender',
     seg.includes('stripRowEl.dataset.gsiProfileSender = originalSender;'));
+}
+
+// --- Gmail placeholder avatar: used in the fallback, upgraded in on retry ---
+{
+  const PH = 'https://lh3.googleusercontent.com/a/default-user=s40-p';
+  const t = setup();
+  t.tryAddProfileImage(); // glyph fallback first (no placeholder yet)
+  check('placeholder: starts as glyph', !!t.stripRow.querySelector('.gsi-profile-fallback-icon'));
+  t.photo.placeholderUrl = PH;
+  const r = t.tryAddProfileImage();
+  check('placeholder: still returns false (retries continue)', r === false);
+  check('placeholder: exactly one profile link', links(t.stripRow).length === 1);
+  const phImg = t.stripRow.querySelector('.gsi-profile-fallback > img.gsi-profile-fallback-img');
+  check('placeholder: glyph upgraded to Gmail placeholder img', !!phImg && phImg.src === PH);
+  check('placeholder: img is not .gsi-profile-img (retry guards keep going)', !t.stripRow.querySelector('.gsi-profile-img'));
+  check('placeholder: img is decorative', !!phImg && phImg.alt === '' && phImg.getAttribute('aria-hidden') === 'true');
+  check('placeholder: fallback still before divider', t.stripRow.querySelector('.gsi-profile-fallback').nextSibling === t.divider);
+  const sameLink = t.stripRow.querySelector('.gsi-profile-link');
+  t.tryAddProfileImage();
+  check('placeholder: not rebuilt on later retries', t.stripRow.querySelector('.gsi-profile-link') === sameLink);
+
+  phImg.dispatchEvent(new t.document.defaultView.Event('error'));
+  check('placeholder fails: glyph swapped in', !!t.stripRow.querySelector('.gsi-profile-fallback .gsi-profile-fallback-icon')
+    && !t.stripRow.querySelector('.gsi-profile-fallback-img'));
+
+  t.photo.url = 'https://img/real.png';
+  t.tryAddProfileImage();
+  check('placeholder: real photo still replaces it', !!t.stripRow.querySelector('.gsi-profile-img') && links(t.stripRow).length === 1);
 }
 
 // --- Fallback accessibility and glyph presentation ---

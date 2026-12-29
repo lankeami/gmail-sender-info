@@ -151,6 +151,9 @@ const srcFile = path.join(__dirname, '..', 'src', 'content.js');
 const isGoogleAvatarUrl = eval(
   '(' + extractFunction(srcFile, 'isGoogleAvatarUrl') + ')'
 );
+const isGoogleDefaultAvatarUrl = eval(
+  '(' + extractFunction(srcFile, 'isGoogleDefaultAvatarUrl') + ')'
+);
 const extractProfileImageUrl = eval(
   '(' + extractFunction(srcFile, 'extractProfileImageUrl') + ')'
 );
@@ -274,7 +277,41 @@ console.log('\n--- Regression: Rejects default-user placeholder ---');
 
   const result = extractProfileImageUrl(email);
   assert('rejects default-user URL', result.url, null);
+  assert('returns default-user URL as placeholderUrl', result.placeholderUrl,
+    'https://lh3.googleusercontent.com/a/default-user=s40');
   delete global.document;
+}
+
+// =========================================================================
+// Placeholder: a real photo has no placeholderUrl; non-Google src is ignored
+// =========================================================================
+console.log('\n--- Placeholder avatar URL ---');
+{
+  const email = 'frank@example.com';
+  const doc = new El('div');
+  doc.append(new El('img', { 'data-hovercard-id': email, src: 'https://lh3.googleusercontent.com/a/photo9' }));
+  global.document = doc;
+  const r = extractProfileImageUrl(email);
+  assert('real photo: url set', r.url, 'https://lh3.googleusercontent.com/a/photo9');
+  assert('real photo: no placeholderUrl', r.placeholderUrl, null);
+  delete global.document;
+}
+{
+  const email = 'gina@example.com';
+  const doc = new El('div');
+  doc.append(new El('img', { 'data-hovercard-id': email, src: 'https://evil.com/a/default-user=s40' }));
+  global.document = doc;
+  const r = extractProfileImageUrl(email);
+  assert('non-Google default-user src: no placeholderUrl', r.placeholderUrl, null);
+  delete global.document;
+}
+{
+  assert('isGoogleDefaultAvatarUrl accepts lh3 default-user', isGoogleDefaultAvatarUrl('https://lh3.googleusercontent.com/a/default-user=s80-p'), true);
+  assert('isGoogleDefaultAvatarUrl accepts lh3.google.com', isGoogleDefaultAvatarUrl('https://lh3.google.com/a/default-user=s40'), true);
+  assert('isGoogleDefaultAvatarUrl rejects real photo', isGoogleDefaultAvatarUrl('https://lh3.googleusercontent.com/a/photo'), false);
+  assert('isGoogleDefaultAvatarUrl rejects http', isGoogleDefaultAvatarUrl('http://lh3.googleusercontent.com/a/default-user=s40'), false);
+  assert('isGoogleDefaultAvatarUrl rejects other host', isGoogleDefaultAvatarUrl('https://evil.googleusercontent.com/a/default-user'), false);
+  assert('isGoogleDefaultAvatarUrl rejects malformed', isGoogleDefaultAvatarUrl('nope'), false);
 }
 
 // =========================================================================
