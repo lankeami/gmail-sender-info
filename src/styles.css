@@ -592,3 +592,104 @@
   white-space: nowrap;
   flex-shrink: 0;
 }
+
+/* --- Thread participants: chip, org list, INTRO line (issue #79) --- */
+
+.gsi-people-chip {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 10px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+}
+
+.gsi-people-chip:focus-visible {
+  outline: 2px solid #1a73e8;
+  outline-offset: 1px;
+}
+
+.gsi-people-chip-loading { color: #5f6368; background: #f1f3f4; cursor: default; font-style: italic; }
+.gsi-people-chip-ok { color: #174ea6; background: #e8f0fe; }
+.gsi-people-chip-warn { color: #e65100; background: #fff3e0; }
+.gsi-people-chip-fail { color: #c62828; background: #ffebee; }
+.gsi-people-chip-ok:hover { border-color: #aecbfa; }
+.gsi-people-chip-warn:hover { border-color: #ffcc80; }
+.gsi-people-chip-fail:hover { border-color: #ef9a9a; }
+
+.gsi-people-list {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 14px 6px;
+  border-top: 1px solid #ebebeb;
+}
+
+.gsi-people-list[hidden],
+.gsi-people-row[hidden] {
+  display: none;
+}
+
+.gsi-people-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 12px;
+  color: #3c4043;
+  min-width: 0;
+}
+
+.gsi-people-status {
+  width: 14px;
+  flex-shrink: 0;
+  text-align: center;
+  font-weight: 700;
+}
+
+.gsi-people-row[data-state="verified"] .gsi-people-status { color: #1e8e3e; }
+.gsi-people-row[data-state="own"] .gsi-people-status { color: #9aa0a6; }
+.gsi-people-row[data-state="failed"] .gsi-people-status { color: #c62828; }
+.gsi-people-row[data-state="unverified-sender"] .gsi-people-status,
+.gsi-people-row[data-state="flagged"] .gsi-people-status { color: #e65100; }
+.gsi-people-row[data-state="sender-unchecked"] .gsi-people-status,
+.gsi-people-row[data-state="domain-only"] .gsi-people-status { color: #9aa0a6; }
+
+.gsi-people-domain {
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.gsi-people-names {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #5f6368;
+}
+
+.gsi-people-facts {
+  flex-shrink: 0;
+  text-align: right;
+  color: #80868b;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.gsi-intro-tag {
+  display: inline-block;
+  padding: 2px 8px;
+  font-size: 10px;
+  font-weight: 600;
+  border-radius: 10px;
+  letter-spacing: 0.3px;
+  color: #174ea6;
+  background: #e8f0fe;
+}
+
+.gsi-stale .gsi-people-list {
+  display: none;
+}

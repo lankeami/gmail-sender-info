@@ -167,6 +167,21 @@ async function fetchThreadParticipants(threadPermId) {
 
 window.addEventListener('message', async (event) => {
   if (event.source !== window) return;
+  if (event.data?.type !== 'gsi-fetch-thread-participants') return;
+  const { threadPermId, requestId } = event.data;
+  try {
+    const participants = await fetchThreadParticipants(threadPermId);
+    window.postMessage({ type: 'gsi-thread-participants-result', requestId, participants }, window.location.origin);
+  } catch (err) {
+    window.postMessage({
+      type: 'gsi-thread-participants-result', requestId,
+      error: (err && err.message) || String(err),
+    }, window.location.origin);
+  }
+});
+
+window.addEventListener('message', async (event) => {
+  if (event.source !== window) return;
   if (event.data?.type !== 'gsi-fetch-headers') return;
 
   const { messageId, requestId } = event.data;

@@ -317,6 +317,7 @@
   const pendingHeaderRequests = new Map(); // requestId → resolve
   const pendingHeaderFetches = new Map();  // messageId → Promise (dedup)
   const pendingAiRequests = new Map();
+  const pendingThreadRequests = new Map(); // requestId → resolve (print-view participants)
 
   window.addEventListener('message', (event) => {
     if (event.source !== window) return;
@@ -329,6 +330,13 @@
         if (error) resolve({ error });
         else if (authData) resolve({ authData });
         else resolve({ headers });
+      }
+    } else if (type === 'gsi-thread-participants-result') {
+      const resolve = pendingThreadRequests.get(requestId);
+      if (resolve) {
+        pendingThreadRequests.delete(requestId);
+        const { participants, error } = event.data;
+        resolve(error ? { error } : { participants: Array.isArray(participants) ? participants : [] });
       }
     } else if (type === 'gsi-ai-available-result' || type === 'gsi-ai-analysis-result' || type === 'gsi-ai-download-result') {
       const resolve = pendingAiRequests.get(requestId);
@@ -1211,6 +1219,173 @@
     return { state: 'domain-only', facts: ['CC only'] };
   }
 
+  // --- Thread participants UI: chip, org list, INTRO line ---
+
+  /** Strip chip in its loading state ("Checking people…"). */
+  function createPeopleChip() {
+    const chip = document.createElement('span');
+    chip.classList.add('gsi-people-chip', 'gsi-people-chip-loading');
+    chip.setAttribute('role', 'button');
+    chip.tabIndex = 0;
+    chip.title = 'Everyone on this thread, grouped by organization';
+    chip.textContent = 'Checking people…';
+    return chip;
+  }
+
+  /** Empty org list, hidden until renderPeople() fills it. */
+  function createPeopleList() {
+    const list = document.createElement('div');
+    list.classList.add('gsi-people-list');
+    list.hidden = true;
+    return list;
+  }
+
+  /**
+   * Render the chip state/text and rebuild the org rows (one per root domain).
+   * Collapsed by default; failed / unverified-sender / flagged rows show
+   * without a click. Clicking the chip toggles all rows. DOM is built with
+   * createElement/textContent only.
+   */
+  function renderPeople(chip, list, { rows = [], uniqueCount } = {}) {
+    const PROBLEM = ['failed', 'unverified-sender', 'flagged'];
+    const ICONS = {
+      verified: '✓', own: '✓', failed: '✗',
+      'sender-unchecked': '○', 'domain-only': '○',
+      'unverified-sender': '⚠', flagged: '⚠',
+    };
+    const count = Number.isFinite(uniqueCount) ? uniqueCount
+      : rows.reduce((n, r) => n + (r.senders || []).length + (r.recipients || []).length, 0);
+    const countOf = (states) => rows.filter(r => states.includes(r.state)).length;
+    const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    const failedN = countOf(['failed']);
+    const warnN = countOf(['flagged', 'unverified-sender']);
+    const uncheckedN = countOf(['sender-unchecked']);
+
+    chip.classList.remove('gsi-people-chip-loading', 'gsi-people-chip-ok', 'gsi-people-chip-warn', 'gsi-people-chip-fail');
+    let label;
+    if (failedN > 0) {
+      chip.classList.add('gsi-people-chip-fail');
+      label = `${plural(count, 'person', 'people')} · ${failedN} failed`;
+    } else if (warnN > 0) {
+      chip.classList.add('gsi-people-chip-warn');
+      label = `${plural(count, 'person', 'people')} · ${warnN} to check`;
+    } else {
+      chip.classList.add('gsi-people-chip-ok');
+      label = `${plural(count, 'person', 'people')} · ${plural(rows.length, 'org', 'orgs')} · `
+        + (uncheckedN > 0 ? `${uncheckedN} not checked` : 'all checks pass');
+    }
+
+    while (list.firstChild) list.removeChild(list.firstChild);
+    for (const row of rows) {
+      const el = document.createElement('div');
+      el.classList.add('gsi-people-row');
+      el.dataset.state = row.state || '';
+
+      const status = document.createElement('span');
+      status.classList.add('gsi-people-status');
+      status.textContent = ICONS[row.state] || '○';
+      el.appendChild(status);
+
+      const domain = document.createElement('span');
+      domain.classList.add('gsi-people-domain');
+      domain.textContent = row.domain || '';
+      el.appendChild(domain);
+
+      const names = document.createElement('span');
+      names.classList.add('gsi-people-names');
+      const people = [
+        ...(row.senders || []).map(s => ({ ...s, sent: s.sentCount || 0 })),
+        ...(row.recipients || []).map(r => ({ ...r, sent: 0 })),
+      ];
+      people.forEach((person, i) => {
+        if (i > 0) names.appendChild(document.createTextNode(', '));
+        const name = document.createElement('span');
+        name.classList.add('gsi-people-name');
+        name.title = person.email || '';
+        const text = person.isYou ? 'You' : (person.label || person.name || person.email || '');
+        name.textContent = person.sent > 0 ? `${text} · sent ${person.sent}` : text;
+        names.appendChild(name);
+      });
+      el.appendChild(names);
+
+      const facts = document.createElement('span');
+      facts.classList.add('gsi-people-facts');
+      facts.textContent = (row.facts || []).join(' · ');
+      el.appendChild(facts);
+
+      list.appendChild(el);
+    }
+
+    const apply = () => {
+      const expanded = chip.dataset.gsiExpanded === 'true';
+      let visible = 0;
+      for (const el of list.querySelectorAll('.gsi-people-row')) {
+        const show = expanded || PROBLEM.includes(el.dataset.state);
+        el.hidden = !show;
+        if (show) visible++;
+      }
+      list.hidden = visible === 0;
+      chip.textContent = `${label} ${expanded ? '▲' : '▼'}`;
+      chip.setAttribute('aria-expanded', String(expanded));
+    };
+    const toggle = () => {
+      chip.dataset.gsiExpanded = chip.dataset.gsiExpanded === 'true' ? 'false' : 'true';
+      apply();
+    };
+    // Property handlers (not addEventListener) so re-renders never stack them.
+    chip.onclick = (e) => { e.stopPropagation(); toggle(); };
+    chip.onkeydown = (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
+    };
+    apply();
+  }
+
+  /**
+   * INTRO line text, or null. Shown only when no row failed, every org that
+   * sent a message was verified, and verified senders come from 2+ orgs.
+   */
+  function introLineText(rows, openerDomain) {
+    const list = rows || [];
+    if (list.some(r => r.state === 'failed')) return null;
+    const senderOrgs = list.filter(r => (r.senders || []).length > 0);
+    const allVerified = (r) => {
+      const verdicts = r.senders.flatMap(s => s.checks || []);
+      return verdicts.length > 0 && verdicts.every(v => v === 'trusted')
+        && r.senders.every(s => (s.checks || []).length > 0);
+    };
+    if (senderOrgs.length < 2 || !senderOrgs.every(allVerified)) return null;
+    const others = senderOrgs.map(r => r.domain).filter(d => d && d !== openerDomain);
+    if (!others.length) return null;
+    const n = others.length;
+    return `Replies come from ${n} other org${n === 1 ? '' : 's'} (${others.join(', ')}). All senders verified.`;
+  }
+
+  /**
+   * Put the INTRO tag and text in the AI line slot. Only while the AI verdict
+   * is Ok or AI is unavailable (null); a Caution/Reject result keeps the slot.
+   * Returns true when the line was rendered.
+   */
+  function renderIntroLine(aiLine, text, aiVerdict) {
+    if (!aiLine || !text) return false;
+    if (aiVerdict !== 'Ok' && aiVerdict !== null && aiVerdict !== undefined) return false;
+    let lineText = aiLine.querySelector('.gsi-ai-line-text');
+    if (!lineText) {
+      lineText = document.createElement('span');
+      lineText.classList.add('gsi-ai-line-text');
+      aiLine.appendChild(lineText);
+    }
+    lineText.classList.remove('gsi-ai-line-loading');
+    while (lineText.firstChild) lineText.removeChild(lineText.firstChild);
+    const tag = document.createElement('span');
+    tag.classList.add('gsi-intro-tag');
+    tag.textContent = 'INTRO';
+    lineText.appendChild(tag);
+    lineText.appendChild(document.createTextNode(' ' + text));
+    aiLine.hidden = false;
+    aiLine.style.display = '';
+    return true;
+  }
+
   // --- Strip pill helpers ---
 
   function createPill(label, state, isVerdict = false) {
@@ -1277,6 +1452,169 @@
     return geminiIcon;
   }
 
+  // --- Thread participants: data pipeline (issue #79) ---
+
+  /**
+   * Fetch the print-view participant list via page-fetch.js (MAIN world,
+   * same-origin). Resolves to { participants } or { error } (10s timeout).
+   */
+  function fetchThreadParticipantsViaPage(threadPermId) {
+    return new Promise((resolve) => {
+      const requestId = ++headerRequestId;
+      pendingThreadRequests.set(requestId, resolve);
+      window.postMessage({ type: 'gsi-fetch-thread-participants', threadPermId, requestId }, window.location.origin);
+      setTimeout(() => {
+        if (pendingThreadRequests.has(requestId)) {
+          pendingThreadRequests.delete(requestId);
+          resolve({ error: 'timeout' });
+        }
+      }, 10000);
+    });
+  }
+
+  /** Background MX check for a To/Cc-only root domain → true | false | null. */
+  function requestDomainCheck(domain, ownDomain) {
+    if (!contextValid) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      try {
+        chrome.runtime.sendMessage({ action: 'checkDomain', domain, ownDomain }, (resp) => {
+          if (chrome.runtime.lastError || !resp || resp.error) {
+            if (!isContextValid()) invalidateContext();
+            resolve(null);
+          } else {
+            resolve(typeof resp.acceptsMail === 'boolean' ? resp.acceptsMail : null);
+          }
+        });
+      } catch (_) {
+        invalidateContext();
+        resolve(null);
+      }
+    });
+  }
+
+  /**
+   * Turn a fetchEmailHeaders() result into the raw-message shape
+   * buildThreadParticipants() expects. From/Date/Delivered-To come only from
+   * the raw header block (never the summary table or body).
+   * Returns { id, fromEmail, date, authResults, deliveredTo } or null.
+   */
+  function threadRawMessage(id, result) {
+    if (!result || result.error) return null;
+    let fromValue = '';
+    let deliveredTo = '';
+    if (result.headers) {
+      const rh = parseRecipientHeaders(result.headers) || {};
+      fromValue = rh.from || '';
+      deliveredTo = rh.deliveredTo || '';
+    } else if (result.authData) {
+      fromValue = result.authData.fromHeader || '';
+      deliveredTo = (result.authData.deliveredTo || '').toLowerCase();
+    }
+    const from = parseAddressList(fromValue)[0];
+    const date = getTimestampHeaders(result).dates[0] || '';
+    if (!from || !date) return null;
+    const parsed = resolveAuthResults(result);
+    let authResults = null;
+    if (parsed) {
+      const { spf, dkim, dmarc, gatewaySpf } = parsed;
+      authResults = { spf, dkim, dmarc, gatewaySpf };
+    }
+    return { id, fromEmail: from.email, date, authResults, deliveredTo };
+  }
+
+  /** Print-view dates read like "Mon, Dec 28, 2026 at 10:15 AM": make them parseable. */
+  function normalizePrintViewDate(value) {
+    return String(value || '')
+      .replace(/[  ]/g, ' ')
+      .replace(/\s+at\s+/i, ' ')
+      .replace(/\s*\([^)]*\)\s*$/, '')
+      .trim();
+  }
+
+  /**
+   * Check everyone on the open thread and render the people chip and rows.
+   * Participants come from the print view (header rows only); auth comes from
+   * view=om for the latest message, the first message, and any message the
+   * user expands (expandedMessageChecks, fed by the MutationObserver). Never
+   * expands a message. To/Cc-only domains get MX, lookalike and display-name
+   * checks. Computed rows are cached in threadCache.
+   * @param {{chip: HTMLElement, list: HTMLElement}} people
+   * @param {Object} bannerState - gets `peopleRows` and `introText`; calls `onPeople()`
+   */
+  function checkThreadParticipants(people, bannerState) {
+    if (!people || !people.chip || !people.list) return;
+    const { chip, list } = people;
+    const subject = document.querySelector('h2.hP');
+    const threadPermId = subject ? subject.getAttribute('data-thread-perm-id') : null;
+    const hide = () => { chip.style.display = 'none'; list.hidden = true; };
+    if (!threadPermId) { hide(); return; }
+
+    const publish = (rows, uniqueCount, openerDomain) => {
+      if (!chip.isConnected) return;
+      chip.style.display = '';
+      renderPeople(chip, list, { rows, uniqueCount });
+      if (bannerState) {
+        bannerState.peopleRows = rows;
+        // Cached rows carry no opener domain: the INTRO line waits for the fresh pass.
+        bannerState.introText = openerDomain === null ? null : introLineText(rows, openerDomain);
+        if (typeof bannerState.onPeople === 'function') bannerState.onPeople();
+      }
+    };
+
+    const cachedIds = getThreadMessageIds().ids;
+    const cached = getThreadRows(threadCache, cachedIds);
+    if (cached) publish(cached, undefined, null);
+
+    let printView = null;
+    const domainChecks = new Map(); // root domain → Promise<boolean|null>
+
+    const recompute = async () => {
+      if (!printView || !chip.isConnected) return;
+      const rawMessages = [...expandedMessageChecks.results.entries()]
+        .map(([id, result]) => threadRawMessage(id, result))
+        .filter(Boolean);
+      const userEmail = (rawMessages.find(m => m.deliveredTo) || {}).deliveredTo || '';
+      const participants = buildThreadParticipants({ printView, rawMessages, userEmail });
+      const orgs = groupByOrg(participants, userEmail);
+      const ownOrg = orgs.find(o => o.isOwn);
+      const references = orgs.filter(o => o.isOwn || o.senders.length > 0).map(o => o.domain);
+
+      const checksByDomain = {};
+      await Promise.all(orgs.map(async (org) => {
+        if (org.isOwn || org.senders.length > 0) return;
+        if (!domainChecks.has(org.domain)) {
+          domainChecks.set(org.domain, requestDomainCheck(org.domain, ownOrg ? ownOrg.domain : ''));
+        }
+        const lookalike = findLookalike(org.domain, references.filter(d => d !== org.domain));
+        checksByDomain[org.domain] = {
+          acceptsMail: await domainChecks.get(org.domain),
+          lookalikeOf: lookalike ? lookalike.lookalikeOf : null,
+          nameMismatches: org.recipients.filter(r => displayNameMismatch(r.name, r.email)).map(r => r.email),
+        };
+      }));
+
+      const rows = orgs.map(org => ({ ...org, ...classifyOrg(org, checksByDomain[org.domain]) }));
+      const opener = printView[0] && printView[0].from && printView[0].from.email;
+      const openerDomain = opener && opener.includes('@') ? getRootDomain(opener.split('@').pop().toLowerCase()) : '';
+      setThreadRows(threadCache, getThreadMessageIds().ids, rows);
+      publish(rows, participants.uniqueCount, openerDomain);
+    };
+
+    (async () => {
+      // Re-render when the user expands a message and its raw headers arrive.
+      expandedMessageChecks.onChecked = () => { recompute(); };
+      const pendingRaw = checkExpandedMessages(expandedMessageChecks, document, fetchEmailHeaders);
+      const [pv] = await Promise.all([fetchThreadParticipantsViaPage(threadPermId), pendingRaw]);
+      if (!chip.isConnected) return;
+      if (pv.error || !pv.participants.length) {
+        if (!cached) hide();
+        return;
+      }
+      printView = pv.participants.map(m => ({ ...m, date: normalizePrintViewDate(m.date) }));
+      await recompute();
+    })();
+  }
+
   // --- Logo source labels for details panel ---
   const SOURCE_DETAIL_LABELS = {
     bimi_full: 'BIMI (full domain)',
@@ -1305,6 +1643,9 @@
       if (verdictKey === 'caution' || verdictKey === 'dangerous') noteReviewWarning();
       if (bannerState && typeof bannerState.onVerdict === 'function') bannerState.onVerdict();
     };
+
+    // Everyone on the thread, not only the open message's sender (not gated on AI)
+    if (pills.people) checkThreadParticipants(pills.people, bannerState);
 
     (async () => {
       const msgResult = getMessageId();
@@ -2366,6 +2707,11 @@
     spacer.style.flex = '1';
     stripRow.appendChild(spacer);
 
+    // Thread participants chip (right end of the strip); the org list sits under the strip
+    const peopleChip = createPeopleChip();
+    stripRow.appendChild(peopleChip);
+    const peopleList = createPeopleList();
+
     // Gemini sparkle (hidden until AI check confirms available)
     const geminiIcon = createGeminiIcon();
     geminiIcon.style.display = 'none';
@@ -2378,6 +2724,7 @@
     stripRow.appendChild(expandArrow);
 
     banner.appendChild(stripRow);
+    banner.appendChild(peopleList);
 
     // Profile image retry — Gmail lazy-loads avatar images, so retry at
     // increasing intervals to catch late-arriving photos.
@@ -2402,6 +2749,17 @@
     aiLine.appendChild(aiLineText);
 
     banner.appendChild(aiLine);
+
+    // INTRO line: takes the AI slot once AI is done and its verdict is Ok,
+    // or AI is unavailable (line hidden). Caution/Reject and failures keep it.
+    const syncIntroLine = () => {
+      if (!bannerState.introText || !bannerState.aiDone) return;
+      const aiUnavailable = bannerState.aiVerdict === null && aiLine.style.display === 'none';
+      if (bannerState.aiVerdict === 'Ok' || aiUnavailable) {
+        renderIntroLine(aiLine, bannerState.introText, bannerState.aiVerdict);
+      }
+    };
+    bannerState.onPeople = syncIntroLine;
 
     // --- Details panel (hidden by default) ---
     const detailsPanel = document.createElement('div');
@@ -2491,7 +2849,10 @@
     subjectEl.parentElement.insertBefore(banner, subjectEl);
 
     createSecuritySection(
-      { spf: spfPill, dkim: dkimPill, dmarc: dmarcPill, verdict: verdictPill, timestamp: timestampPill },
+      {
+        spf: spfPill, dkim: dkimPill, dmarc: dmarcPill, verdict: verdictPill, timestamp: timestampPill,
+        people: { chip: peopleChip, list: peopleList },
+      },
       geminiIcon,
       info,
       envelopeEmail,
@@ -2594,6 +2955,7 @@
         if (settled.aiDone || gaveUp) {
           bannerState.aiDone = true;
           if (typeof bannerState.onVerdict === 'function') bannerState.onVerdict();
+          syncIntroLine();
         }
         return;
       }
@@ -2792,6 +3154,7 @@
           appendAiDebugLines(banner, result);
         }
         if (typeof bannerState.onVerdict === 'function') bannerState.onVerdict();
+        syncIntroLine();
       }
 
       const result = await requestAiAnalysis(emailData);
