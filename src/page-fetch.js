@@ -60,6 +60,88 @@ function extractRawHeaderBlock(html) {
   return block || null;
 }
 
+/**
+ * Split a rendered address list ("Name" <a@b.c>, d@e.f) into {name, email}.
+ * Commas inside quotes or angle brackets do not split. Emails are lowercased;
+ * tokens without a valid address are dropped.
+ */
+function parsePrintViewAddresses(text) {
+  const out = [];
+  if (typeof text !== 'string') return out;
+  const tokens = [];
+  let buf = '';
+  let inQuote = false;
+  let inAngle = false;
+  for (const ch of text) {
+    if (ch === '"' && !inAngle) inQuote = !inQuote;
+    else if (ch === '<' && !inQuote) inAngle = true;
+    else if (ch === '>' && !inQuote) inAngle = false;
+    if ((ch === ',' || ch === ';') && !inQuote && !inAngle) { tokens.push(buf); buf = ''; continue; }
+    buf += ch;
+  }
+  tokens.push(buf);
+  const EMAIL_RE = /^[^\s@<>()",;:\\]+@[^\s@<>()",;:\\]+$/;
+  for (const token of tokens) {
+    const angle = token.match(/<([^<>]*)>/);
+    const email = (angle ? angle[1] : token).trim().toLowerCase();
+    if (!EMAIL_RE.test(email)) continue;
+    const name = angle
+      ? token.slice(0, angle.index).replace(/\s+/g, ' ').trim().replace(/^"(.*)"$/, '$1').replace(/\\(.)/g, '$1').trim()
+      : '';
+    out.push({ name, email });
+  }
+  return out;
+}
+
+/**
+ * Parse Gmail's print view (`?view=pt&search=all&permthid=...`) into one record
+ * per message. Reads ONLY the header rows of each top-level `table.message`:
+ * the sender row (name/address cell, date cell), then the `To:`/`Cc:` rows up
+ * to the body row. The body row (the first row holding a nested table) and
+ * everything after it is never read, and `table.message` elements nested in a
+ * body are skipped, so quoted or injected header lines cannot add people.
+ * This is Gmail's rendering of the headers, not authentication.
+ * @param {string} html
+ * @returns {Array<{from: {name: string, email: string}, date: string,
+ *   to: Array<{name: string, email: string}>, cc: Array<{name: string, email: string}>}>}
+ */
+function parsePrintViewParticipants(html) {
+  if (typeof html !== 'string' || !html) return [];
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const messages = [];
+  for (const table of doc.querySelectorAll('table.message')) {
+    if (table.parentElement && table.parentElement.closest('table.message')) continue;
+    const rows = Array.from(table.rows);
+    if (!rows.length) continue;
+
+    const senderRow = rows[0];
+    const cells = Array.from(senderRow.cells);
+    if (!cells.length || senderRow.querySelector('table')) continue;
+    const senderCell = cells[0];
+    const parsed = parsePrintViewAddresses(clean(senderCell.textContent))[0];
+    if (!parsed) continue;
+    const bold = senderCell.querySelector('b');
+    const from = { name: bold ? clean(bold.textContent) : parsed.name, email: parsed.email };
+    const date = cells.length > 1 ? clean(cells[cells.length - 1].textContent) : '';
+
+    const to = [];
+    const cc = [];
+    for (const row of rows.slice(1)) {
+      if (row.querySelector('table')) break; // body row: stop before it
+      const divs = Array.from(row.querySelectorAll('div')).filter(d => !d.querySelector('div'));
+      const lines = divs.length ? divs.map(d => d.textContent) : row.textContent.split(/\r?\n/);
+      for (const line of lines) {
+        const m = clean(line).match(/^(To|Cc)\s*:\s*(.*)$/i);
+        if (!m) continue;
+        (m[1].toLowerCase() === 'to' ? to : cc).push(...parsePrintViewAddresses(m[2]));
+      }
+    }
+    messages.push({ from, date, to, cc });
+  }
+  return messages;
+}
+
 window.addEventListener('message', async (event) => {
   if (event.source !== window) return;
   if (event.data?.type !== 'gsi-fetch-headers') return;
