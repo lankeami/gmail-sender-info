@@ -128,6 +128,57 @@ const ans = (...records) => ({ Status: 0, Answer: records.map(([type, data]) => 
   check('checkDomain responds { domain, acceptsMail: true }',
     !!response && response.domain === 'example.org' && response.acceptsMail === true);
 
+  // --- Message-level behavior: caching, root normalization, guards ---
+  function send(env, msg) {
+    return new Promise((resolve) => {
+      let out;
+      for (const fn of env.listeners) fn(msg, {}, (res) => { out = res; resolve(out); });
+      setTimeout(() => resolve(out), 1000);
+    });
+  }
+  function withStore(responses, store = {}) {
+    const env = load(responses);
+    env.store = store;
+    env.sandbox.chrome.storage.local.get = async (k) => (k in store ? { [k]: store[k] } : {});
+    env.sandbox.chrome.storage.local.set = async (obj) => { Object.assign(store, obj); };
+    env.sandbox.chrome.storage.local.remove = async (k) => { delete store[k]; };
+    return env;
+  }
+
+  let env = withStore({ MX: ans([MX, '10 mx.example.com.']) });
+  let res = await send(env, { action: 'checkDomain', domain: 'Mail.Sub.Example.COM' });
+  check('subdomain is normalized to its root domain before lookup',
+    env.calls.length > 0 && env.calls.every((u) => new URL(u).searchParams.get('name') === 'example.com'));
+  check('response domain is the root domain', res && res.domain === 'example.com' && res.acceptsMail === true);
+  check('result cached under gsi_mx:<root>',
+    env.store['gsi_mx:example.com'] && env.store['gsi_mx:example.com'].data === true && typeof env.store['gsi_mx:example.com'].ts === 'number');
+
+  const callsBefore = env.calls.length;
+  res = await send(env, { action: 'checkDomain', domain: 'example.com' });
+  check('cached result answers without another fetch', env.calls.length === callsBefore && res.acceptsMail === true);
+
+  env = withStore({ MX: ans([MX, '10 mx.example.com.']) }, { 'gsi_mx:example.com': { data: false, ts: Date.now() - 25 * 60 * 60 * 1000 } });
+  res = await send(env, { action: 'checkDomain', domain: 'example.com' });
+  check('entry older than 24h is refetched', env.calls.length > 0 && res.acceptsMail === true);
+
+  env = withStore({ MX: { Status: 3 }, A: { Status: 3 } });
+  res = await send(env, { action: 'checkDomain', domain: 'nope.example' });
+  check('false result is cached', res.acceptsMail === false && env.store['gsi_mx:nope.example'].data === false);
+
+  env = withStore({ MX: new TypeError('Failed to fetch') });
+  res = await send(env, { action: 'checkDomain', domain: 'example.com' });
+  check('null (error) result is not cached', res.acceptsMail === null && !('gsi_mx:example.com' in env.store));
+
+  env = withStore({ MX: ans([MX, '10 mx.example.com.']) });
+  res = await send(env, { action: 'checkDomain', domain: 'sub.example.com', ownDomain: 'example.com' });
+  check('own domain is never looked up', env.calls.length === 0 && res.acceptsMail === null && res.skipped === 'own');
+
+  for (const bad of ['', 'not a domain', 'localhost', 'a/b.com', 'x@y.com', null]) {
+    env = withStore({ MX: ans([MX, '10 mx.example.com.']) });
+    res = await send(env, { action: 'checkDomain', domain: bad });
+    check(`invalid domain ${JSON.stringify(bad)} -> error, no fetch`, env.calls.length === 0 && res && res.error);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error(`  FAIL: ${e.message}`); console.log(`\n${passed} passed, ${failed + 1} failed`); process.exit(1); });
