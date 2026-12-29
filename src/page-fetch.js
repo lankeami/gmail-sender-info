@@ -215,6 +215,8 @@ window.addEventListener('message', async (event) => {
 
       const originalSender = firstAddress(firstHeader('X-Original-Sender'));
       if (originalSender) authData.originalSender = originalSender;
+      const fromHeader = firstHeader('From');
+      if (fromHeader) authData.fromHeader = fromHeader;
       const toHeader = firstHeader('To');
       if (toHeader) authData.toHeader = toHeader;
       const ccHeader = firstHeader('Cc');

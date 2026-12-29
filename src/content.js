@@ -439,7 +439,9 @@
     const result = {};
     for (const line of lines) {
       const lower = line.toLowerCase();
-      if (lower.startsWith('to:')) {
+      if (lower.startsWith('from:')) {
+        if (result.from === undefined) result.from = line.substring('from:'.length).trim();
+      } else if (lower.startsWith('to:')) {
         result.to = line.substring('to:'.length).trim();
       } else if (lower.startsWith('cc:')) {
         result.cc = line.substring('cc:'.length).trim();
