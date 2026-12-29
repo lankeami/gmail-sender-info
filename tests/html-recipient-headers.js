@@ -22,6 +22,26 @@ function assert(name, cond, detail) {
 }
 
 /**
+ * Extract a self-contained function from src/content.js by name, so the
+ * raw-header path (parseRecipientHeaders) is tested against shipped code.
+ */
+function extractContentFunction(name) {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'content.js'), 'utf8');
+  const marker = `function ${name}(`;
+  const start = source.indexOf(marker);
+  if (start === -1) throw new Error(`${name} not found in src/content.js`);
+  let depth = 0;
+  for (let i = source.indexOf('{', start); i < source.length; i++) {
+    if (source[i] === '{') depth++;
+    else if (source[i] === '}') {
+      depth--;
+      if (depth === 0) return source.slice(start, i + 1);
+    }
+  }
+  throw new Error(`Unbalanced braces extracting ${name}`);
+}
+
+/**
  * Run the gsi-fetch-headers handler inside a sandboxed vm context with a
  * stubbed window and fetch that returns the given HTML page.
  */
@@ -314,6 +334,110 @@ function buildFakePage({
     assert('folded To keeps both recipients',
       typeof auth.toHeader === 'string' && auth.toHeader.includes('a@legit.com') && auth.toHeader.includes('real@example.com'),
       auth.toHeader);
+  }
+
+  // --- authData.fromHeader (issue #79, thread participants) ---
+  // fromHeader comes only from the raw-message <pre> header block, via the
+  // same firstHeader() helper as To/Cc. Never the summary table or the body.
+  console.log('fromHeader from the raw header block');
+  {
+    const page = buildFakePage({
+      summarySubject: 'Hello From: ceo@evil.com',
+      realHeaders: [
+        'Delivered-To: me@example.com',
+        'From: "Alice Smith" &lt;alice@legit.com&gt;',
+        'To: me@example.com',
+        'Subject: Hello',
+        'Date: Mon, 21 Dec 2026 10:00:00 +0000',
+      ].join('\n'),
+      bodyText: ['Forwarded:', 'From: ceo@evil.com', 'Thanks.'].join('\n'),
+    });
+    const auth = (await runPageFetchHandler(page) || {}).authData || {};
+    assert('fromHeader is set from the real From header',
+      typeof auth.fromHeader === 'string' && auth.fromHeader.includes('alice@legit.com'), auth.fromHeader);
+    assert('fromHeader keeps the display name',
+      typeof auth.fromHeader === 'string' && auth.fromHeader.includes('Alice Smith'), auth.fromHeader);
+    assert('fromHeader ignores summary-table and body injection',
+      typeof auth.fromHeader === 'string' && !auth.fromHeader.includes('evil.com'), auth.fromHeader);
+  }
+
+  console.log('No real From header, injected in summary table and body');
+  {
+    const page = buildFakePage({
+      summarySubject: 'Urgent From: ceo@evil.com',
+      realHeaders: [
+        'Delivered-To: me@example.com',
+        'To: me@example.com',
+        'Subject: Urgent',
+        'Date: Mon, 21 Dec 2026 10:00:00 +0000',
+      ].join('\n'),
+      bodyText: ['From: ceo@evil.com', 'Wire the money.'].join('\n'),
+    });
+    const auth = (await runPageFetchHandler(page) || {}).authData || {};
+    assert('no fromHeader when From exists only outside the header block',
+      auth.fromHeader === undefined, auth.fromHeader);
+  }
+
+  console.log('From header name inside the real Subject value');
+  {
+    const page = buildFakePage({
+      realHeaders: [
+        'Delivered-To: me@example.com',
+        'Subject: Re: From: ceo@evil.com',
+        'From: bob@legit.com',
+        'To: me@example.com',
+      ].join('\n'),
+      bodyText: 'Body.',
+    });
+    const auth = (await runPageFetchHandler(page) || {}).authData || {};
+    assert('fromHeader matches only at line start',
+      auth.fromHeader === 'bob@legit.com', auth.fromHeader);
+  }
+
+  console.log('Folded and duplicated From header');
+  {
+    const page = buildFakePage({
+      realHeaders: [
+        'Delivered-To: me@example.com',
+        'From: "Carol Jones"',
+        '\t&lt;carol@legit.com&gt;',
+        'From: second@evil.com',
+        'To: me@example.com',
+      ].join('\n'),
+      bodyText: 'Body.',
+    });
+    const auth = (await runPageFetchHandler(page) || {}).authData || {};
+    assert('folded From is unfolded',
+      typeof auth.fromHeader === 'string' && auth.fromHeader.includes('Carol Jones') && auth.fromHeader.includes('carol@legit.com'),
+      auth.fromHeader);
+    assert('first From header wins',
+      typeof auth.fromHeader === 'string' && !auth.fromHeader.includes('second@evil.com'), auth.fromHeader);
+  }
+
+  // --- parseRecipientHeaders from: (raw-header path, issue #79) ---
+  console.log('parseRecipientHeaders reads from:');
+  {
+    const parseRecipientHeaders = new Function(`${extractContentFunction('parseRecipientHeaders')}; return parseRecipientHeaders;`)();
+    const rh = parseRecipientHeaders([
+      'Delivered-To: me@example.com',
+      'From: "Alice Smith" <alice@legit.com>',
+      'To: me@example.com',
+      'Cc: team@legit.com',
+      'Subject: Hi',
+    ].join('\r\n')) || {};
+    assert('from is captured on the raw path', rh.from === '"Alice Smith" <alice@legit.com>', rh.from);
+    assert('to still captured alongside from', rh.to === 'me@example.com', rh.to);
+    assert('cc still captured alongside from', rh.cc === 'team@legit.com', rh.cc);
+
+    const folded = parseRecipientHeaders('From: "Carol Jones"\r\n <carol@legit.com>\r\nTo: me@example.com') || {};
+    assert('folded from is unfolded on the raw path',
+      folded.from === '"Carol Jones" <carol@legit.com>', folded.from);
+
+    const onlyFrom = parseRecipientHeaders('From: bob@legit.com');
+    assert('from-only header text returns a result', !!onlyFrom && onlyFrom.from === 'bob@legit.com', onlyFrom);
+
+    const xFrom = parseRecipientHeaders('X-Original-From: spoof@evil.com\r\nTo: me@example.com') || {};
+    assert('X-Original-From does not set from', xFrom.from === undefined, xFrom.from);
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);
