@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- [3321804](https://github.com/lankeami/gmail-sender-info/commit/3321804e15d939e9c01464f63669aaeed8e09eaf) feature | checkDomain MX lookup in background via dns.google, cached 24h (#79)
+  Adds checkDomainMx() and the { action: 'checkDomain', domain, ownDomain? } message. Root domain only is sent to dns.google; own domain is skipped; true/false cached 24h under gsi_mx:<root>, failed lookups (null) not cached. Extends tests/check-domain-mx.js with cache, normalization, own-domain and invalid-input cases.
 - [84179d7](https://github.com/lankeami/gmail-sender-info/commit/84179d753121cbcab390d6f92cbbd1cca565ddf1) Use Gmail's placeholder avatar for the sender-search fallback
   When the sender has no real photo, reuse Gmail's own default-user avatar image (from the sender's avatar element) inside the fallback link instead of the envelope glyph. The glyph remains when no placeholder is found or the image fails to load, and a glyph fallback is upgraded on a later retry.
 
