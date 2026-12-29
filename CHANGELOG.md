@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- [87b75bf](https://github.com/lankeami/gmail-sender-info/commit/87b75bfa6dd7d76e58451e66bfa78d310f247c43) Add failing review-prompt tests for thread people warnings (#79)
+  failed, unverified-sender and flagged people rows must block the review prompt and set gsi_warned_at, like DELAYED. Unit cases pin the peopleRowsWarning(rows) / reviewVerdicts().peopleWarning contract; the jsdom flow drives real print-view and view=om replies for each row state plus a clean-thread control. Red until step 26 wires bannerState.peopleWarning.
 - [20071ea](https://github.com/lankeami/gmail-sender-info/commit/20071ea21540f92e93066f4355d4ae67ef72b98b) Add failing AI prompt tests for thread verifiedSenders/flagged context (#79)
   Step 23 (red): amended SENDER MISMATCH criterion exempting verifiedSenders domains, flagged as a medium signal, and buildAiUserPrompt rendering thread: { verifiedSenders, flagged } with sanitization.
 - [f0d4154](https://github.com/lankeami/gmail-sender-info/commit/f0d41545728dd2a931fe2c02e82f1af3596f2cdb) Add failing test: BCC and Reply-To pills render when AI is unavailable (#79)

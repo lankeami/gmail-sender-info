@@ -75,7 +75,10 @@ function boot(store) {
     if (line.indexOf('[GSI review]') === 0) skips.push(line);
   };
 
-  const scripted = { auth: null, ai: 'Ok' };
+  // authById: per-message authData (thread cases); participants: print-view
+  // reply for gsi-fetch-thread-participants; noMail: root domains whose
+  // checkDomain MX lookup answers acceptsMail false.
+  const scripted = { auth: null, ai: 'Ok', authById: null, participants: null, noMail: [] };
   function reply(data) {
     // jsdom's postMessage does not set event.source, and the content script
     // ignores messages whose source is not this window.
@@ -92,7 +95,13 @@ function boot(store) {
       reply({
         type: 'gsi-headers-result',
         requestId: data.requestId,
-        authData: scripted.auth,
+        authData: (scripted.authById && scripted.authById[data.messageId]) || scripted.auth,
+      });
+    } else if (data.type === 'gsi-fetch-thread-participants') {
+      reply({
+        type: 'gsi-thread-participants-result',
+        requestId: data.requestId,
+        participants: scripted.participants || [],
       });
     } else if (data.type === 'gsi-check-ai') {
       reply({
@@ -120,6 +129,11 @@ function boot(store) {
       getURL: (p) => 'chrome-extension://gsi-test/' + p,
       getManifest: () => ({ version: 'test' }),
       sendMessage: (msg, cb) => {
+        if (msg && msg.action === 'checkDomain') {
+          const acceptsMail = scripted.noMail.indexOf(msg.domain) === -1;
+          setTimeout(() => { if (cb) cb({ acceptsMail }); }, 0);
+          return;
+        }
         if (!msg || msg.action !== 'getSenderInfo') {
           if (cb) cb(undefined);
           return;
@@ -215,6 +229,88 @@ async function openEmail(session, { email, messageId, auth, ai }) {
     return false;
   }, 4000);
   return settled || { prompt: false, skips: skips.slice(before), banner: doc.getElementById('gsi-banner') };
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+/** Gmail print-view date ("Mon, Dec 28, 2026 at 10:15 AM", local time). */
+function printViewDate(d) {
+  const h = d.getHours();
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return WEEKDAYS[d.getDay()] + ', ' + MONTHS[d.getMonth()] + ' ' + d.getDate() + ', ' + d.getFullYear()
+    + ' at ' + ((h % 12) || 12) + ':' + mm + ' ' + (h < 12 ? 'AM' : 'PM');
+}
+
+/**
+ * Open a thread: every message is expanded in the DOM (so its raw headers are
+ * fetched), the print view lists the same messages plus To/Cc, and the banner
+ * sender is the first message. Waits for the banner, the AI line and the
+ * people chip to settle, then reports the final prompt state.
+ * messages: [{ id, email, name, date: Date, ar: 'Authentication-Results: ...' }]
+ */
+async function openThread(session, { messages, to, cc, ai, noMail }) {
+  const { window, skips, scripted } = session;
+  const before = skips.length;
+  scripted.ai = ai;
+  scripted.noMail = noMail || [];
+  scripted.authById = {};
+  for (const m of messages) {
+    scripted.authById[m.id] = {
+      rawHeaderBlock: 'From: ' + m.name + ' <' + m.email + '>\nDate: ' + m.date.toUTCString() + '\n' + m.ar,
+      fromHeader: m.name + ' <' + m.email + '>',
+    };
+  }
+  scripted.auth = scripted.authById[messages[0].id];
+  scripted.participants = messages.map((m) => ({
+    from: { name: m.name, email: m.email },
+    date: printViewDate(m.date),
+    to: to || [],
+    cc: cc || [],
+  }));
+
+  const doc = window.document;
+  doc.body.textContent = '';
+  const subject = doc.createElement('h2');
+  subject.className = 'hP';
+  subject.setAttribute('data-thread-perm-id', 'thread-f:' + messages[0].id);
+  subject.textContent = 'Thread subject';
+  const sender = doc.createElement('span');
+  sender.className = 'gD';
+  sender.setAttribute('email', messages[0].email);
+  doc.body.append(subject, sender);
+  for (const m of messages) {
+    const el = doc.createElement('div');
+    el.setAttribute('data-legacy-message-id', m.id);
+    doc.body.appendChild(el);
+  }
+
+  const settled = await waitFor(() => {
+    const banner = doc.getElementById('gsi-banner');
+    if (!banner) return false;
+    const pill = banner.querySelector('.gsi-pill-verdict');
+    if (!pill || pill.textContent === 'Checking') return false;
+    const aiLine = banner.querySelector('.gsi-ai-line-text');
+    const aiText = aiLine ? aiLine.textContent : '';
+    if (!aiText || /Analyz|Retrying/.test(aiText)) return false;
+    const chip = banner.querySelector('.gsi-people-chip');
+    if (!chip || chip.classList.contains('gsi-people-chip-loading')) return false;
+    if (!banner.querySelector('.gsi-people-row')) return false;
+    return banner;
+  }, 4000);
+  // Let any warning raised by the people rows reach the review prompt.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const banner = settled || doc.getElementById('gsi-banner');
+  const rowStates = banner
+    ? Array.from(banner.querySelectorAll('.gsi-people-row')).map((r) => r.getAttribute('data-state'))
+    : [];
+  return {
+    settled: !!settled,
+    prompt: !!(banner && banner.querySelector('.gsi-review-prompt')),
+    rowStates,
+    skips: skips.slice(before),
+    banner,
+  };
 }
 
 (async () => {
@@ -377,6 +473,64 @@ async function openEmail(session, { email, messageId, auth, ai }) {
       .find((el) => el.textContent.indexOf('DELAYED') === 0);
     check('1h delay keeps the DELAYED pill hidden', !!hiddenPill && hiddenPill.style.display === 'none');
     check('on-time Trusted email still shows the review prompt', onTime.prompt === true);
+  }
+
+  console.log('thread participants: failed / unverified-sender / flagged rows block the prompt');
+  {
+    // The banner sender (first message) always passes and AI says Ok, so only
+    // the people rows can block the prompt. No gsi_warned_at yet (first use
+    // 40 days ago keeps the store otherwise eligible).
+    const noWarnStore = () => {
+      const store = eligibleStore();
+      delete store.gsi_warned_at;
+      return store;
+    };
+    const FAIL_AR = 'Authentication-Results: mx.google.com; spf=fail; dkim=fail; dmarc=fail';
+    const NEUTRAL_AR = 'Authentication-Results: mx.google.com; spf=neutral; dkim=none; dmarc=none';
+    const opener = {
+      id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha',
+      date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR,
+    };
+    const reply = (ar) => ({
+      id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta',
+      date: new Date(2026, 11, 28, 11, 40), ar,
+    });
+    const to = [{ name: 'Me', email: 'me@mine.test' }];
+    const cc = [{ name: 'Cat Gamma', email: 'cat@gamma.test' }];
+
+    const cleanStore = noWarnStore();
+    const clean = await openThread(boot(cleanStore), {
+      messages: [opener, reply(PASS_AR)], to, cc, ai: 'Ok',
+    });
+    check('clean thread settles with people rows', clean.settled);
+    check('clean thread has no failed / unverified-sender / flagged row',
+      clean.rowStates.length > 0
+      && !clean.rowStates.some((s) => s === 'failed' || s === 'unverified-sender' || s === 'flagged'));
+    check('clean thread still shows the review prompt', clean.prompt === true);
+    check('clean thread does not set gsi_warned_at', cleanStore.gsi_warned_at == null);
+
+    const cases = [
+      { label: 'failed', state: 'failed', messages: [opener, reply(FAIL_AR)], cc },
+      { label: 'unverified-sender', state: 'unverified-sender', messages: [opener, reply(NEUTRAL_AR)], cc },
+      {
+        label: 'flagged', state: 'flagged', messages: [opener, reply(PASS_AR)],
+        cc: [{ name: 'Ghost', email: 'ghost@nomail.test' }], noMail: ['nomail.test'],
+      },
+    ];
+    for (const c of cases) {
+      const store = noWarnStore();
+      const result = await openThread(boot(store), {
+        messages: c.messages, to, cc: c.cc, ai: 'Ok', noMail: c.noMail,
+      });
+      check(c.label + ' thread settles with people rows', result.settled);
+      check(c.label + ' thread has a ' + c.state + ' row', result.rowStates.indexOf(c.state) !== -1);
+      check(c.label + ' row keeps the banner verdict Trusted (warning comes from people only)',
+        !!result.banner && result.banner.querySelector('.gsi-pill-verdict').classList.contains('gsi-pill-trusted'));
+      check(c.label + ' row blocks the review prompt', result.prompt === false);
+      check(c.label + ' row is logged as a warning skip',
+        result.skips.some((line) => line.indexOf('warning') !== -1));
+      check(c.label + ' row sets gsi_warned_at', store.gsi_warned_at != null);
+    }
   }
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
