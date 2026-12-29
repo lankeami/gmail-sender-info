@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- [cbaa31c](https://github.com/lankeami/gmail-sender-info/commit/cbaa31c1dd80fab4fe55d72b6211052bb5ac638e) Add failing print-view participant parser test (#79)
+  Fixture of Gmail print-view table.message elements whose body cells carry fake From:/To:/Cc: lines, a quoted block and a nested table.message. Asserts parsePrintViewParticipants() in src/page-fetch.js reads only header rows. Red: function not yet implemented.
 - [84179d7](https://github.com/lankeami/gmail-sender-info/commit/84179d753121cbcab390d6f92cbbd1cca565ddf1) Use Gmail's placeholder avatar for the sender-search fallback
   When the sender has no real photo, reuse Gmail's own default-user avatar image (from the sender's avatar element) inside the fallback link instead of the envelope glyph. The glyph remains when no placeholder is found or the image fails to load, and a glyph fallback is upgraded on a later retry.
 
