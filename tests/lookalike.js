@@ -150,5 +150,12 @@ flags('examp1e.com', ['acme.org', 'example.com'], 'example.com');
 flags('acme.net', ['example.com', 'acme.org'], 'acme.org');
 clean('example.com', ['example.com', 'examp1e.com']);           // exact match wins: never flagged
 
+console.log('input edge cases');
+clean('', ['example.com']);
+clean('a.example.co.uk', ['b.example.co.uk']);                    // same root via multi-part TLD
+flags('example.co', ['mail.example.com'], 'example.com');         // reference given as a subdomain
+flags('example.co', [null, '', 'example.com'], 'example.com');   // falsy references ignored
+flags('micorsoft.com', ['microsoft.com'], 'microsoft.com');
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
