@@ -2,6 +2,7 @@
 
 ## 2026-12-29
 
+- [7b2ae4f](https://github.com/lankeami/gmail-sender-info/commit/7b2ae4f8e025ef16ae77c1c1aaf83dc06268c57d) Add failing tests/lookalike.js for findLookalike (#79)
 - [84179d7](https://github.com/lankeami/gmail-sender-info/commit/84179d753121cbcab390d6f92cbbd1cca565ddf1) Use Gmail's placeholder avatar for the sender-search fallback
   When the sender has no real photo, reuse Gmail's own default-user avatar image (from the sender's avatar element) inside the fallback link instead of the envelope glyph. The glyph remains when no placeholder is found or the image fails to load, and a glyph fallback is upgraded on a later retry.
 
