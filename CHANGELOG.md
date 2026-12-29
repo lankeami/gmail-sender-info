@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- [20071ea](https://github.com/lankeami/gmail-sender-info/commit/20071ea21540f92e93066f4355d4ae67ef72b98b) Add failing AI prompt tests for thread verifiedSenders/flagged context (#79)
+  Step 23 (red): amended SENDER MISMATCH criterion exempting verifiedSenders domains, flagged as a medium signal, and buildAiUserPrompt rendering thread: { verifiedSenders, flagged } with sanitization.
 - [84179d7](https://github.com/lankeami/gmail-sender-info/commit/84179d753121cbcab390d6f92cbbd1cca565ddf1) Use Gmail's placeholder avatar for the sender-search fallback
   When the sender has no real photo, reuse Gmail's own default-user avatar image (from the sender's avatar element) inside the fallback link instead of the envelope glyph. The glyph remains when no placeholder is found or the image fails to load, and a glyph fallback is upgraded on a later retry.
 
