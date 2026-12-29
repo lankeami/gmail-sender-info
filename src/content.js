@@ -630,6 +630,111 @@
     return parts.slice(-2).join('.');
   }
 
+  // --- Lookalike domain detection (thread participants) ---
+
+  /**
+   * Decode one punycode label (`xn--...`, RFC 3492) to Unicode.
+   * Returns null for a label that is not valid punycode.
+   */
+  function punycodeDecodeLabel(label) {
+    if (!/^xn--/i.test(label)) return label;
+    const input = label.slice(4).toLowerCase();
+    const base = 36, tMin = 1, tMax = 26, skew = 38, damp = 700;
+    const basicEnd = input.lastIndexOf('-');
+    const output = [];
+    for (let j = 0; j < Math.max(basicEnd, 0); j++) {
+      const c = input.charCodeAt(j);
+      if (c >= 0x80) return null;
+      output.push(c);
+    }
+    const digit = (c) => {
+      if (c >= 0x30 && c <= 0x39) return c - 22; // 0-9 → 26-35
+      if (c >= 0x61 && c <= 0x7a) return c - 0x61; // a-z → 0-25
+      return -1;
+    };
+    const adapt = (delta, numPoints, first) => {
+      delta = first ? Math.floor(delta / damp) : delta >> 1;
+      delta += Math.floor(delta / numPoints);
+      let k = 0;
+      while (delta > ((base - tMin) * tMax) >> 1) { delta = Math.floor(delta / (base - tMin)); k += base; }
+      return k + Math.floor(((base - tMin + 1) * delta) / (delta + skew));
+    };
+    let n = 128, i = 0, bias = 72;
+    for (let pos = basicEnd >= 0 ? basicEnd + 1 : 0; pos < input.length;) {
+      const oldi = i;
+      for (let w = 1, k = base; ; k += base) {
+        if (pos >= input.length) return null;
+        const d = digit(input.charCodeAt(pos++));
+        if (d < 0) return null;
+        i += d * w;
+        const t = k <= bias ? tMin : (k >= bias + tMax ? tMax : k - bias);
+        if (d < t) break;
+        w *= base - t;
+        if (i > 0x10ffff * 4) return null;
+      }
+      bias = adapt(i - oldi, output.length + 1, oldi === 0);
+      n += Math.floor(i / (output.length + 1));
+      i %= output.length + 1;
+      if (n > 0x10ffff) return null;
+      output.splice(i++, 0, n);
+    }
+    return String.fromCodePoint(...output);
+  }
+
+  /**
+   * Fold a label to a confusables skeleton: Cyrillic а/е/о/р/с/х to Latin,
+   * rn→m, 0→o, 1→l, hyphens removed.
+   */
+  function lookalikeSkeleton(label) {
+    const map = { 'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'х': 'x', '0': 'o', '1': 'l' };
+    return Array.from(label.toLowerCase(), ch => map[ch] || ch).join('').replace(/rn/g, 'm').replace(/-/g, '');
+  }
+
+  /** Levenshtein distance between two labels. */
+  function labelEditDistance(a, b) {
+    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      }
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+
+  /** Split a domain into its root domain, registrable label and public suffix. */
+  function splitRegistrableDomain(domain) {
+    const root = getRootDomain(String(domain || '').trim().replace(/\.$/, ''));
+    const dot = root.indexOf('.');
+    if (dot <= 0) return null;
+    return { root, label: root.slice(0, dot), suffix: root.slice(dot + 1) };
+  }
+
+  /**
+   * Check whether `domain` looks like (but is not) one of `references`.
+   * Compares registrable labels: hyphen removal, TLD swap, edit distance
+   * (≤2 for labels of 5+ chars, 1 for shorter), and the punycode confusables
+   * skeleton. Same root domain is never flagged.
+   * Returns { lookalikeOf: <reference root domain> } or null.
+   */
+  function findLookalike(domain, references) {
+    const cand = splitRegistrableDomain(domain);
+    if (!cand || !Array.isArray(references)) return null;
+    const refs = references.map(splitRegistrableDomain).filter(Boolean);
+    if (refs.some(r => r.root === cand.root)) return null;
+    const decoded = punycodeDecodeLabel(cand.label);
+    const candSkeleton = /^xn--/.test(cand.label) && decoded ? lookalikeSkeleton(decoded) : null;
+    for (const ref of refs) {
+      if (cand.label === ref.label) return { lookalikeOf: ref.root };
+      if (cand.label.replace(/-/g, '') === ref.label.replace(/-/g, '')) return { lookalikeOf: ref.root };
+      const maxEdits = Math.min(cand.label.length, ref.label.length) >= 5 ? 2 : 1;
+      if (labelEditDistance(cand.label, ref.label) <= maxEdits) return { lookalikeOf: ref.root };
+      if (candSkeleton && candSkeleton === lookalikeSkeleton(ref.label)) return { lookalikeOf: ref.root };
+    }
+    return null;
+  }
+
   /**
    * Detect Reply-To domain mismatch against the sender domain.
    * When originalSenderEmail is provided (mailing-list forwarding), also
