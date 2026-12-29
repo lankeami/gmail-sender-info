@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-29
+
+- [84179d7](https://github.com/lankeami/gmail-sender-info/commit/84179d753121cbcab390d6f92cbbd1cca565ddf1) Use Gmail's placeholder avatar for the sender-search fallback
+  When the sender has no real photo, reuse Gmail's own default-user avatar image (from the sender's avatar element) inside the fallback link instead of the envelope glyph. The glyph remains when no placeholder is found or the image fails to load, and a glyph fallback is upgraded on a later retry.
+
 ## 2026-12-28
 
 - [b8e8bba](https://github.com/lankeami/gmail-sender-info/commit/b8e8bbabd28af051105391efa4d2f1b811b5831c) Add createSenderSearchFallback helper and tests (#75)
