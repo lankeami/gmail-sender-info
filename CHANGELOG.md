@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- [42472d3](https://github.com/lankeami/gmail-sender-info/commit/42472d37fa75677c6dbbbf0322fa46b1418efa77) Add print-view participant parser to page-fetch.js (#79)
+  parsePrintViewParticipants(html) reads only the header rows of each top-level table.message in Gmail's print view: the sender cell and date, then To:/Cc: rows up to the body row (first row holding a nested table). Body cells and table.message elements nested in a body are never read, so injected From:/To:/Cc: lines cannot add participants. Makes tests/print-view-participants.js pass.
 - [cd9cc1b](https://github.com/lankeami/gmail-sender-info/commit/cd9cc1b49b152d6bdc791d3c512801f49da7bc0a) Add failing address-list parser tests (#79)
   Red step for parseAddressList(): quoted names with commas, RFC 2047 encoded words, group syntax, bare addresses, and duplicate removal.
 - [cbaa31c](https://github.com/lankeami/gmail-sender-info/commit/cbaa31c1dd80fab4fe55d72b6211052bb5ac638e) Add failing print-view participant parser test (#79)
