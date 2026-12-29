@@ -142,6 +142,29 @@ function parsePrintViewParticipants(html) {
   return messages;
 }
 
+/**
+ * Fetch the complete participant list for a thread from Gmail's print view.
+ * One same-origin GET to `?view=pt&search=all&permthid=<threadPermId>` (the
+ * `data-thread-perm-id` on `h2.hP`, e.g. `thread-f:1852...`), parsed by
+ * parsePrintViewParticipants (header rows only, never bodies). Returns every
+ * message in the thread: the latest-20 view=om cap does not apply here.
+ * Rejects without a request on a malformed id, and on a non-OK response.
+ * @param {string} threadPermId
+ * @returns {Promise<ReturnType<typeof parsePrintViewParticipants>>}
+ */
+async function fetchThreadParticipants(threadPermId) {
+  if (typeof threadPermId !== 'string' || !/^thread-[a-z]+:(?:r-?)?-?\d{1,25}$/i.test(threadPermId)) {
+    throw new Error('Invalid thread perm id');
+  }
+  const acct = window.location.pathname.match(/\/mail\/u\/(\d+)/)?.[1] || '0';
+  const ik = getGmailIk();
+  let url = `https://mail.google.com/mail/u/${acct}/?view=pt&search=all&permthid=${encodeURIComponent(threadPermId)}`;
+  if (ik) url += `&ik=${encodeURIComponent(ik)}`;
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  return parsePrintViewParticipants(await resp.text());
+}
+
 window.addEventListener('message', async (event) => {
   if (event.source !== window) return;
   if (event.data?.type !== 'gsi-fetch-headers') return;
