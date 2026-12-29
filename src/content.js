@@ -200,6 +200,51 @@
   // --- Email security header checks ---
 
   const securityCache = new SecurityCache(); // messageId → authResults (5 min TTL, 20 max)
+  // Computed thread-participant rows, keyed by threadCacheKey(ids) (5 min TTL,
+  // 10 max). Kept apart from securityCache so a long thread cannot push out
+  // the open message's auth entry; never holds raw headers.
+  const threadCache = new SecurityCache({ maxSize: 10 });
+
+  /**
+   * Cache key for a thread: FNV-1a hash of the sorted, de-duplicated message
+   * ID list. Returns null for an empty list.
+   */
+  function threadCacheKey(ids) {
+    const list = [...new Set((ids || []).filter(Boolean).map(String))].sort();
+    if (!list.length) return null;
+    let h = 0x811c9dc5;
+    const str = list.join(',');
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return `thread:${list.length}:${h.toString(16).padStart(8, '0')}`;
+  }
+
+  /**
+   * Store computed org rows for a thread. Copies whitelisted fields only, so
+   * raw headers and auth results never enter the cache.
+   */
+  function setThreadRows(cache, ids, rows) {
+    const key = threadCacheKey(ids);
+    if (!key) return;
+    const person = (p) => ({ email: p.email, name: p.name, label: p.label, isYou: !!p.isYou });
+    const copy = (rows || []).map(r => ({
+      domain: r.domain,
+      state: r.state,
+      facts: [...(r.facts || [])],
+      isOwn: !!r.isOwn,
+      senders: (r.senders || []).map(s => ({ ...person(s), sentCount: s.sentCount || 0, checks: [...(s.checks || [])] })),
+      recipients: (r.recipients || []).map(person),
+    }));
+    cache.set(key, copy);
+  }
+
+  /** Cached org rows for this exact ID set, or undefined. */
+  function getThreadRows(cache, ids) {
+    const key = threadCacheKey(ids);
+    return key ? cache.get(key) : undefined;
+  }
 
   function getAccountNumber() {
     const match = window.location.pathname.match(/\/mail\/u\/(\d+)/);

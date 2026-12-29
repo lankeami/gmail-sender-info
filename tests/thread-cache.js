@@ -1,0 +1,136 @@
+/**
+ * Assertions for the thread cache (issue #79, spec
+ * docs/superpowers/specs/2026-12-29-thread-participants-design.md, "Caching").
+ * Run: node tests/thread-cache.js
+ *
+ * Contract:
+ * - SecurityCache accepts { maxSize, ttlMs }; defaults stay 20 entries / 5 min.
+ * - content.js keeps a separate `threadCache = new SecurityCache({ maxSize: 10 })`.
+ * - threadCacheKey(ids) hashes the sorted, de-duplicated ID list, so order
+ *   and duplicates do not change the key.
+ * - setThreadRows(cache, ids, rows) stores computed rows only (whitelisted
+ *   fields, never raw headers or auth results); getThreadRows(cache, ids)
+ *   returns them, or undefined after 5 min.
+ * - Neither helper touches securityCache.
+ */
+
+const fs = require('fs');
+const path = require('path');
+
+const SecurityCache = require(path.join(__dirname, '..', 'src', 'security-cache.js'));
+const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'content.js'), 'utf8');
+
+function extractFunction(source, name) {
+  const marker = `function ${name}(`;
+  const start = source.indexOf(marker);
+  if (start === -1) throw new Error(`${name} not found in src/content.js`);
+  let parens = 0;
+  let bodyStart = -1;
+  for (let i = start + marker.length - 1; i < source.length; i++) {
+    if (source[i] === '(') parens++;
+    else if (source[i] === ')' && --parens === 0) { bodyStart = source.indexOf('{', i); break; }
+  }
+  let depth = 0;
+  for (let i = bodyStart; i < source.length; i++) {
+    if (source[i] === '{') depth++;
+    else if (source[i] === '}' && --depth === 0) return source.slice(start, i + 1);
+  }
+  throw new Error(`Unbalanced braces extracting ${name}`);
+}
+
+let passed = 0;
+let failed = 0;
+function assert(name, cond, detail) {
+  if (cond) { console.log(`  PASS: ${name}`); passed++; }
+  else { console.log(`  FAIL: ${name}${detail !== undefined ? ' — ' + JSON.stringify(detail) : ''}`); failed++; }
+}
+
+console.log('SecurityCache options');
+{
+  let now = 0;
+  const small = new SecurityCache({ now: () => now, maxSize: 10 });
+  for (let i = 0; i < 12; i++) small.set('k' + i, i);
+  assert('maxSize 10 caps entries at 10', small.size() === 10, small.size());
+  assert('oldest evicted first', small.get('k0') === undefined && small.get('k1') === undefined && small.get('k2') === 2);
+
+  const def = new SecurityCache({ now: () => now });
+  for (let i = 0; i < 25; i++) def.set('k' + i, i);
+  assert('default cap stays 20', def.size() === 20, def.size());
+
+  now = 0;
+  const shortTtl = new SecurityCache({ now: () => now, ttlMs: 1000 });
+  shortTtl.set('a', 1);
+  now = 999;
+  assert('custom ttl keeps value before expiry', shortTtl.get('a') === 1);
+  now = 1000;
+  assert('custom ttl expires value', shortTtl.get('a') === undefined);
+}
+
+console.log('threadCache declaration');
+{
+  assert('content.js declares threadCache with maxSize 10',
+    /const\s+threadCache\s*=\s*new\s+SecurityCache\(\{\s*maxSize:\s*10\s*\}\)/.test(src));
+  assert('securityCache is still the default 20-entry cache',
+    /const\s+securityCache\s*=\s*new\s+SecurityCache\(\)/.test(src));
+}
+
+const helpers = new Function(`
+  ${extractFunction(src, 'threadCacheKey')}
+  ${extractFunction(src, 'setThreadRows')}
+  ${extractFunction(src, 'getThreadRows')}
+  return { threadCacheKey, setThreadRows, getThreadRows };
+`)();
+const { threadCacheKey, setThreadRows, getThreadRows } = helpers;
+
+console.log('threadCacheKey');
+{
+  const a = threadCacheKey(['m3', 'm1', 'm2']);
+  const b = threadCacheKey(['m1', 'm2', 'm3', 'm2']);
+  assert('order and duplicates do not change the key', a === b, [a, b]);
+  assert('key is a string', typeof a === 'string' && a.length > 0);
+  assert('different ID lists give different keys', a !== threadCacheKey(['m1', 'm2']));
+  assert('a new message changes the key', a !== threadCacheKey(['m1', 'm2', 'm3', 'm4']));
+  assert('key does not embed raw IDs', !a.includes('m1'));
+  assert('empty list gives null', threadCacheKey([]) === null && threadCacheKey(null) === null);
+}
+
+console.log('setThreadRows / getThreadRows');
+{
+  let now = 0;
+  const cache = new SecurityCache({ now: () => now, maxSize: 10 });
+  const rows = [{
+    domain: 'acme.com',
+    state: 'verified',
+    facts: ['DMARC pass'],
+    isOwn: false,
+    rawHeaders: 'Authentication-Results: spf=pass',
+    authResults: { spf: 'pass' },
+    senders: [{ email: 'a@acme.com', name: 'A', label: 'A', isYou: false, sentCount: 2, checks: ['trusted'], rawHeaders: 'x', authResults: { spf: 'pass' } }],
+    recipients: [{ email: 'b@acme.com', name: 'B', label: 'B', isYou: false, rawHeaderBlock: 'y' }],
+  }];
+  setThreadRows(cache, ['m2', 'm1'], rows);
+  const got = getThreadRows(cache, ['m1', 'm2']);
+  assert('rows come back by the same ID set', Array.isArray(got) && got.length === 1);
+  assert('computed fields kept', got[0].domain === 'acme.com' && got[0].state === 'verified'
+    && got[0].facts[0] === 'DMARC pass' && got[0].senders[0].sentCount === 2
+    && got[0].senders[0].checks[0] === 'trusted' && got[0].recipients[0].email === 'b@acme.com');
+  const json = JSON.stringify(got);
+  assert('no raw headers or auth results stored', !/rawHeaders|authResults|rawHeaderBlock|Authentication-Results/.test(json), json);
+  rows[0].facts.push('mutated');
+  assert('stored rows are copies', getThreadRows(cache, ['m1', 'm2'])[0].facts.length === 1);
+  assert('other ID sets miss', getThreadRows(cache, ['m1']) === undefined);
+  assert('only one entry per thread, not per message', cache.size() === 1, cache.size());
+  now = 5 * 60 * 1000;
+  assert('rows expire after 5 min', getThreadRows(cache, ['m1', 'm2']) === undefined);
+  assert('empty ID list is ignored', (setThreadRows(cache, [], rows), cache.size() === 0));
+}
+
+console.log('helpers never touch securityCache');
+{
+  for (const name of ['threadCacheKey', 'setThreadRows', 'getThreadRows']) {
+    assert(`${name} does not reference securityCache`, !extractFunction(src, name).includes('securityCache'));
+  }
+}
+
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);
