@@ -381,6 +381,49 @@
   }
 
   /**
+   * Raw-header results for thread messages, filled as messages appear in the
+   * DOM. The MutationObserver scan() calls checkExpandedMessages() so a
+   * message the user expands is checked once it gains data-legacy-message-id.
+   * onChecked(entries, state) lets the people rows upgrade from "not checked".
+   */
+  const expandedMessageChecks = { threadId: null, results: new Map(), pending: new Set(), onChecked: null };
+
+  /**
+   * Fetch raw headers for thread message IDs that have not been checked yet.
+   * Candidates come from getThreadMessageIds() (latest 20 plus the first
+   * message). Resets when the thread ID changes. Returns null when nothing is
+   * new, otherwise a promise of the newly checked [{ id, result }].
+   * Reads the DOM only: it never clicks or expands a message.
+   */
+  function checkExpandedMessages(state, root = document, fetcher = fetchEmailHeaders) {
+    const subject = root.querySelector('h2.hP[data-legacy-thread-id]');
+    const threadId = subject ? subject.getAttribute('data-legacy-thread-id') : null;
+    if (threadId !== state.threadId) {
+      state.threadId = threadId;
+      state.results = new Map();
+      state.pending = new Set();
+    }
+    const fresh = getThreadMessageIds(root).ids
+      .filter(id => !state.results.has(id) && !state.pending.has(id));
+    if (!fresh.length) return null;
+    fresh.forEach(id => state.pending.add(id));
+    const results = state.results;
+    const pending = state.pending;
+    return fetchThreadMessageHeaders(fresh, fetcher).then((entries) => {
+      for (const { id, result } of entries) {
+        pending.delete(id);
+        results.set(id, result);
+      }
+      // Thread changed mid-fetch: these results belong to the old thread.
+      if (state.results !== results) return entries;
+      if (typeof state.onChecked === 'function') {
+        try { state.onChecked(entries, state); } catch (_) { /* render errors stay local */ }
+      }
+      return entries;
+    });
+  }
+
+  /**
    * Parse Authentication-Results header from raw email headers.
    * Returns { spf, dkim, dmarc, gatewaySpf } with string result values, or null.
    */
@@ -1679,6 +1722,9 @@
     const existing = document.getElementById('gsi-banner');
     if (existing) existing.remove();
     currentBannerEmail = null;
+    expandedMessageChecks.threadId = null;
+    expandedMessageChecks.results = new Map();
+    expandedMessageChecks.pending = new Set();
   }
 
   /**
@@ -3056,6 +3102,10 @@
     const subjectEl = document.querySelector('.hP');
     if (subjectEl) {
       processEmailView();
+      // Check messages the user has expanded (new data-legacy-message-id).
+      if (document.getElementById('gsi-banner')) {
+        checkExpandedMessages(expandedMessageChecks, document, fetchEmailHeaders);
+      }
     } else {
       // Navigated away from email view — clean up banner
       if (currentBannerEmail) removeBanner();
