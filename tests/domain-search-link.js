@@ -91,10 +91,10 @@ check('createProfileLink onerror no longer just removes the link',
 let tryAddSrc = '';
 try { tryAddSrc = extractFunction(src, 'tryAddProfileImage'); } catch (_) { /* reported below */ }
 check('banner path inserts the fallback for the envelope sender when no photo resolves',
-  tryAddSrc.includes('createSenderSearchFallback(envelopeEmail)'));
+  tryAddSrc.includes('createSenderSearchFallback(envelopeEmail, result.placeholderUrl)'));
 check('banner path only inserts the fallback when no profile link exists yet',
   tryAddSrc.includes("stripRow.querySelector('.gsi-profile-link')"));
-const bannerFallbackIdx = tryAddSrc.indexOf('createSenderSearchFallback(envelopeEmail)');
+const bannerFallbackIdx = tryAddSrc.indexOf('createSenderSearchFallback(envelopeEmail, result.placeholderUrl)');
 check('banner fallback is inserted before the first .gsi-strip-divider',
   bannerFallbackIdx !== -1 &&
   /querySelector\('\.gsi-strip-divider'\)[\s\S]*insertBefore\(/.test(tryAddSrc.slice(bannerFallbackIdx)));
@@ -108,8 +108,8 @@ const origEnd = src.indexOf("const domainEl = stripRowEl.querySelector('.gsi-str
 const origSeg = origStart !== -1 && origEnd !== -1 ? src.slice(origStart, origEnd) : '';
 check('original-sender path found', origSeg.length > 0);
 check('original-sender path inserts the fallback for the original sender when no photo resolves',
-  origSeg.includes('createSenderSearchFallback(originalSender)'));
-const origFallbackIdx = origSeg.indexOf('createSenderSearchFallback(originalSender)');
+  origSeg.includes('createSenderSearchFallback(originalSender, origProfileResult.placeholderUrl)'));
+const origFallbackIdx = origSeg.indexOf('createSenderSearchFallback(originalSender, origProfileResult.placeholderUrl)');
 check('original-sender fallback replaces the old profile or goes before the first .gsi-strip-divider',
   origFallbackIdx !== -1 &&
   /oldProfile\.replaceWith\(/.test(origSeg) &&
