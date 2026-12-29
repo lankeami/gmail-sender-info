@@ -1,0 +1,205 @@
+/**
+ * Assertions for the Gmail print-view participant parser (issue #79).
+ *
+ * Gmail's print view (`?view=pt&search=all&permthid=<thread-perm-id>`) renders
+ * every message in a thread as a `table.message`: a sender row (name, address,
+ * date), then `To:` / `Cc:` header rows, then a body cell. The parser must read
+ * ONLY the header rows of each `table.message` and never the body cell, so
+ * quoted or attacker-written "From:/To:/Cc:" lines in a body cannot add people
+ * to the participant list.
+ *
+ * Contract under test (src/page-fetch.js, MAIN world, uses DOMParser):
+ *   parsePrintViewParticipants(html) -> Array<{
+ *     from: { name: string, email: string },
+ *     date: string,                         // Gmail's rendered date text
+ *     to:   Array<{ name: string, email: string }>,
+ *     cc:   Array<{ name: string, email: string }>,
+ *   }>
+ * Emails are lowercased. Missing To/Cc rows yield empty arrays.
+ *
+ * Run: node tests/print-view-participants.js
+ */
+
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { JSDOM } = require('jsdom');
+
+const pfSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'page-fetch.js'), 'utf8');
+
+let passed = 0;
+let failed = 0;
+function assert(name, cond, detail) {
+  if (cond) { console.log(`  PASS: ${name}`); passed++; }
+  else { console.log(`  FAIL: ${name}${detail !== undefined ? ' — ' + JSON.stringify(detail) : ''}`); failed++; }
+}
+
+/** Load page-fetch.js in a sandbox and return its parsePrintViewParticipants. */
+function loadParser() {
+  const { window: domWin } = new JSDOM('<!doctype html><html><body></body></html>');
+  const win = {
+    location: { origin: 'https://mail.google.com', pathname: '/mail/u/0/' },
+    addEventListener: () => {},
+    postMessage: () => {},
+    DOMParser: domWin.DOMParser,
+  };
+  win.window = win;
+  const ctx = vm.createContext({
+    window: win,
+    document: domWin.document,
+    DOMParser: domWin.DOMParser,
+    console, URL, setTimeout, clearTimeout,
+    fetch: async () => ({ ok: true, text: async () => '' }),
+  });
+  vm.runInContext(pfSrc, ctx);
+  return typeof ctx.parsePrintViewParticipants === 'function' ? ctx.parsePrintViewParticipants : null;
+}
+
+/** One `table.message`, shaped like Gmail's print view markup. */
+function messageTable({ fromName, fromEmail, date, to, cc, body }) {
+  const rows = [
+    '<table width=100% cellpadding=0 cellspacing=0 border=0 class="message">',
+    '<tr>',
+    `<td><font size=-1><b>${fromName}</b> &lt;${fromEmail}&gt;</font></td>`,
+    `<td align=right><font size=-1>${date}</font></td>`,
+    '</tr>',
+  ];
+  if (to !== undefined || cc !== undefined) {
+    rows.push('<tr><td colspan=2><font size=-1 class="recipient">');
+    if (to !== undefined) rows.push(`<div>To: ${to}</div>`);
+    if (cc !== undefined) rows.push(`<div>Cc: ${cc}</div>`);
+    rows.push('</font></td></tr>');
+  }
+  rows.push(
+    '<tr><td colspan=2>',
+    '<table width=100% cellpadding=12 cellspacing=0 border=0><tr><td>',
+    `<div style="overflow: hidden;"><font size=-1>${body}</font></div>`,
+    '</td></tr></table>',
+    '</td></tr>',
+    '</table>',
+  );
+  return rows.join('\n');
+}
+
+function printViewPage(messages) {
+  return [
+    '<html><head><title>Gmail - Intro: Acme &lt;&gt; Globex</title></head><body>',
+    '<div class="bodycontainer">',
+    '<table width=100% cellpadding=0 cellspacing=0 border=0>',
+    '<tr><td><font size=+1><b>Intro: Acme &lt;&gt; Globex</b></font><br>',
+    '<font size=-1 color=#777>3 messages</font></td></tr>',
+    '</table>',
+    '<hr>',
+    messages.map(messageTable).join('\n<hr>\n'),
+    '</div>',
+    '</body></html>',
+  ].join('\n');
+}
+
+// Body cells carry fake header lines, including a quoted reply block, plain
+// header-looking lines and a fake `table.message` nested inside the body.
+const INJECTED_BODY = [
+  'Thanks for the intro!<br><br>',
+  'From: Mallory &lt;mallory@evil.example&gt;<br>',
+  'To: Trudy &lt;trudy@evil.example&gt;<br>',
+  'Cc: eve@evil.example, "Phish, Team" &lt;team@phish.example&gt;<br>',
+  '<blockquote class="gmail_quote">',
+  'On Mon, Dec 28, 2026 at 9:00 AM Quoted &lt;quoted@evil.example&gt; wrote:<br>',
+  '<div>From: Fake Sender &lt;fake@evil.example&gt;</div>',
+  '<div>To: Fake To &lt;fake-to@evil.example&gt;</div>',
+  '<div>Cc: Fake Cc &lt;fake-cc@evil.example&gt;</div>',
+  '</blockquote>',
+  '<table class="message"><tr><td><b>Nested</b> &lt;nested@evil.example&gt;</td>',
+  '<td>Tue, Dec 29, 2026 at 1:00 AM</td></tr>',
+  '<tr><td colspan=2><font class="recipient"><div>To: nested-to@evil.example</div></font></td></tr></table>',
+].join('\n');
+
+const FIXTURE = printViewPage([
+  {
+    fromName: 'Alice Smith',
+    fromEmail: 'Alice@Acme.com',
+    date: 'Mon, Dec 28, 2026 at 10:15 AM',
+    to: 'Bob Jones &lt;bob@globex.com&gt;',
+    cc: '"Doe, Jane" &lt;jane@acme.com&gt;, carol@initech.com',
+    body: 'Bob, meet Jane. Jane, meet Bob.',
+  },
+  {
+    fromName: 'Bob Jones',
+    fromEmail: 'bob@globex.com',
+    date: 'Mon, Dec 28, 2026 at 11:02 AM',
+    to: 'Alice Smith &lt;alice@acme.com&gt;',
+    cc: undefined,
+    body: INJECTED_BODY,
+  },
+  {
+    fromName: 'Jane Doe',
+    fromEmail: 'jane@acme.com',
+    date: 'Mon, Dec 28, 2026 at 12:30 PM',
+    to: undefined,
+    cc: undefined,
+    body: 'From: spoof@evil.example<br>To: spoof2@evil.example<br>Cc: spoof3@evil.example',
+  },
+]);
+
+function allEmails(messages) {
+  const out = [];
+  for (const m of messages) {
+    if (m.from && m.from.email) out.push(m.from.email);
+    for (const r of m.to || []) out.push(r.email);
+    for (const r of m.cc || []) out.push(r.email);
+  }
+  return out;
+}
+
+function emails(list) {
+  return (list || []).map(r => r.email);
+}
+
+console.log('\n=== print-view participant parser ===');
+
+const parse = loadParser();
+assert('parsePrintViewParticipants is defined in src/page-fetch.js', parse !== null);
+
+if (parse) {
+  const messages = Array.from(parse(FIXTURE) || []);
+
+  assert('one record per top-level table.message (nested body table ignored)', messages.length === 3, messages.length);
+
+  const [m1, m2, m3] = messages;
+
+  // Message 1: sender, To and Cc header rows
+  assert('msg1 sender email (lowercased)', m1 && m1.from && m1.from.email === 'alice@acme.com', m1 && m1.from);
+  assert('msg1 sender name', m1 && m1.from && m1.from.name === 'Alice Smith', m1 && m1.from);
+  assert('msg1 date text', m1 && m1.date === 'Mon, Dec 28, 2026 at 10:15 AM', m1 && m1.date);
+  assert('msg1 To', m1 && JSON.stringify(emails(m1.to)) === JSON.stringify(['bob@globex.com']), m1 && m1.to);
+  assert('msg1 To name', m1 && m1.to && m1.to[0] && m1.to[0].name === 'Bob Jones', m1 && m1.to);
+  assert('msg1 Cc (quoted name with comma, bare address)',
+    m1 && JSON.stringify(emails(m1.cc)) === JSON.stringify(['jane@acme.com', 'carol@initech.com']), m1 && m1.cc);
+  assert('msg1 Cc quoted name kept whole', m1 && m1.cc && m1.cc[0] && m1.cc[0].name === 'Doe, Jane', m1 && m1.cc);
+
+  // Message 2: body has fake From/To/Cc lines, a quote block and a nested table.message
+  assert('msg2 sender from header row', m2 && m2.from && m2.from.email === 'bob@globex.com', m2 && m2.from);
+  assert('msg2 To from header row only', m2 && JSON.stringify(emails(m2.to)) === JSON.stringify(['alice@acme.com']), m2 && m2.to);
+  assert('msg2 has no Cc row, so Cc is empty', m2 && Array.isArray(m2.cc) && m2.cc.length === 0, m2 && m2.cc);
+
+  // Message 3: no To/Cc rows at all, body with bare fake header lines
+  assert('msg3 sender', m3 && m3.from && m3.from.email === 'jane@acme.com', m3 && m3.from);
+  assert('msg3 To empty', m3 && Array.isArray(m3.to) && m3.to.length === 0, m3 && m3.to);
+  assert('msg3 Cc empty', m3 && Array.isArray(m3.cc) && m3.cc.length === 0, m3 && m3.cc);
+
+  // Body injection: no address from any body cell reaches the participants
+  const found = allEmails(messages);
+  const leaked = found.filter(e => /evil\.example|phish\.example/.test(e));
+  assert('no body-injected address appears in participants', leaked.length === 0, leaked);
+  assert('participant set is exactly the header-row addresses',
+    JSON.stringify([...new Set(found)].sort()) === JSON.stringify(
+      ['alice@acme.com', 'bob@globex.com', 'carol@initech.com', 'jane@acme.com']),
+    [...new Set(found)].sort());
+
+  // Degenerate input
+  const empty = Array.from(parse('<html><body><p>No messages</p></body></html>') || []);
+  assert('page with no table.message yields []', empty.length === 0, empty);
+}
+
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed > 0 ? 1 : 0);
