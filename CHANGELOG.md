@@ -2,6 +2,8 @@
 
 ## 2026-12-29
 
+- [20071ea](https://github.com/lankeami/gmail-sender-info/commit/20071ea21540f92e93066f4355d4ae67ef72b98b) Add failing AI prompt tests for thread verifiedSenders/flagged context (#79)
+  Step 23 (red): amended SENDER MISMATCH criterion exempting verifiedSenders domains, flagged as a medium signal, and buildAiUserPrompt rendering thread: { verifiedSenders, flagged } with sanitization.
 - [f0d4154](https://github.com/lankeami/gmail-sender-info/commit/f0d41545728dd2a931fe2c02e82f1af3596f2cdb) Add failing test: BCC and Reply-To pills render when AI is unavailable (#79)
   Red by design (TDD step 21). Step 22 moves detection into createSecuritySection().
 - [42472d3](https://github.com/lankeami/gmail-sender-info/commit/42472d37fa75677c6dbbbf0322fa46b1418efa77) Add print-view participant parser to page-fetch.js (#79)
