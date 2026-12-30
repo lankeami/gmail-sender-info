@@ -311,6 +311,12 @@ run('own', () => {
   assert('facts say "your org"', /your org/.test(facts(res)), res);
   const ownOnly = classifyOrg(org('acme.com', [], [rcpt(ME)], true), { acceptsMail: false });
   assert('own domain is never flagged by domain checks', ownOnly.state === 'own', ownOnly);
+  // A message claiming your own domain with incomplete auth is a BEC vector:
+  // it must not hide behind a green "your org" check.
+  const spoofOwn = classifyOrg(org('acme.com', [sender('ceo@acme.com', ['caution'])], [rcpt(ME)], true), {});
+  assert('own domain with a caution sender → unverified-sender', spoofOwn.state === 'unverified-sender', spoofOwn);
+  assert('own caution facts say "your org" and "auth incomplete"',
+    /your org/.test(facts(spoofOwn)) && /auth incomplete/.test(facts(spoofOwn)), spoofOwn);
 });
 
 console.log('end to end: intro thread');
