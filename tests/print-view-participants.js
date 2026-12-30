@@ -275,6 +275,21 @@ if (parse) {
   assert('address-like text in a display name marks the record ambiguous', an && an.ambiguous === true, an);
   assert('...but the name\'s address is never emitted', an && JSON.stringify(emails(an.cc)) === JSON.stringify(['cc2@evil.com']), an && an.cc);
 
+  // A display name that is just the token's own address is common and harmless
+  const selfName = printViewPage([{
+    fromName: 'A', fromEmail: 'a@acme.com', date: 'Tue',
+    to: '"bob@x.com" &lt;bob@x.com&gt;, Carol@Initech.com &lt;carol@initech.com&gt;', body: 'hi',
+  }]);
+  const [sn] = Array.from(parse(selfName) || []);
+  assert('address used as its own display name is not ambiguous', sn && sn.ambiguous !== true, sn);
+  assert('...and both addresses are read',
+    sn && JSON.stringify(emails(sn.to)) === JSON.stringify(['bob@x.com', 'carol@initech.com']), sn && sn.to);
+  const otherName = printViewPage([{
+    fromName: 'A', fromEmail: 'a@acme.com', date: 'Tue', to: '"ceo@victim.com" &lt;bob@x.com&gt;', body: 'hi',
+  }]);
+  const [on] = Array.from(parse(otherName) || []);
+  assert('a display name with a DIFFERENT address still marks the record ambiguous', on && on.ambiguous === true, on);
+
   const unbalanced = printViewPage([{
     fromName: 'A', fromEmail: 'a@acme.com', date: 'Tue', to: '"Open &lt;x@evil.com&gt;, y@acme.com', body: 'hi',
   }]);
