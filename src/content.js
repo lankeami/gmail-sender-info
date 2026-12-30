@@ -2456,6 +2456,128 @@
   // --- AI Spam/Phishing Analysis ---
 
   /**
+   * Gmail rewrites links through www.google.com/url?q= — return the actual
+   * URL. Exact host only: the href is sender-controlled, so a lookalike
+   * (evilgoogle.com, google.com.attacker.net) is returned as-is.
+   */
+  function realLinkUrl(href) {
+    try {
+      const parsed = new URL(href);
+      if (/^(www\.)?google\.com$/i.test(parsed.hostname) && parsed.pathname === '/url') {
+        return parsed.searchParams.get('q') || href;
+      }
+    } catch { /* invalid URL, use as-is */ }
+    return href;
+  }
+
+  /** The http(s) origin of `url`, or null for any other scheme or an invalid URL. */
+  function httpOrigin(url) {
+    try {
+      const u = new URL(url);
+      return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : null;
+    } catch { return null; }
+  }
+
+  /**
+   * Strict rendering check: false when the element is not rendered, is
+   * transparent, visibility:hidden or skipped by content-visibility. True
+   * when checkVisibility is unavailable.
+   */
+  function isRendered(el) {
+    return !el || typeof el.checkVisibility !== 'function'
+      || el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true });
+  }
+
+  /** Plain checkVisibility: true when the element has a layout box. */
+  function hasLayoutBox(el) {
+    return !el || typeof el.checkVisibility !== 'function' || el.checkVisibility();
+  }
+
+  /**
+   * Whether text directly inside `parent` is shown: isRendered and a
+   * computed font size of at least 2px. Results are memoized in `cache`
+   * (a Map scoped to one extraction).
+   */
+  function isTextShown(parent, cache) {
+    if (!parent) return false;
+    if (cache.has(parent)) return cache.get(parent);
+    let ok = isRendered(parent);
+    if (ok && typeof window.getComputedStyle === 'function') {
+      if (parseFloat(window.getComputedStyle(parent).fontSize) < 2) ok = false;
+    }
+    cache.set(parent, ok);
+    return ok;
+  }
+
+  /** The non-blank text nodes under `root`. */
+  function textNodesOf(root) {
+    const out = [];
+    const walker = root.ownerDocument.createTreeWalker(root, 4 /* SHOW_TEXT */);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (n.nodeValue.trim()) out.push(n);
+    }
+    return out;
+  }
+
+  /**
+   * Visible text of `root`. innerText still includes descendants that are
+   * opacity:0 or set in a 0/1px font, so each text node is kept only when
+   * isTextShown(its parent). With nothing hidden, innerText is used as-is
+   * (keeps its line breaks).
+   */
+  function shownTextOf(root, cache) {
+    const nodes = textNodesOf(root);
+    const shown = nodes.filter(n => isTextShown(n.parentElement, cache));
+    if (shown.length === nodes.length && typeof root.innerText === 'string') return root.innerText;
+    return shown.map(n => n.nodeValue).join(' ').replace(/[ \t]+/g, ' ').trim();
+  }
+
+  /**
+   * Links in a rendered email body, for the AI. Visible links (text a reader
+   * can see, or a rendered image) fill up to 20 slots first, deduped by full
+   * real URL. Concealed ones (laid out but transparent / visibility:hidden /
+   * tiny-font text) get a separate cap of 5 and are sent as their http(s)
+   * origin only with the fixed text "(hidden link)", deduped by origin and
+   * skipping any origin a visible link covers, so concealed wording, paths
+   * and queries never reach the AI and a hidden link can never suppress a
+   * visible one. A link counts as laid out when it or any descendant has a
+   * box (covers display:contents); mailto: and boxless links are dropped.
+   */
+  function collectBodyLinks(visibleBody, cache) {
+    const isVisible = (a) => textNodesOf(a).some(n => isTextShown(n.parentElement, cache))
+      || Array.from(a.querySelectorAll('img, svg, picture, video, canvas')).some(m => isRendered(m));
+    const isLaidOut = (a) => hasLayoutBox(a) || Array.from(a.querySelectorAll('*')).some(hasLayoutBox);
+    const anchors = Array.from(visibleBody.querySelectorAll('a[href]')).filter((a) => {
+      const href = a.getAttribute('href');
+      return href && !href.startsWith('mailto:') && isLaidOut(a);
+    });
+    const shown = [];
+    const seenShown = new Set();
+    const shownOrigins = new Set();
+    for (const a of anchors) {
+      if (shown.length >= 20) break;
+      if (!isVisible(a)) continue;
+      const url = realLinkUrl(a.getAttribute('href'));
+      if (seenShown.has(url)) continue;
+      seenShown.add(url);
+      const origin = httpOrigin(url);
+      if (origin) shownOrigins.add(origin);
+      shown.push({ href: url, text: shownTextOf(a, cache).trim().substring(0, 100) });
+    }
+    const concealed = [];
+    const seenConcealed = new Set();
+    for (const a of anchors) {
+      if (concealed.length >= 5) break;
+      if (isVisible(a)) continue;
+      const origin = httpOrigin(realLinkUrl(a.getAttribute('href')));
+      if (!origin || shownOrigins.has(origin) || seenConcealed.has(origin)) continue;
+      seenConcealed.add(origin);
+      concealed.push({ href: origin, text: '(hidden link)' });
+    }
+    return shown.concat(concealed);
+  }
+
+  /**
    * Extract structured email data from the DOM for AI analysis.
    * Returns { displayName, senderEmail, subject, bodyText, links, isEmptyBody,
    * bodyUnavailable }.
@@ -2485,108 +2607,11 @@
       ? (container.querySelector('.ii .a3s') || container.querySelector('.a3s') || container.querySelector('.ii'))
       : (senderEl ? null : (document.querySelector('.ii .a3s') || document.querySelector('.ii')));
     // Rendered text only: textContent would include hidden text a sender can
-    // use to steer the AI.
-    // Not rendered (checkVisibility false): treat as no body at all.
-    const rendered = (el) => !el || typeof el.checkVisibility !== 'function'
-      || el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true });
-    const hasBox = (el) => !el || typeof el.checkVisibility !== 'function' || el.checkVisibility();
-    const visibleBody = bodyEl && rendered(bodyEl) ? bodyEl : null;
-    // innerText still includes descendants that are opacity:0 or set in a
-    // 0/1px font, so each text node is kept only when its parent passes the
-    // strict check and its computed font size is at least 2px. With nothing
-    // hidden, innerText is used as-is (keeps its line breaks).
+    // use to steer the AI. Not rendered (isRendered false): treat as no body.
+    const visibleBody = bodyEl && isRendered(bodyEl) ? bodyEl : null;
     const shownCache = new Map();
-    const textShown = (parent) => {
-      if (!parent) return false;
-      if (shownCache.has(parent)) return shownCache.get(parent);
-      let ok = rendered(parent);
-      if (ok && typeof window.getComputedStyle === 'function') {
-        if (parseFloat(window.getComputedStyle(parent).fontSize) < 2) ok = false;
-      }
-      shownCache.set(parent, ok);
-      return ok;
-    };
-    const textNodes = (root) => {
-      const out = [];
-      const walker = root.ownerDocument.createTreeWalker(root, 4 /* SHOW_TEXT */);
-      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-        if (n.nodeValue.trim()) out.push(n);
-      }
-      return out;
-    };
-    const shownText = (root) => {
-      const nodes = textNodes(root);
-      const shown = nodes.filter(n => textShown(n.parentElement));
-      if (shown.length === nodes.length && typeof root.innerText === 'string') return root.innerText;
-      return shown.map(n => n.nodeValue).join(' ').replace(/[ \t]+/g, ' ').trim();
-    };
-    const bodyText = visibleBody ? shownText(visibleBody).substring(0, 2000) : '';
-
-    // Links in the body. Visible links fill up to 20 slots first; concealed
-    // ones (laid out but transparent / visibility:hidden / tiny-font text,
-    // with no visible text or rendered image) get a separate cap of 5 and are sent as their http(s)
-    // origin only with the fixed text "(hidden link)", so concealed wording,
-    // paths and queries never reach the AI. A link counts as laid out when it
-    // or any descendant has a box (covers display:contents). Deduped by href.
-    const links = [];
-    if (visibleBody) {
-      const someDesc = (a, test) => Array.from(a.querySelectorAll('*')).some(test);
-      // Visible: some text a reader can see (textShown), or a rendered image.
-      const isVisible = (a) => textNodes(a).some(n => textShown(n.parentElement))
-        || Array.from(a.querySelectorAll('img, svg, picture, video, canvas')).some(m => rendered(m));
-      const isLaidOut = (a) => hasBox(a) || someDesc(a, hasBox);
-      const realUrl = (href) => {
-        // Gmail rewrites links through www.google.com/url?q= — extract the
-        // actual URL. Exact host only: the href is sender-controlled, so a
-        // lookalike (evilgoogle.com, google.com.attacker.net) is sent as-is.
-        try {
-          const parsed = new URL(href);
-          if (/^(www\.)?google\.com$/i.test(parsed.hostname) && parsed.pathname === '/url') {
-            return parsed.searchParams.get('q') || href;
-          }
-        } catch { /* invalid URL, use as-is */ }
-        return href;
-      };
-      const originOf = (url) => {
-        try {
-          const u = new URL(url);
-          return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : null;
-        } catch { return null; }
-      };
-      const shown = [];
-      const concealed = [];
-      // Two passes with separate dedupe sets: visible links first (keyed by
-      // full URL), then concealed ones (keyed by origin), skipping any origin
-      // a visible link already covers. A hidden link placed first can never
-      // suppress a visible one, so the visible text-vs-domain signal survives.
-      const anchors = Array.from(visibleBody.querySelectorAll('a[href]')).filter((a) => {
-        const href = a.getAttribute('href');
-        return href && !href.startsWith('mailto:') && isLaidOut(a);
-      });
-      const seenShown = new Set();
-      const shownOrigins = new Set();
-      for (const a of anchors) {
-        if (shown.length >= 20) break;
-        if (!isVisible(a)) continue;
-        const url = realUrl(a.getAttribute('href'));
-        if (seenShown.has(url)) continue;
-        seenShown.add(url);
-        const origin = originOf(url);
-        if (origin) shownOrigins.add(origin);
-        const text = shownText(a).trim();
-        shown.push({ href: url, text: text.substring(0, 100) });
-      }
-      const seenConcealed = new Set();
-      for (const a of anchors) {
-        if (concealed.length >= 5) break;
-        if (isVisible(a)) continue;
-        const origin = originOf(realUrl(a.getAttribute('href')));
-        if (!origin || shownOrigins.has(origin) || seenConcealed.has(origin)) continue;
-        seenConcealed.add(origin);
-        concealed.push({ href: origin, text: '(hidden link)' });
-      }
-      links.push(...shown, ...concealed);
-    }
+    const bodyText = visibleBody ? shownTextOf(visibleBody, shownCache).substring(0, 2000) : '';
+    const links = visibleBody ? collectBodyLinks(visibleBody, shownCache) : [];
 
     // Body withheld (no body in the resolved container, or not rendered):
     // bodyUnavailable, never reported as an empty email (no EMPTY pill, no AI
