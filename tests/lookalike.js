@@ -8,7 +8,7 @@
  * Contract (docs/superpowers/specs/2026-12-29-thread-participants-design.md):
  * - Compares the registrable label and the public suffix separately.
  * - Flags a different domain when any hold:
- *     label edit distance <= 2 (labels of 5+ chars) or <= 1 (shorter labels)
+ *     label edit distance <= 2 (both labels 5+ chars); no edit-distance match for shorter labels
  *     labels equal once hyphens are removed
  *     same label, different TLD
  *     punycode (xn--) label whose confusables skeleton equals a reference label
@@ -142,9 +142,14 @@ flags('gmai1.com', ['gmail.com'], 'gmail.com');                  // not a real p
 flags('gmail.co', ['gmail.com'], 'gmail.com');                   // TLD swap off a provider
 flags('ymai1.com', ['ymail.com', 'gmail.com'], 'ymail.com');
 
-console.log('edit distance, labels shorter than 5 chars (<= 1)');
-flags('ibn.com', ['ibm.com'], 'ibm.com');
-flags('acne.com', ['acme.com'], 'acme.com');
+console.log('labels shorter than 5 chars: no edit-distance matches');
+clean('ibn.com', ['ibm.com']);                                   // short labels: no edit-distance match
+clean('acne.com', ['acme.com']);
+clean('ups.com', ['usps.com']);                                  // unrelated short brands
+flags('ibm.co', ['ibm.com'], 'ibm.com');                         // short label: TLD swap still flagged
+flags('i-bm.com', ['ibm.com'], 'ibm.com');                       // short label: hyphen still flagged
+flags('rnsn.com', ['msn.com'], 'msn.com');                       // short label: skeleton (rn→m) still flagged
+
 clean('icn.com', ['ibm.com']);                                   // distance 2, short label
 clean('abcd.com', ['wxyz.com']);
 

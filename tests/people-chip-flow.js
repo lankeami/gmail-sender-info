@@ -372,6 +372,14 @@ console.log('\n=== INTRO line ===');
       visibleRows(list).some(r => r.dataset.state === 'unverified-sender'), statesOf(visibleRows(list)));
   }
 
+  // You replied in the thread: your own sent message has no auth results
+  const withMe = cleanThread();
+  withMe.printView.push(msg('Me', ME, 'Mon, 28 Dec 2026 13:00:00 +0000', [p('Bob', 'bob@globex.com')]));
+  withMe.rawMessages.push({ id: 'd', fromEmail: ME, date: 'Mon, 28 Dec 2026 13:00:00 +0000', authResults: null });
+  check('intro: your own reply does not block the INTRO line',
+    t.introLineText(rowsFor(t, withMe).rows, 'acme.com') === 'Replies come from 2 other orgs (globex.com, initech.com). All senders verified.',
+    t.introLineText(rowsFor(t, withMe).rows, 'acme.com'));
+
   const makeAiLine = (resultText) => {
     const aiLine = t.document.createElement('div');
     aiLine.className = 'gsi-ai-line';

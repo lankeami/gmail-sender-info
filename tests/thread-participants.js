@@ -416,5 +416,22 @@ run('normalizePrintViewDate', () => {
   assert('null -> empty string', normalizePrintViewDate(null) === '', normalizePrintViewDate(null));
 });
 
+console.log('your own sent messages (no Authentication-Results)');
+run('own-sent', () => {
+  const pv = [...introPrintView, { from: p('Me', ME), to: [p('Bob B', 'bob@globex.com')], cc: [], date: pvDate(12) }];
+  const raw = [...introRaw, { id: 'm9', fromEmail: ME, date: rawDate(12), authResults: null }];
+  const r = buildThreadParticipants({ printView: pv, rawMessages: raw, userEmail: ME });
+  const me = r.senders.find(s => s.isYou);
+  assert('a message you sent with no auth results adds no caution check', me && !(me.checks || []).includes('caution'), me);
+  const own = groupByOrg(r, ME).find(o => o.isOwn);
+  const res = classifyOrg(own, {});
+  assert('own org stays "own" (not auth incomplete) when you replied', res.state === 'own', res);
+
+  const spoof = [...introRaw, { id: 'm9', fromEmail: ME, date: rawDate(12), authResults: FAIL }];
+  const rs = buildThreadParticipants({ printView: pv, rawMessages: spoof, userEmail: ME });
+  const ownSpoof = classifyOrg(groupByOrg(rs, ME).find(o => o.isOwn), {});
+  assert('a message "from you" that arrives with failing auth is still checked and fails', ownSpoof.state === 'failed', ownSpoof);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

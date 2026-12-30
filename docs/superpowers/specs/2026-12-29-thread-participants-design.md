@@ -154,7 +154,7 @@ The chip's all-clear text becomes `all checks pass` only when no row is `failed`
 
 - References: your root domain, every verified sender root domain in the thread, and the open message's sender domain.
 - Compares the registrable label (the part before the public suffix) and the TLD separately. A match means a different domain where any of these hold:
-  - label edit distance ≤ 2 (for labels of 5+ characters; 1 for shorter ones)
+  - label edit distance ≤ 2 (for labels of 5+ characters; no edit-distance match for shorter ones, which collide too often, e.g. ups/usps. Changed in review)
   - labels equal once hyphens are removed (`guidepoint-security` vs `guidepointsecurity`)
   - same label with a different TLD (`.co` vs `.com`)
   - punycode (`xn--`) whose skeleton (a small confusables map: Cyrillic а/е/о/р/с/х, Latin rn→m, 0→o, 1→l) equals a reference

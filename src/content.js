@@ -1046,7 +1046,7 @@
   /**
    * Check whether `domain` looks like (but is not) one of `references`.
    * Compares registrable labels: hyphen removal, TLD swap, edit distance
-   * (≤2 for labels of 5+ chars, 1 for shorter), and the punycode confusables
+   * (≤2 when both labels have 5+ chars; none for shorter labels), and the punycode confusables
    * skeleton. Same root domain is never flagged.
    * Returns { lookalikeOf: <reference root domain> } or null.
    */
@@ -1065,8 +1065,11 @@
     for (const ref of refs) {
       if (cand.label === ref.label) return { lookalikeOf: ref.root };
       if (cand.label.replace(/-/g, '') === ref.label.replace(/-/g, '')) return { lookalikeOf: ref.root };
-      const maxEdits = Math.min(cand.label.length, ref.label.length) >= 5 ? 2 : 1;
-      if (labelEditDistance(cand.label, ref.label) <= maxEdits) return { lookalikeOf: ref.root };
+      // Edit distance only for labels of 5+ chars: short brands (ups/usps,
+      // ibm/ibn) collide too often. Short labels still match on TLD swap,
+      // hyphens and the confusables skeleton.
+      if (Math.min(cand.label.length, ref.label.length) >= 5
+        && labelEditDistance(cand.label, ref.label) <= 2) return { lookalikeOf: ref.root };
       const refDecoded = punycodeDecodeLabel(ref.label);
       if (candSkeleton && refDecoded && candSkeleton === lookalikeSkeleton(refDecoded)) return { lookalikeOf: ref.root };
     }
@@ -1250,7 +1253,14 @@
     // message from the same address within MATCH_WINDOW minutes, then fall
     // back to the address alone when it has exactly one unmatched message.
     const MATCH_WINDOW = 2;
-    const credit = (s, m) => { s.matched = true; s.sender.checks.push(getVerdict(m.authResults || null)); };
+    // Messages you sent from Gmail carry no Authentication-Results, so they add
+    // no verdict. A message "from you" that arrives with auth results (a spoof
+    // of your address) is still checked and can fail.
+    const credit = (s, m) => {
+      s.matched = true;
+      if (s.sender.isYou && !m.authResults) return;
+      s.sender.checks.push(getVerdict(m.authResults || null));
+    };
     const leftover = [];
     for (const { m, t } of kept) {
       const email = norm(m.fromEmail);
@@ -1549,9 +1559,14 @@
     if (list.some(r => r.state === 'failed' || r.unreadable)) return null;
     const senderOrgs = list.filter(r => (r.senders || []).length > 0);
     const allVerified = (r) => {
-      const verdicts = r.senders.flatMap(s => s.checks || []);
+      // Your own sent messages cannot be authenticated and are not a risk:
+      // they never block INTRO. An org whose only sender is you counts as
+      // verified when it is your own org.
+      const others = r.senders.filter(s => !s.isYou);
+      if (!others.length) return !!r.isOwn;
+      const verdicts = others.flatMap(s => s.checks || []);
       return verdicts.length > 0 && verdicts.every(v => v === 'trusted')
-        && r.senders.every(s => (s.checks || []).length > 0 && (s.checks || []).length >= (s.sentCount || 0));
+        && others.every(s => (s.checks || []).length > 0 && (s.checks || []).length >= (s.sentCount || 0));
     };
     if (senderOrgs.length < 2 || !senderOrgs.every(allVerified)) return null;
     const others = senderOrgs.map(r => r.domain).filter(d => d && d !== openerDomain);
