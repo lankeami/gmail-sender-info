@@ -51,7 +51,19 @@ check('chip has min-width: 0', decl(chip, 'min-width') === '0');
 check('chip has overflow: hidden', decl(chip, 'overflow') === 'hidden');
 check('chip has text-overflow: ellipsis', decl(chip, 'text-overflow') === 'ellipsis');
 check('chip has white-space: nowrap', decl(chip, 'white-space') === 'nowrap');
-check('chip is allowed to shrink (flex-shrink is not 0)', decl(chip, 'flex-shrink') !== '0');
+// Effective flex-shrink: an explicit flex-shrink wins, else the 2nd value of
+// the flex shorthand (flex: none means 0 0 auto).
+const flexShrink = (() => {
+  const explicit = decl(chip, 'flex-shrink');
+  if (explicit) return explicit;
+  const flex = decl(chip, 'flex');
+  if (!flex) return '1';
+  if (flex === 'none') return '0';
+  const parts = flex.split(/\s+/);
+  return parts.length >= 2 && /^\d/.test(parts[1]) ? parts[1] : '1';
+})();
+check('chip is allowed to shrink (effective flex-shrink is not 0)', flexShrink !== '0' && Number(flexShrink) > 0);
+check('chip uses flex: 0 1 auto', decl(chip, 'flex') === '0 1 auto');
 
 // --- .gsi-strip-row: cannot exceed its container ---
 const row = ruleBody('.gsi-strip-row');

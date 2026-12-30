@@ -363,6 +363,21 @@ console.log('extractEmailData — hidden links and hidden bodies never reach the
   assert('a non-rendered body gives empty bodyText and no links', d2 && d2.bodyText === '' && d2.links.length === 0, d2);
 }
 
+console.log('extractEmailData — body comes from the sender\'s own container, never a borrowed one');
+{
+  // Sender in a data-message-id container with no .adn/.gs; another body sits earlier in the page
+  const html = `<div class="ii"><div class="a3s">Other sender body</div></div>
+    <div data-message-id="#msg-f:1785000000000000201"><span class="gD" email="${EXT}">Alice</span>
+      <div class="ii"><div class="a3s">Alice own body</div></div></div>`;
+  const g = load(html);
+  const d = g.extractEmailData(EXT);
+  assert('data-message-id container is used for the body', d && /Alice own body/.test(d.bodyText) && !/Other sender/.test(d.bodyText), d && d.bodyText);
+  // Sender resolved but inside no container at all: no document-wide body
+  const loose = load(`<div class="ii"><div class="a3s">Other sender body</div></div><span class="gD" email="${EXT}">Alice</span>`);
+  const d2 = loose.extractEmailData(EXT);
+  assert('resolved sender without a container never borrows the first body', d2 && d2.bodyText === '' && d2.links.length === 0, d2 && d2.bodyText);
+}
+
 console.log('extractEmailData — never analyzes another sender\'s message');
 {
   const g = load(thread(OWN_FIRST, EXT_LATEST));

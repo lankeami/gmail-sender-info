@@ -2455,7 +2455,8 @@
     if (envelopeEmail && !senderEl) return null;
     const displayName = senderEl ? senderEl.textContent.trim() : '';
 
-    const container = senderEl && (senderEl.closest('.adn') || senderEl.closest('.gs'));
+    const container = senderEl
+      && (senderEl.closest('.adn') || senderEl.closest('.gs') || senderEl.closest(MESSAGE_CONTAINER_SEL));
     const msgContainer = container || document;
 
     // Subject line
@@ -2464,11 +2465,12 @@
 
     // Body text (truncated to ~2000 chars to fit token limits)
     // AMP emails (e.g. Google Docs sharing) may not use .a3s — fall back to .ii
-    // Once a message container is resolved, its body is the only source;
-    // document-wide fallbacks apply only when no container was found.
+    // Once a message container is resolved, its body is the only source. A
+    // resolved sender with no container gets no body (never another sender's);
+    // document-wide fallbacks apply only when there is no sender at all.
     const bodyEl = container
       ? (container.querySelector('.ii .a3s') || container.querySelector('.a3s') || container.querySelector('.ii'))
-      : (document.querySelector('.ii .a3s') || document.querySelector('.ii'));
+      : (senderEl ? null : (document.querySelector('.ii .a3s') || document.querySelector('.ii')));
     // Rendered text only: textContent would include hidden text a sender can
     // use to steer the AI.
     // Not rendered (checkVisibility false): treat as no body at all.
