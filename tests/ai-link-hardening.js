@@ -47,8 +47,7 @@ function assert(name, cond, detail) {
   else { console.log(`  FAIL: ${name}${detail !== undefined ? ' — ' + JSON.stringify(detail) : ''}`); failed++; }
 }
 
-const OPTIONAL = ['addressDomain', 'selectVisibleSlots'].filter(n => contentSrc.indexOf(`function ${n}(`) !== -1);
-const NAMES = ['realLinkUrl', 'httpOrigin', 'isRendered', 'hasLayoutBox', 'isTextShown', 'textNodesOf', 'shownTextOf', 'collectBodyLinks'].concat(OPTIONAL);
+const NAMES = ['realLinkUrl', 'httpOrigin', 'isRendered', 'hasLayoutBox', 'isTextShown', 'textNodesOf', 'shownTextOf', 'selectVisibleSlots', 'collectBodyLinks', 'addressDomain'];
 
 function load(html) {
   const { window } = new JSDOM(`<!doctype html><html><body><div class="a3s">${html}</div></body></html>`);

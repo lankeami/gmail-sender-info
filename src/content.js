@@ -2552,6 +2552,45 @@
   }
 
   /**
+   * Picks up to `max` visible link entries ({ href, hiddenText? }) for the AI
+   * and returns them as a Set. Slots go, in passes: one per distinct http(s)
+   * origin not owned by the sender (isOwn false), then one per distinct
+   * origin, then one per distinct URL, then up to `maxPerUrl` entries per
+   * URL, then anything left. Non-http(s) hrefs (tel:, sms:, javascript:,
+   * data:, ...) share one origin bucket, so they cannot take the
+   * one-per-origin slots. Within each pass, entries with hiddenText go first.
+   *
+   * Invariant: a dropped hidden-text entry never leaves a plain entry for
+   * the same URL kept, because hidden-text entries go first in every pass
+   * and eligibility depends only on the href. collectBodyLinks relies on
+   * this, so keep both properties when changing the passes.
+   */
+  function selectVisibleSlots(candidates, isOwn, max, maxPerUrl) {
+    const originKey = (l) => httpOrigin(l.href) || 'non-http';
+    const byPriority = candidates.filter(l => l.hiddenText).concat(candidates.filter(l => !l.hiddenText));
+    const chosen = new Set();
+    const perOrigin = new Map();
+    const perUrl = new Map();
+    const passes = [
+      (l) => !isOwn(l) && !perOrigin.has(originKey(l)),
+      (l) => !perOrigin.has(originKey(l)),
+      (l) => !perUrl.has(l.href),
+      (l) => (perUrl.get(l.href) || 0) < maxPerUrl,
+      () => true,
+    ];
+    for (const eligible of passes) {
+      for (const link of byPriority) {
+        if (chosen.size >= max) break;
+        if (chosen.has(link) || !eligible(link)) continue;
+        chosen.add(link);
+        perOrigin.set(originKey(link), (perOrigin.get(originKey(link)) || 0) + 1);
+        perUrl.set(link.href, (perUrl.get(link.href) || 0) + 1);
+      }
+    }
+    return chosen;
+  }
+
+  /**
    * Links in a rendered email body, for the AI. Returns
    * { links, hiddenLinksOmitted, visibleLinksOmitted }.
    *
@@ -2621,38 +2660,12 @@
       seenShown.set(key, link);
       candidates.push(link);
     }
-    // Slot selection (see the doc comment). Output keeps document order.
-    // Non-http(s) hrefs (tel:, sms:, javascript:, data:, ...) share one
-    // bucket, so they cannot take the one-per-origin slots of pass 1.
-    const originKey = (l) => httpOrigin(l.href) || 'non-http';
     const isOwn = (l) => { const o = httpOrigin(l.href); return !!o && isSenderHost(new URL(o).hostname.toLowerCase()); };
-    const byPriority = candidates.filter(l => l.hiddenText).concat(candidates.filter(l => !l.hiddenText));
-    const chosen = new Set();
-    const perOrigin = new Map();
-    const perUrl = new Map();
-    const take = (link) => {
-      chosen.add(link);
-      perOrigin.set(originKey(link), (perOrigin.get(originKey(link)) || 0) + 1);
-      perUrl.set(link.href, (perUrl.get(link.href) || 0) + 1);
-    };
-    const passes = [
-      (l) => !isOwn(l) && !perOrigin.has(originKey(l)),
-      (l) => !perOrigin.has(originKey(l)),
-      (l) => !perUrl.has(l.href),
-      (l) => (perUrl.get(l.href) || 0) < MAX_TEXTS_PER_URL,
-      () => true,
-    ];
-    for (const eligible of passes) {
-      for (const link of byPriority) {
-        if (chosen.size >= MAX_VISIBLE_LINKS) break;
-        if (!chosen.has(link) && eligible(link)) take(link);
-      }
-    }
+    const chosen = selectVisibleSlots(candidates, isOwn, MAX_VISIBLE_LINKS, MAX_TEXTS_PER_URL);
+    // Output keeps document order.
     const shown = candidates.filter(l => chosen.has(l));
-    // A dropped userinfo entry still marks the kept entries for its URL.
-    // (A dropped hidden-text entry never leaves a plain one for its URL:
-    // hidden-text entries go first in every pass and eligibility depends only
-    // on the href.)
+    // A dropped userinfo entry still marks the kept entries for its URL
+    // (see the invariant on selectVisibleSlots for hidden-text entries).
     for (const l of candidates) {
       if (chosen.has(l) || !l.userinfo) continue;
       for (const k of shown) if (k.href === l.href) k.userinfo = true;
