@@ -90,6 +90,20 @@
     return all[0] || null;
   }
 
+  /**
+   * The sender element for `envelopeEmail`: the banner's own element when it
+   * has that address (carries the selected message's identity, so a spoofed
+   * own-address message is not swapped for your confirmed reply), else the
+   * case-insensitive findSenderEl() match.
+   */
+  function resolveSenderEl(envelopeEmail) {
+    const want = String(envelopeEmail || '').toLowerCase().trim();
+    if (!want) return getBannerSenderEl();
+    const bannerEl = getBannerSenderEl();
+    if (bannerEl && (bannerEl.getAttribute('email') || '').toLowerCase().trim() === want) return bannerEl;
+    return findSenderEl(want);
+  }
+
   function getEmailFromView() {
     const el = getBannerSenderEl();
     if (el) {
@@ -337,7 +351,7 @@
   function getMessageId(envelopeEmail) {
     // The message the strip describes: its sender, matched case-insensitively
     // (findSenderEl), or the latest expanded sender with no envelope.
-    const senderEl = envelopeEmail ? findSenderEl(envelopeEmail) : getBannerSenderEl();
+    const senderEl = resolveSenderEl(envelopeEmail);
 
     // Strategy 1: walk up from the strip's sender to its message container
     if (senderEl) {
@@ -2411,7 +2425,7 @@
     // Scope selectors to the specific message container (conversation view
     // safety). With an envelope that matches no sender, return null: the AI
     // must never analyze another sender's message.
-    const senderEl = envelopeEmail ? findSenderEl(envelopeEmail) : getBannerSenderEl();
+    const senderEl = resolveSenderEl(envelopeEmail);
     if (envelopeEmail && !senderEl) return null;
     const displayName = senderEl ? senderEl.textContent.trim() : '';
 
@@ -2431,16 +2445,21 @@
       : (document.querySelector('.ii .a3s') || document.querySelector('.ii'));
     // Rendered text only: textContent would include hidden text a sender can
     // use to steer the AI.
-    const bodyText = bodyEl && typeof bodyEl.innerText === 'string' ? bodyEl.innerText.substring(0, 2000) : '';
+    // Not rendered (checkVisibility false): treat as no body at all.
+    const rendered = (el) => !el || typeof el.checkVisibility !== 'function' || el.checkVisibility();
+    const visibleBody = bodyEl && rendered(bodyEl) ? bodyEl : null;
+    const bodyText = visibleBody && typeof visibleBody.innerText === 'string' ? visibleBody.innerText.substring(0, 2000) : '';
 
     // Links in the body
     const links = [];
-    if (bodyEl) {
-      const anchors = bodyEl.querySelectorAll('a[href]');
+    if (visibleBody) {
+      const anchors = visibleBody.querySelectorAll('a[href]');
       for (const a of anchors) {
         if (links.length >= 20) break;
+        // Hidden anchors are dropped; link text is rendered text only.
+        if (!rendered(a)) continue;
         const href = a.getAttribute('href');
-        const text = a.textContent.trim();
+        const text = (typeof a.innerText === 'string' ? a.innerText : '').trim();
         if (href && !href.startsWith('mailto:')) {
           // Gmail rewrites links through google.com/url?q= — extract actual URL
           let actualUrl = href;
@@ -2458,7 +2477,7 @@
     // A truly empty email has no text AND no meaningful HTML structure.
     // AMP/rich emails may have empty innerText but substantial child elements.
     const textEmpty = !bodyText || bodyText.trim().length < 10;
-    const hasRichContent = bodyEl && (bodyEl.children.length > 2 || bodyEl.innerHTML.length > 200);
+    const hasRichContent = !!visibleBody && (visibleBody.children.length > 2 || visibleBody.innerHTML.length > 200);
     const isEmptyBody = textEmpty && !hasRichContent;
     return { displayName, senderEmail: envelopeEmail, subject, bodyText, links, isEmptyBody };
   }
@@ -2670,10 +2689,18 @@
     );
   }
 
-  function removeBanner() {
+  /**
+   * Remove the banner. Checked message results (incl. sent-by-you
+   * confirmations) are reset only when leaving the email view; a rebuild in
+   * the same thread passes { keepChecks: true }, since clearing them there
+   * would flip the banner back and loop (confirm, rebuild, reset, refetch).
+   * A thread change is still reset by checkExpandedMessages().
+   */
+  function removeBanner({ keepChecks = false } = {}) {
     const existing = document.getElementById('gsi-banner');
     if (existing) existing.remove();
     currentBannerEmail = null;
+    if (keepChecks) return;
     expandedMessageChecks.threadId = null;
     expandedMessageChecks.results = new Map();
     expandedMessageChecks.pending = new Set();
@@ -3086,7 +3113,7 @@
   }
 
   function insertBanner(info, envelopeEmail) {
-    removeBanner();
+    removeBanner({ keepChecks: true });
 
     const subjectEl = document.querySelector('.hP');
     if (!subjectEl) return;

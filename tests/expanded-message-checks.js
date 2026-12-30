@@ -226,6 +226,11 @@ const newState = () => ({ threadId: null, results: new Map(), pending: new Set()
       !/\.click\(|dispatchEvent/.test(checkBody) && !/\.click\(|dispatchEvent/.test(scanBody));
     const removeBody = extractFunction(src, 'removeBanner');
     assert('removeBanner() resets expanded-message state', /expandedMessageChecks/.test(removeBody), removeBody);
+    assert('removeBanner({ keepChecks: true }) keeps the checked results',
+      /keepChecks/.test(removeBody) && /if \(keepChecks\) return;/.test(removeBody), removeBody);
+    const insertBody = extractFunction(src, 'insertBanner');
+    assert('insertBanner keeps checks when rebuilding in the same thread (no confirm/reset/refetch loop)',
+      /removeBanner\(\{ keepChecks: true \}\)/.test(insertBody));
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);

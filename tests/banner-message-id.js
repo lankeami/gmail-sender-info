@@ -57,7 +57,7 @@ function assert(name, cond, detail) {
 // jsdom has no CSS.escape; a minimal stand-in is enough for email addresses.
 const CSSStub = { escape: (s) => String(s).replace(/["\\]/g, '\\$&') };
 
-const fnSource = ['isSentByMeHeaders', 'confirmedSentByMe', 'getAccountEmail', 'findSenderEl', 'getBannerSenderEl', 'getEmailFromView', 'getMessageId', 'extractEmailData', 'bannerKey']
+const fnSource = ['isSentByMeHeaders', 'confirmedSentByMe', 'getAccountEmail', 'findSenderEl', 'getBannerSenderEl', 'resolveSenderEl', 'getEmailFromView', 'getMessageId', 'extractEmailData', 'bannerKey']
   .map(n => extractFunction(src, n)).join('\n');
 
 function load(html, hash = '', title = '') {
@@ -261,6 +261,38 @@ console.log('getEmailFromView — your own reply is the latest expanded message'
   const f = new Function('document', 'window', 'CSS', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(window.document, window, CSSStub, expandedMessageChecks);
   const d = f(EXT);
   assert('empty rendered text stays empty (no textContent fallback for hidden text)', d && d.bodyText === '', d && d.bodyText);
+}
+
+console.log('identity carried through: a spoof from your address is the message checked');
+{
+  const TITLE = 'NDA - me@mycorp.example - Mycorp Mail';
+  const spoof = message({ legacy: '18c00000000000s1'.replace('s', 'a'), decimal: '1785000000000000081', email: ME, name: 'Me (spoof)' });
+  const mine = message({ legacy: '18c00000000000b2', decimal: '1785000000000000082', email: ME, name: 'Me' });
+  const g = load(thread(EXT_LATEST, spoof, mine), '', TITLE);
+  g.checks.results.set('18c00000000000b2', { headers: 'From: Me <me@mycorp.example>\r\nTo: x@y.example\r\n' }); // confirmed sent
+  g.checks.results.set('18c00000000000a1', { headers: 'Delivered-To: me@mycorp.example\r\nAuthentication-Results: mx; spf=fail\r\nFrom: me@mycorp.example\r\n' });
+  assert('the unconfirmed own-address message is described', g.getEmailFromView() === ME, g.getEmailFromView());
+  const r = g(g.getEmailFromView());
+  assert('getMessageId returns the spoof\'s id, not your confirmed reply\'s', r && r.id === '18c00000000000a1', r);
+  const d = g.extractEmailData(g.getEmailFromView());
+  assert('extractEmailData reads the spoof\'s body', d && /Body from Me \(spoof\)/.test(d.bodyText), d && d.bodyText);
+}
+
+console.log('extractEmailData — hidden links and hidden bodies never reach the AI');
+{
+  const html = thread(message({ legacy: '18c00000000000c7', decimal: '1785000000000000087', email: EXT, name: 'Alice' })
+    .replace('Body from Alice', 'Body from Alice <a href="https://shown.example/">shown</a><a id="hid" href="https://hidden.example/">hidden</a>'));
+  const { window } = new JSDOM(`<!doctype html><html><body>${html}</body></html>`, { url: 'https://mail.google.com/mail/u/0/' });
+  Object.defineProperty(window.HTMLElement.prototype, 'innerText', { configurable: true, get() { return this.textContent; } });
+  window.document.getElementById('hid').checkVisibility = () => false;
+  const f = new Function('document', 'window', 'CSS', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(window.document, window, CSSStub, { results: new Map() });
+  const d = f(EXT);
+  const hrefs = (d && d.links || []).map(l => l.href);
+  assert('rendered link is kept', hrefs.includes('https://shown.example/'), hrefs);
+  assert('non-rendered link is dropped', !hrefs.some(h => /hidden\.example/.test(h)), hrefs);
+  window.document.querySelector('.a3s').checkVisibility = () => false;
+  const d2 = f(EXT);
+  assert('a non-rendered body gives empty bodyText and no links', d2 && d2.bodyText === '' && d2.links.length === 0, d2);
 }
 
 console.log('extractEmailData — never analyzes another sender\'s message');

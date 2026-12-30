@@ -60,8 +60,9 @@ function check(name, cond) {
   else { failed++; console.log(`  FAIL: ${name}`); }
 }
 
-check('extractEmailData uses findSenderEl, not a selector built from the envelope',
-  /findSenderEl\(envelopeEmail\)/.test(extractFunction(src, 'extractEmailData'))
+check('extractEmailData resolves the sender via resolveSenderEl/findSenderEl, not a selector built from the envelope',
+  /resolveSenderEl\(envelopeEmail\)/.test(extractFunction(src, 'extractEmailData'))
+  && /findSenderEl\(want\)/.test(extractFunction(src, 'resolveSenderEl'))
   && !/\.gD\[email="\$\{/.test(extractFunction(src, 'extractEmailData')));
 
 // 1. Case-insensitive match
