@@ -2672,6 +2672,19 @@
   }
 
   /**
+   * The sender the AI scores: X-Original-Sender (recipientChecks.origSender)
+   * when it is a well-formed address on a different domain than the
+   * envelope (mailing lists, Google Groups), otherwise the envelope.
+   */
+  function aiScoringSender(envelopeEmail, recipientChecks) {
+    const orig = recipientChecks && recipientChecks.origSender;
+    if (typeof orig !== 'string' || !orig.includes('@') || orig === envelopeEmail) return envelopeEmail;
+    const origDomain = orig.split('@')[1];
+    const envDomain = typeof envelopeEmail === 'string' ? envelopeEmail.split('@')[1] : undefined;
+    return origDomain && origDomain !== envDomain ? orig : envelopeEmail;
+  }
+
+  /**
    * Extract structured email data from the DOM for AI analysis.
    * envelopeEmail selects the message; linkSenderEmail (default: the
    * envelope) is the sender the AI scores, used to rank link slots.
@@ -3814,13 +3827,21 @@
       geminiIcon.style.display = '';
       aiLine.style.display = '';
 
-      let emailData = extractEmailData(envelopeEmail);
+      // BCC / Reply-To pills are set by createSecuritySection(); the same
+      // results go to the AI. Resolve the sender the AI scores first
+      // (X-Original-Sender when it points to a different domain) so link
+      // slots are ranked against it in a single extraction.
+      const recipientChecks = await bannerState.recipientChecks;
+      if (!banner.isConnected) return;
+      const scoringSender = aiScoringSender(envelopeEmail, recipientChecks);
+
+      let emailData = extractEmailData(envelopeEmail, scoringSender);
 
       // Body may not be rendered yet — retry before committing to empty
       if (emailData && (emailData.isEmptyBody || emailData.bodyUnavailable)) {
         await new Promise(r => setTimeout(r, 500));
         if (!banner.isConnected) return;
-        emailData = extractEmailData(envelopeEmail);
+        emailData = extractEmailData(envelopeEmail, scoringSender);
       }
       // The strip's sender could not be matched to a message: skip analysis
       // rather than analyze another sender's mail. senderUnmatched keeps the
@@ -3849,27 +3870,8 @@
         emptyBodyPill.style.display = '';
       }
 
-      // BCC / Reply-To pills are set by createSecuritySection(); pass the same
-      // results to the AI. Use X-Original-Sender for AI scoring when it points
-      // to a different domain.
-      const recipientChecks = await bannerState.recipientChecks;
+      emailData.senderEmail = scoringSender;
       if (recipientChecks) {
-        const origSender = recipientChecks.origSender;
-        if (origSender && origSender !== envelopeEmail) {
-          const origDomain = origSender.split('@')[1];
-          const envDomain = envelopeEmail.split('@')[1];
-          if (origDomain && origDomain !== envDomain) {
-            emailData.senderEmail = origSender;
-            // Link slots favor origins foreign to the sender: rank them
-            // against the sender the AI scores, not the list's envelope.
-            const relinked = extractEmailData(envelopeEmail, emailData.senderEmail);
-            if (relinked) {
-              emailData.links = relinked.links;
-              emailData.hiddenLinksOmitted = relinked.hiddenLinksOmitted;
-              emailData.visibleLinksOmitted = relinked.visibleLinksOmitted;
-            }
-          }
-        }
         if (recipientChecks.recipientStatus === 'bcc' || recipientChecks.recipientStatus === 'direct') {
           emailData.recipientStatus = recipientChecks.recipientStatus;
         }

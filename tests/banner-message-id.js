@@ -57,7 +57,7 @@ function assert(name, cond, detail) {
 // No CSS stub: the extracted functions never build selectors from addresses,
 // so any CSS.escape call here would throw (CSS is undefined in Node).
 
-const fnSource = [(src.match(/const MESSAGE_CONTAINER_SEL = '[^']+';/) || (() => { throw new Error('MESSAGE_CONTAINER_SEL not found in src/content.js'); })())[0]].concat(['normEmail', 'senderAddr', 'isSentByMeHeaders', 'messageIdHex', 'messageKey', 'confirmedSentByMe', 'getAccountEmail', 'findSenderEl', 'getBannerSenderEl', 'resolveSenderEl', 'getEmailFromView', 'getMessageId', 'realLinkUrl', 'httpOrigin', 'isRendered', 'hasLayoutBox', 'isTextShown', 'textNodesOf', 'shownTextOf', 'collectBodyLinks', 'extractEmailData', 'bannerKey']
+const fnSource = [(src.match(/const MESSAGE_CONTAINER_SEL = '[^']+';/) || (() => { throw new Error('MESSAGE_CONTAINER_SEL not found in src/content.js'); })())[0]].concat(['normEmail', 'senderAddr', 'isSentByMeHeaders', 'messageIdHex', 'messageKey', 'confirmedSentByMe', 'getAccountEmail', 'findSenderEl', 'getBannerSenderEl', 'resolveSenderEl', 'getEmailFromView', 'getMessageId', 'realLinkUrl', 'httpOrigin', 'isRendered', 'hasLayoutBox', 'isTextShown', 'textNodesOf', 'shownTextOf', 'collectBodyLinks', 'extractEmailData', 'aiScoringSender', 'bannerKey']
   .map(n => extractFunction(src, n))).join('\n');
 
 function load(html, hash = '', title = '') {
@@ -439,7 +439,19 @@ console.log('extractEmailData — hidden links and hidden bodies never reach the
     const lh = (ld && ld.links || []).filter(l => l.concealed).map(l => l.href);
     assert('a link sender override makes its origin own (pushed out)', !lh.includes('https://x0.example') && lh.includes('https://partner.example'), lh);
     assert('the envelope still selects the message', ld && ld.senderEmail === EXT, ld && ld.senderEmail);
-    assert('the AI flow re-collects links for the sender it scores', /extractEmailData\(envelopeEmail, emailData\.senderEmail\)/.test(src));
+    // The AI flow resolves the scored sender first and extracts once with it
+    // (no second extraction after an await that could read a re-rendered body).
+    const scoring = new Function(`${extractFunction(src, 'aiScoringSender')}\nreturn aiScoringSender;`)();
+    assert('aiScoringSender: a foreign X-Original-Sender is scored', scoring(EXT, { origSender: 'orig@x0.example' }) === 'orig@x0.example');
+    assert('aiScoringSender: same-domain original sender keeps the envelope', scoring('a@list.example', { origSender: 'b@list.example' }) === 'a@list.example');
+    assert('aiScoringSender: no checks keeps the envelope', scoring(EXT, null) === EXT && scoring(EXT, {}) === EXT);
+    assert('aiScoringSender: malformed original sender keeps the envelope', scoring(EXT, { origSender: 'no-at-sign' }) === EXT && scoring(EXT, { origSender: 42 }) === EXT);
+    const sd = new Function('document', 'window', 'expandedMessageChecks', `${fnSource}\nreturn (env, checks) => extractEmailData(env, aiScoringSender(env, checks));`)(ow.document, ow, { results: new Map() })(EXT, { origSender: 'orig@x0.example' });
+    const sh = (sd && sd.links || []).filter(l => l.concealed).map(l => l.href);
+    assert('one extraction with the scored sender ranks links against it', !sh.includes('https://x0.example') && sh.includes('https://partner.example'), sh);
+    const firstExtract = src.indexOf('extractEmailData(envelopeEmail', src.indexOf('geminiIcon.style.display = \'\';'));
+    assert('the AI flow awaits recipient checks before its first extraction', src.indexOf('const recipientChecks = await bannerState.recipientChecks') < firstExtract, firstExtract);
+    assert('every AI-flow extraction passes the scored sender', (src.match(/(?<!function )extractEmailData\(envelopeEmail[^)]*\)/g) || []).every(c => c === 'extractEmailData(envelopeEmail, scoringSender)'), src.match(/(?<!function )extractEmailData\(envelopeEmail[^)]*\)/g));
   }
   {
     // Two concealed anchors on one origin: deduped to a single entry (#81 review)

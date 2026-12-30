@@ -74,6 +74,7 @@ function prompt(collected) {
   return buildAiUserPrompt({
     displayName: 'Sender', senderEmail: 'a@sender.example', subject: 'Hi', bodyText: 'Body text here',
     links: collected.links, hiddenLinksOmitted: collected.hiddenLinksOmitted,
+    visibleLinksOmitted: collected.visibleLinksOmitted,
   });
 }
 
@@ -421,6 +422,49 @@ console.log('18. Visible-slot own/foreign preference for edge senders');
     assert(`sender ${JSON.stringify(sender)}: does not throw`, !threw, threw);
     const nh = r ? r.links.map(l => l.href) : [];
     assert(`sender ${JSON.stringify(sender)}: DOM order kept, last origin dropped`, JSON.stringify(nh) === JSON.stringify([...Array(20).keys()].map(i => `https://n${i}.example/`)) && r.visibleLinksOmitted === 1, nh);
+  }
+}
+
+console.log('19. Distinct-URL pass runs before extra texts for a kept URL');
+{
+  // One origin only: the origin pass takes a/1 "t0"; then 19 more distinct
+  // URLs on a.example must beat a/1's extra texts, which come first in the DOM.
+  let html = '';
+  for (let i = 0; i < 5; i++) html += `<a href="https://a.example/1">t${i}</a>`;
+  for (let i = 2; i <= 20; i++) html += `<a href="https://a.example/${i}">u${i}</a>`;
+  const { fns, body } = load(html);
+  const c = collect(fns, body, 'x@sender.example');
+  const hrefs = c.links.map(l => l.href);
+  assert('all 20 distinct URLs get a slot', [...Array(19).keys()].every(i => hrefs.includes(`https://a.example/${i + 2}`)) && hrefs.includes('https://a.example/1'), hrefs);
+  assert('the repeated URL keeps a single text', c.links.filter(l => l.href === 'https://a.example/1').length === 1, c.links.filter(l => l.href === 'https://a.example/1'));
+  assert('its 4 extra texts are counted as omitted', c.visibleLinksOmitted === 4, c.visibleLinksOmitted);
+}
+
+console.log('20. Up to 3 texts per URL are shared out before leftovers');
+{
+  // x and y each repeat one URL 10 times; 12 other origins. After the origin
+  // pass (14 slots), each URL gets up to 3 texts (18), then leftovers go in
+  // DOM order (x first) to 20. Without the 3-text pass x would take all 6.
+  let html = '';
+  for (let i = 0; i < 10; i++) html += `<a href="https://x.example/1">x${i}</a>`;
+  for (let i = 0; i < 10; i++) html += `<a href="https://y.example/1">y${i}</a>`;
+  for (let i = 0; i < 12; i++) html += `<a href="https://o${i}.example/">o${i}</a>`;
+  const { fns, body } = load(html);
+  const c = collect(fns, body, 'x@sender.example');
+  const count = (h) => c.links.filter(l => l.href === h).length;
+  assert('20 visible slots used', c.links.length === 20, c.links.length);
+  assert('y keeps 3 texts (the per-URL pass)', count('https://y.example/1') === 3, count('https://y.example/1'));
+  assert('x keeps 5 texts (3 + 2 leftovers)', count('https://x.example/1') === 5, count('https://x.example/1'));
+  assert('every other origin is kept', [...Array(12).keys()].every(i => count(`https://o${i}.example/`) === 1));
+}
+
+console.log('21. Link caps match between content.js and page-fetch.js');
+{
+  for (const name of ['MAX_VISIBLE_LINKS', 'MAX_CONCEALED_LINKS']) {
+    const re = new RegExp(`const ${name} = (\\d+);`, 'g');
+    const values = [...contentSrc.matchAll(re), ...pageSrc.matchAll(re)].map(m => Number(m[1]));
+    assert(`${name} is declared in both files`, [...contentSrc.matchAll(re)].length === 1 && [...pageSrc.matchAll(re)].length === 1, values);
+    assert(`${name} has one value everywhere`, values.length === 2 && values[0] === values[1], values);
   }
 }
 
