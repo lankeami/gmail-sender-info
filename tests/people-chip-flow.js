@@ -445,5 +445,30 @@ console.log('\n=== body-injected From/Cc ignored end to end ===');
   }
 }
 
+console.log('\n=== getAccountEmail (own identity from Gmail chrome) ===');
+{
+  let getAccountEmail = null;
+  try {
+    getAccountEmail = new Function(extractFunction(src, 'getAccountEmail') + '\nreturn getAccountEmail;')();
+  } catch (e) {
+    check('getAccountEmail exists in src/content.js', false, e.message);
+  }
+  if (getAccountEmail) {
+    const docWith = (title, body) => {
+      const d = new JSDOM(`<!doctype html><html><head><title></title></head><body>${body || ''}</body></html>`).window.document;
+      d.title = title;
+      return d;
+    };
+    check('account from the Gmail tab title', getAccountEmail(docWith('Hello - Me@Acme.com - Gmail')) === 'me@acme.com');
+    check('an address in the sender-written subject never wins over the account',
+      getAccountEmail(docWith('Pay boss@evil.test now - me@acme.com - Acme Mail')) === 'me@acme.com');
+    check('account from the Google Account button',
+      getAccountEmail(docWith('Gmail', '<a aria-label="Google Account: Me (me@acme.com)"></a>')) === 'me@acme.com');
+    check('a Google Account label inside a message body is ignored',
+      getAccountEmail(docWith('Gmail', '<div class="a3s"><a aria-label="Google Account: X (x@evil.test)"></a></div>')) === '');
+    check('unknown identity → empty string', getAccountEmail(docWith('Gmail')) === '');
+  }
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

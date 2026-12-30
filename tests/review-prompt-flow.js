@@ -62,13 +62,17 @@ function installImageOnload(window) {
 // HTML-path auth comes only from Authentication-Results in rawHeaderBlock.
 const PASS_AR = 'Authentication-Results: mx.google.com; spf=pass; dkim=pass; dmarc=pass';
 
-function boot(store) {
-  const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+// Gmail's tab title carries the signed-in account (the subject comes first).
+const ACCOUNT_TITLE = 'Thread subject - me@mine.test - Gmail';
+
+function boot(store, { title = ACCOUNT_TITLE } = {}) {
+  const dom = new JSDOM('<!doctype html><html><head><title></title></head><body></body></html>', {
     url: 'https://mail.google.com/mail/u/0/',
     pretendToBeVisual: true,
     runScripts: 'dangerously',
   });
   const window = dom.window;
+  window.document.title = title;
   const skips = [];
   window.console.debug = (...args) => {
     const line = args.map(String).join(' ');
@@ -78,7 +82,8 @@ function boot(store) {
   // authById: per-message authData (thread cases); participants: print-view
   // reply for gsi-fetch-thread-participants; noMail: root domains whose
   // checkDomain MX lookup answers acceptsMail false.
-  const scripted = { auth: null, ai: 'Ok', authById: null, participants: null, noMail: [] };
+  // domainChecks: every root domain sent to the background checkDomain (MX) lookup.
+  const scripted = { auth: null, ai: 'Ok', authById: null, participants: null, noMail: [], domainChecks: [] };
   function reply(data) {
     // jsdom's postMessage does not set event.source, and the content script
     // ignores messages whose source is not this window.
@@ -130,6 +135,7 @@ function boot(store) {
       getManifest: () => ({ version: 'test' }),
       sendMessage: (msg, cb) => {
         if (msg && msg.action === 'checkDomain') {
+          scripted.domainChecks.push(msg.domain);
           const acceptsMail = scripted.noMail.indexOf(msg.domain) === -1;
           setTimeout(() => { if (cb) cb({ acceptsMail }); }, 0);
           return;
@@ -259,6 +265,7 @@ async function openThread(session, { messages, to, cc, ai, noMail }) {
     scripted.authById[m.id] = {
       rawHeaderBlock: 'From: ' + m.name + ' <' + m.email + '>\nDate: ' + m.date.toUTCString() + '\n' + m.ar,
       fromHeader: m.name + ' <' + m.email + '>',
+      deliveredTo: m.deliveredTo || '',
     };
   }
   scripted.auth = scripted.authById[messages[0].id];
@@ -301,13 +308,18 @@ async function openThread(session, { messages, to, cc, ai, noMail }) {
   // Let any warning raised by the people rows reach the review prompt.
   await new Promise((resolve) => setTimeout(resolve, 300));
   const banner = settled || doc.getElementById('gsi-banner');
-  const rowStates = banner
-    ? Array.from(banner.querySelectorAll('.gsi-people-row')).map((r) => r.getAttribute('data-state'))
-    : [];
+  const rowEls = banner ? Array.from(banner.querySelectorAll('.gsi-people-row')) : [];
+  const rowStates = rowEls.map((r) => r.getAttribute('data-state'));
+  const rowByDomain = {};
+  for (const r of rowEls) {
+    const d = r.querySelector('.gsi-people-domain');
+    if (d) rowByDomain[d.textContent] = r.getAttribute('data-state');
+  }
   return {
     settled: !!settled,
     prompt: !!(banner && banner.querySelector('.gsi-review-prompt')),
     rowStates,
+    rowByDomain,
     skips: skips.slice(before),
     banner,
   };
@@ -531,6 +543,36 @@ async function openThread(session, { messages, to, cc, ai, noMail }) {
         result.skips.some((line) => line.indexOf('warning') !== -1));
       check(c.label + ' row sets gsi_warned_at', store.gsi_warned_at != null);
     }
+  }
+
+  console.log('thread participants: own identity comes from the Gmail account, not Delivered-To');
+  {
+    const opener = {
+      id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha',
+      date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR,
+    };
+    // A participant's message forges Delivered-To naming their own domain.
+    const forged = {
+      id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta',
+      date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR, deliveredTo: 'bob@beta.test',
+    };
+    const to = [{ name: 'Me', email: 'me@mine.test' }];
+    const cc = [{ name: 'Cat Gamma', email: 'cat@gamma.test' }];
+
+    const session = boot(eligibleStore());
+    const r = await openThread(session, { messages: [opener, forged], to, cc, ai: 'Ok' });
+    check('identity: thread settles', r.settled);
+    check('identity: forged Delivered-To does not make beta.test your org', r.rowByDomain['beta.test'] === 'verified', r.rowByDomain);
+    check('identity: the account domain (from the Gmail title) is your org', r.rowByDomain['mine.test'] === 'own', r.rowByDomain);
+    check('identity: your own domain is never sent to the MX lookup',
+      session.scripted.domainChecks.indexOf('mine.test') === -1, session.scripted.domainChecks);
+    check('identity: CC-only foreign domain is still MX-checked',
+      session.scripted.domainChecks.indexOf('gamma.test') !== -1, session.scripted.domainChecks);
+
+    const unknown = boot(eligibleStore(), { title: 'Gmail' });
+    const u = await openThread(unknown, { messages: [opener, forged], to, cc, ai: 'Ok' });
+    check('unknown identity: thread settles', u.settled);
+    check('unknown identity: no domain is sent to the MX lookup', unknown.scripted.domainChecks.length === 0, unknown.scripted.domainChecks);
   }
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
