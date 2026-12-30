@@ -131,6 +131,17 @@ flags('axxle.com', ['apple.com'], 'apple.com');                  // 2 substituti
 flags('guidepointsecuirty.com', ['guidepointsecurity.com'], 'guidepointsecurity.com');
 clean('axxxe.com', ['apple.com']);                               // 3 substitutions
 
+console.log('real consumer mail providers are never lookalikes of each other');
+clean('ymail.com', ['gmail.com']);
+clean('gmail.com', ['ymail.com']);
+clean('yahoo.co.uk', ['yahoo.com']);
+clean('hotmail.co.uk', ['hotmail.com']);
+clean('me.com', ['mac.com']);
+clean('gmx.net', ['gmx.com']);
+flags('gmai1.com', ['gmail.com'], 'gmail.com');                  // not a real provider
+flags('gmail.co', ['gmail.com'], 'gmail.com');                   // TLD swap off a provider
+flags('ymai1.com', ['ymail.com', 'gmail.com'], 'ymail.com');
+
 console.log('edit distance, labels shorter than 5 chars (<= 1)');
 flags('ibn.com', ['ibm.com'], 'ibm.com');
 flags('acne.com', ['acme.com'], 'acme.com');
