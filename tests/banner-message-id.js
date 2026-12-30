@@ -382,5 +382,15 @@ console.log('bannerKey — refresh key is the full sender plus the resolved mess
   assert('same domain, different message → different key', g2.bannerKey('bob@other.example') !== g2.bannerKey(EXT));
 }
 
+console.log('shared helpers: one email normalization and one message-container selector');
+{
+  const literal = "'[data-legacy-message-id], [data-message-id]'";
+  const count = src.split(literal).length - 1;
+  assert('the message-container selector literal appears once (MESSAGE_CONTAINER_SEL)', count === 1, count);
+  for (const n of ['getBannerSenderEl', 'findSenderEl', 'resolveSenderEl', 'getMessageId', 'bannerKey']) {
+    assert(`${n} normalizes addresses via normEmail/senderAddr`, !/toLowerCase\(\)\.trim\(\)/.test(extractFunction(src, n)));
+  }
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
