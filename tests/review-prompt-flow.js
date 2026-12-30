@@ -1164,7 +1164,7 @@ async function openThread(session, {
   {
     const session = boot(eligibleStore(), { source: spySource });
     const { window, scripted } = session;
-    scripted.auth = { rawHeaderBlock: PASS_AR, originalSender: 'orig@x0.example', googleGroup: true };
+    scripted.auth = { rawHeaderBlock: PASS_AR + '\nX-Original-Authentication-Results: mx.google.com; dmarc=pass (p=NONE) header.from=x0.example', originalSender: 'orig@x0.example', googleGroup: true };
     scripted.ai = 'Ok';
     const doc = window.document;
     const body = doc.createElement('div');

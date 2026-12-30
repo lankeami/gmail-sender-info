@@ -53,6 +53,9 @@ const FAIL_AR = 'Authentication-Results: mx.google.com; spf=fail; dkim=fail; dma
 // Realistic results naming the domain they cover (header.from).
 const arFor = (domain, r) => `Authentication-Results: mx.google.com; dkim=${r} header.i=@${domain}; spf=${r} smtp.mailfrom=${domain}; dmarc=${r} (p=NONE) header.from=${domain}`;
 
+// Google Groups adds X-Original-Authentication-Results for the original post.
+const oarFor = (domain, r) => `X-Original-Authentication-Results: mx.google.com; dkim=${r} header.i=@${domain}; spf=${r} smtp.mailfrom=${domain}; dmarc=${r} (p=NONE sp=NONE dis=NONE) header.from=${domain}`;
+
 function raw(lines) { return { headers: lines.join('\r\n') }; }
 
 (async () => {
@@ -83,7 +86,7 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
   {
     const env = 'team@googlegroups.com';
     const checks = fns.computeRecipientChecks(raw([
-      arFor('googlegroups.com', 'pass'), 'From: "Alice via Team" <team@googlegroups.com>', 'List-Id: <team.googlegroups.com>',
+      arFor('googlegroups.com', 'pass'), oarFor('orig.example', 'pass'), 'From: "Alice via Team" <team@googlegroups.com>', 'List-Id: <team.googlegroups.com>',
       'X-Google-Group-Id: 123456789', 'X-Original-Sender: alice@orig.example', 'Reply-To: alice@orig.example',
     ]), env);
     assert('listForwarded is true', checks.listForwarded === true, checks.listForwarded);
@@ -92,7 +95,7 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
 
     const padded = 'Team@GoogleGroups.com ';
     const pChecks = fns.computeRecipientChecks(raw([
-      arFor('googlegroups.com', 'pass'), 'From: "Alice via Team" <Team@GoogleGroups.com>',
+      arFor('googlegroups.com', 'pass'), oarFor('orig.example', 'pass'), 'From: "Alice via Team" <Team@GoogleGroups.com>',
       'X-Google-Group-Id: 123456789', 'X-Original-Sender: alice@orig.example',
     ]), padded);
     assert('mixed-case padded googlegroups.com envelope: listForwarded is true', pChecks.listForwarded === true, pChecks.listForwarded);
@@ -158,7 +161,7 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
       for (const l of listeners) await l({ source: win, data: { type: 'gsi-fetch-headers', messageId: 't', requestId: 1 } });
       return posted.find(m => m.type === 'gsi-headers-result' && m.requestId === 1);
     }
-    const genuine = await run([PASS_AR, 'From: team@googlegroups.com', 'X-Google-Group-Id: 42', 'X-Original-Sender: alice@orig.example'].join('\n'), 'hi');
+    const genuine = await run([PASS_AR, oarFor('orig.example', 'pass'), 'From: team@googlegroups.com', 'X-Google-Group-Id: 42', 'X-Original-Sender: alice@orig.example'].join('\n'), 'hi');
     assert('googleGroup set from a real header', genuine && genuine.authData && genuine.authData.googleGroup === true, genuine && genuine.authData);
     const gChecks = genuine && fns.computeRecipientChecks(genuine, 'team@googlegroups.com');
     assert('HTML path: genuine Google Groups is listForwarded', gChecks && gChecks.listForwarded === true, gChecks);
@@ -271,9 +274,10 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
     assert('getRootDomain keeps three labels under co.uk', fns.getRootDomain('mail.orig.co.uk') === 'orig.co.uk', fns.getRootDomain('mail.orig.co.uk'));
     const env = 'team@googlegroups.com';
     const checks = fns.computeRecipientChecks(raw([
-      arFor('googlegroups.com', 'pass'), 'From: team@googlegroups.com', 'X-Google-Group-Id: 1',
+      arFor('googlegroups.com', 'pass'), oarFor('mail.orig.co.uk', 'pass'), 'From: team@googlegroups.com', 'X-Google-Group-Id: 1',
       'X-Original-Sender: alice@orig.co.uk', 'Reply-To: pay@other.co.uk',
     ]), env);
+    assert('co.uk: header.from on a subdomain of the original sender\'s org is list-forwarded', checks.listForwarded === true, checks.listForwarded);
     assert('co.uk: a Reply-To on another co.uk org is a mismatch', !!checks.replyToMismatch && checks.replyToMismatch.replyToDomain === 'other.co.uk', checks.replyToMismatch);
   }
 
@@ -326,6 +330,34 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
       const checks = fns.computeRecipientChecks(raw(lines), env);
       assert(`malformed envelope ${env}: listForwarded is false`, checks.listForwarded === false, checks.listForwarded);
     }
+  }
+
+  console.log('18. Google Groups relay alone does not authenticate the original sender: X-Original-Authentication-Results must pass DMARC for its domain (#86 review)');
+  {
+    const env = 'team@googlegroups.com';
+    const base = [arFor('googlegroups.com', 'pass'), 'From: team@googlegroups.com', 'X-Google-Group-Id: 1', 'X-Original-Sender: ceo@bank.com'];
+    const run = (extra) => fns.computeRecipientChecks(raw([base[0], ...extra, ...base.slice(1)]), env);
+    const none = run([]);
+    assert('no X-Original-Authentication-Results: listForwarded is false', none.listForwarded === false, none.listForwarded);
+    assert('no X-Original-Authentication-Results: aiScoringSender returns the envelope', fns.aiScoringSender(env, none) === env, fns.aiScoringSender(env, none));
+    const pNone = run([oarFor('bank.com', 'none')]);
+    assert('original DMARC none (p=none spoof): listForwarded is false', pNone.listForwarded === false, pNone.listForwarded);
+    const fail = run([oarFor('bank.com', 'fail')]);
+    assert('original DMARC fail: listForwarded is false', fail.listForwarded === false, fail.listForwarded);
+    const other = run([oarFor('attacker.com', 'pass')]);
+    assert('DMARC pass for another header.from: listForwarded is false', other.listForwarded === false, other.listForwarded);
+    const lower = run([oarFor('bank.com', 'fail'), oarFor('bank.com', 'pass')]);
+    assert('only the topmost X-Original-Authentication-Results counts', lower.listForwarded === false, lower.listForwarded);
+    const comment = run(['X-Original-Authentication-Results: mx.google.com; dmarc=fail (p=NONE header.from=bank.com) header.from=attacker.com']);
+    assert('header.from inside a comment is ignored', comment.listForwarded === false, comment.listForwarded);
+    const ok = run([oarFor('bank.com', 'pass')]);
+    assert('original DMARC pass for the X-Original-Sender domain: listForwarded is true', ok.listForwarded === true, ok.listForwarded);
+    assert('then aiScoringSender returns the original sender', fns.aiScoringSender(env, ok) === 'ceo@bank.com', fns.aiScoringSender(env, ok));
+    const body = fns.computeRecipientChecks({ headers: [...base, '', oarFor('bank.com', 'pass')].join('\r\n') }, env);
+    assert('X-Original-Authentication-Results in the body is ignored', body.listForwarded === false, body.listForwarded);
+    const html = (block) => fns.computeRecipientChecks({ authData: { rawHeaderBlock: block.join('\n'), originalSender: 'ceo@bank.com', googleGroup: true } }, env);
+    assert('HTML path: no X-Original-Authentication-Results: listForwarded is false', html(base).listForwarded === false);
+    assert('HTML path: original DMARC pass: listForwarded is true', html([base[0], oarFor('bank.com', 'pass'), ...base.slice(1)]).listForwarded === true);
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);
