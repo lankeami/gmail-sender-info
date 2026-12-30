@@ -388,6 +388,18 @@ console.log('extractEmailData — hidden links and hidden bodies never reach the
   assert('a non-rendered body gives empty bodyText and no links', d2 && d2.bodyText === '' && d2.links.length === 0, d2);
 }
 
+console.log('extractEmailData — only Google\'s own /url redirector is unwrapped');
+{
+  const links = '<a href="https://evilgoogle.com/url?q=https://paypal.com/login">paypal.com</a>'
+    + '<a href="https://google.com.attacker.net/url?q=https://bank.example/">bank.example</a>'
+    + '<a href="https://www.google.com/url?q=https://real.example/page">real</a>';
+  const g = load(thread(message({ legacy: '18c00000000000d1', decimal: '1785000000000000301', email: EXT, name: 'Alice' }).replace('Body from Alice', 'Body ' + links)));
+  const hrefs = g.extractEmailData(EXT).links.map(l => l.href);
+  assert('evilgoogle.com/url?q= is sent unchanged (real landing domain)', hrefs.includes('https://evilgoogle.com/url?q=https://paypal.com/login') && !hrefs.includes('https://paypal.com/login'), hrefs);
+  assert('google.com.attacker.net/url?q= is sent unchanged', hrefs.includes('https://google.com.attacker.net/url?q=https://bank.example/') && !hrefs.includes('https://bank.example/'), hrefs);
+  assert('www.google.com/url?q= is unwrapped to its destination', hrefs.includes('https://real.example/page'), hrefs);
+}
+
 console.log('extractEmailData — body comes from the sender\'s own container, never a borrowed one');
 {
   // Sender in a data-message-id container with no .adn/.gs; another body sits earlier in the page
