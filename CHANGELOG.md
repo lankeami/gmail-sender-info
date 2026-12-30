@@ -2,6 +2,8 @@
 
 ## 2026-12-30
 
+- [4715481](https://github.com/lankeami/gmail-sender-info/commit/47154815dc6eb038d13a6cd210c3ecdb7e5616cf) Keep checks across same-thread rebuilds; carry the selected message identity; drop hidden links and bodies (#81)
+  - removeBanner({ keepChecks }) and insertBanner -> keepChecks: true, so a rebuild in the same thread keeps sent-by-you confirmations instead of looping confirm -> rebuild -> reset -> refetch - resolveSenderEl(envelopeEmail): the banner's own element when it has that address, so getMessageId/extractEmailData use the selected message (an unconfirmed own-address spoof is not swapped for your confirmed reply) - extractEmailData: a non-rendered body (checkVisibility false) yields no text or links; hidden anchors are dropped; link text is innerText
 - [cff79d8](https://github.com/lankeami/gmail-sender-info/commit/cff79d8f68b8a48fdb3669f0af1d019c5bf718e2) Skip your own message only once its headers confirm you sent it; rendered body text only (#81)
   - confirmedSentByMe(id): a message from your address is skipped by getBannerSenderEl only when its fetched raw headers pass isSentByMeHeaders (a From address alone is spoofable); unconfirmed, failed or inbound-looking messages are still described, and bannerKey rebuilds the banner when the confirmation arrives - extractEmailData reads innerText only (no textContent fallback), so hidden text cannot reach the AI; tests mirror innerText in jsdom instead
 - [6260ec0](https://github.com/lankeami/gmail-sender-info/commit/6260ec074d82dd17797f62f12cf7c87e21ecdb9e) Describe the latest other sender; refuse contradicted fallbacks; never analyze another sender's mail; refresh per message (#81)
