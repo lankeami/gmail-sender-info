@@ -52,6 +52,14 @@
    * show it was sent by you (isSentByMeHeaders). Missing, failed or inbound
    * results are false.
    */
+  /** Hex id from a data-message-id ("#msg-f:<decimal>") element, or null. */
+  function messageIdHex(el) {
+    const v = el && el.getAttribute('data-message-id');
+    const m = v && v.match(/(\d{10,})/);
+    if (!m) return null;
+    try { return BigInt(m[1]).toString(16); } catch { return null; }
+  }
+
   function confirmedSentByMe(id) {
     const result = id && expandedMessageChecks.results.get(id);
     return !!result && isSentByMeHeaders(result) === true;
@@ -59,13 +67,13 @@
 
   function getBannerSenderEl() {
     const me = getAccountEmail();
-    const expanded = document.querySelectorAll('[data-legacy-message-id]');
+    const expanded = document.querySelectorAll('[data-legacy-message-id], [data-message-id]');
     let latestOwn = null;
     for (let i = expanded.length - 1; i >= 0; i--) {
       const el = expanded[i].querySelector('.gD[email]');
       if (!el) continue;
       if (me && (el.getAttribute('email') || '').toLowerCase().trim() === me
-        && confirmedSentByMe(expanded[i].getAttribute('data-legacy-message-id'))) {
+        && confirmedSentByMe(expanded[i].getAttribute('data-legacy-message-id') || messageIdHex(expanded[i]))) {
         if (!latestOwn) latestOwn = el;
         continue;
       }
@@ -100,7 +108,9 @@
     const want = String(envelopeEmail || '').toLowerCase().trim();
     if (!want) return getBannerSenderEl();
     const bannerEl = getBannerSenderEl();
-    if (bannerEl && (bannerEl.getAttribute('email') || '').toLowerCase().trim() === want) return bannerEl;
+    // Trusted only when it sits in an expanded message container.
+    if (bannerEl && bannerEl.closest('[data-legacy-message-id], [data-message-id]')
+      && (bannerEl.getAttribute('email') || '').toLowerCase().trim() === want) return bannerEl;
     return findSenderEl(want);
   }
 
@@ -2446,7 +2456,8 @@
     // Rendered text only: textContent would include hidden text a sender can
     // use to steer the AI.
     // Not rendered (checkVisibility false): treat as no body at all.
-    const rendered = (el) => !el || typeof el.checkVisibility !== 'function' || el.checkVisibility();
+    const rendered = (el) => !el || typeof el.checkVisibility !== 'function'
+      || el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true });
     const visibleBody = bodyEl && rendered(bodyEl) ? bodyEl : null;
     const bodyText = visibleBody && typeof visibleBody.innerText === 'string' ? visibleBody.innerText.substring(0, 2000) : '';
 

@@ -57,7 +57,7 @@ function assert(name, cond, detail) {
 // jsdom has no CSS.escape; a minimal stand-in is enough for email addresses.
 const CSSStub = { escape: (s) => String(s).replace(/["\\]/g, '\\$&') };
 
-const fnSource = ['isSentByMeHeaders', 'confirmedSentByMe', 'getAccountEmail', 'findSenderEl', 'getBannerSenderEl', 'resolveSenderEl', 'getEmailFromView', 'getMessageId', 'extractEmailData', 'bannerKey']
+const fnSource = ['isSentByMeHeaders', 'messageIdHex', 'confirmedSentByMe', 'getAccountEmail', 'findSenderEl', 'getBannerSenderEl', 'resolveSenderEl', 'getEmailFromView', 'getMessageId', 'extractEmailData', 'bannerKey']
   .map(n => extractFunction(src, n)).join('\n');
 
 function load(html, hash = '', title = '') {
@@ -278,18 +278,33 @@ console.log('identity carried through: a spoof from your address is the message 
   assert('extractEmailData reads the spoof\'s body', d && /Body from Me \(spoof\)/.test(d.bodyText), d && d.bodyText);
 }
 
+console.log('resolveSenderEl trusts the banner element only inside an expanded message');
+{
+  // Two same-address messages carrying only data-message-id: the latest is used
+  const m = (dec, body) => `<div class="adn" data-message-id="#msg-f:${dec}"><span class="gD" email="${EXT}">Alice</span><div class="a3s ii">${body}</div></div>`;
+  const g = load(m('1785000000000000101', 'older') + m('1785000000000000102', 'newer'));
+  const r = g(EXT);
+  assert('latest data-message-id message is resolved', r && r.id === BigInt('1785000000000000102').toString(16), r);
+  // A matching .gD outside any message container is not trusted as the banner element
+  const h = load(`<span class="gD" email="${EXT}">stray</span>${m('1785000000000000103', 'real')}`);
+  const r2 = h(EXT);
+  assert('stray .gD outside a container is not used', r2 && r2.id === BigInt('1785000000000000103').toString(16), r2);
+}
+
 console.log('extractEmailData — hidden links and hidden bodies never reach the AI');
 {
   const html = thread(message({ legacy: '18c00000000000c7', decimal: '1785000000000000087', email: EXT, name: 'Alice' })
     .replace('Body from Alice', 'Body from Alice <a href="https://shown.example/">shown</a><a id="hid" href="https://hidden.example/">hidden</a>'));
   const { window } = new JSDOM(`<!doctype html><html><body>${html}</body></html>`, { url: 'https://mail.google.com/mail/u/0/' });
   Object.defineProperty(window.HTMLElement.prototype, 'innerText', { configurable: true, get() { return this.textContent; } });
-  window.document.getElementById('hid').checkVisibility = () => false;
+  let seenOpts = null;
+  window.document.getElementById('hid').checkVisibility = (opts) => { seenOpts = opts; return false; };
   const f = new Function('document', 'window', 'CSS', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(window.document, window, CSSStub, { results: new Map() });
   const d = f(EXT);
   const hrefs = (d && d.links || []).map(l => l.href);
   assert('rendered link is kept', hrefs.includes('https://shown.example/'), hrefs);
   assert('non-rendered link is dropped', !hrefs.some(h => /hidden\.example/.test(h)), hrefs);
+  assert('visibility check covers opacity and visibility:hidden', !!seenOpts && seenOpts.opacityProperty === true && seenOpts.visibilityProperty === true, seenOpts);
   window.document.querySelector('.a3s').checkVisibility = () => false;
   const d2 = f(EXT);
   assert('a non-rendered body gives empty bodyText and no links', d2 && d2.bodyText === '' && d2.links.length === 0, d2);
