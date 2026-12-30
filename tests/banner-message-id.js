@@ -201,6 +201,21 @@ console.log('getMessageId — single-message view keeps current behavior');
   assert('single unparseable data-message-id, no envelope: null', getMessageId() === null, getMessageId());
 }
 
+console.log('getMessageId — Strategy 3b (data-message-id only) fail-closed and success branches (#81 review)');
+{
+  // Several expanded messages with only data-message-id and no matching
+  // sender: fail closed, same rule as the legacy-id case.
+  const several = load(`
+    <div class="adn ads" data-message-id="#msg-f:1785000000000000011"><div class="a3s">one</div></div>
+    <div class="adn ads" data-message-id="#msg-f:1785000000000000012"><div class="a3s">two</div></div>`, '#inbox/FMfcgzQXJWhatever1234');
+  assert('several data-message-id messages, unmatched envelope: null', several(EXT) === null, several(EXT));
+  // One data-message-id message with no .gD at all: resolved via messageIdHex.
+  const single = load('<div class="adn ads" data-message-id="#msg-f:1785000000000000013"><div class="a3s">only</div></div>');
+  const r = single(EXT);
+  assert('single data-message-id with no .gD: hex id, source data-msg-id-broad',
+    !!r && r.id === BigInt('1785000000000000013').toString(16) && r.source === 'data-msg-id-broad', r);
+}
+
 console.log('getMessageId — own sent mail first, rendered without an email attribute');
 {
   const html = `
@@ -404,6 +419,17 @@ console.log('extractEmailData — hidden links and hidden bodies never reach the
   assert('concealed links carry no path, query or fragment', d.links.filter(l => l.text === '(hidden link)').every(l => /^https:\/\/f\d+\.example$/.test(l.href)), hrefs);
   assert('display:contents anchor with a visible child is kept', hrefs.includes('https://contents.example/'), hrefs);
   assert('visible links come first', d.links[0].text !== '(hidden link)', d.links[0]);
+  {
+    // Two concealed anchors on one origin: deduped to a single entry (#81 review)
+    const dupHtml = thread(message({ legacy: '18c00000000000ca', decimal: '1785000000000000090', email: EXT, name: 'Alice' })
+      .replace('Body from Alice', 'Body <a class="dup" href="https://dup.example/a">a</a><a class="dup" href="https://dup.example/b?x=1">b</a>'));
+    const dw = new JSDOM(`<!doctype html><html><body>${dupHtml}</body></html>`, { url: 'https://mail.google.com/mail/u/0/' }).window;
+    Object.defineProperty(dw.HTMLElement.prototype, 'innerText', { configurable: true, get() { return this.textContent; } });
+    for (const a of dw.document.querySelectorAll('a.dup')) a.checkVisibility = (o) => !(o && (o.opacityProperty || o.visibilityProperty));
+    const dd = new Function('document', 'window', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(dw.document, dw, { results: new Map() })(EXT);
+    const dups = (dd && dd.links || []).filter(l => l.text === '(hidden link)' && l.href === 'https://dup.example');
+    assert('two concealed links on one origin give exactly one (hidden link) entry', dups.length === 1, dd && dd.links);
+  }
   window.document.querySelector('.a3s').checkVisibility = () => false;
   const d2 = f(EXT);
   assert('a non-rendered body gives empty bodyText and no links', d2 && d2.bodyText === '' && d2.links.length === 0, d2);
@@ -483,6 +509,14 @@ console.log('extractEmailData — body comes from the sender\'s own container, n
   const loose = load(`<div class="ii"><div class="a3s">Other sender body</div></div><span class="gD" email="${EXT}">Alice</span>`);
   const d2 = loose.extractEmailData(EXT);
   assert('resolved sender without a container never borrows the first body', d2 && d2.bodyText === '' && d2.links.length === 0, d2 && d2.bodyText);
+}
+
+console.log('extractEmailData — no sender at all: document-wide body fallback (#81 review)');
+{
+  const none = load('<div class="ii"><div class="a3s">Body with no sender element anywhere</div></div>');
+  const d = none.extractEmailData(undefined);
+  assert('no .gD and no envelope: body read from the document', !!d && d.bodyText === 'Body with no sender element anywhere', d && d.bodyText);
+  assert('no .gD and no envelope: bodyUnavailable is false', !!d && d.bodyUnavailable === false, d);
 }
 
 console.log('extractEmailData — a withheld body is unavailable, not empty');
