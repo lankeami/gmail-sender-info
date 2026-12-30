@@ -57,19 +57,26 @@ function assert(name, cond, detail) {
 // jsdom has no CSS.escape; a minimal stand-in is enough for email addresses.
 const CSSStub = { escape: (s) => String(s).replace(/["\\]/g, '\\$&') };
 
-const fnSource = ['getAccountEmail', 'findSenderEl', 'getBannerSenderEl', 'getEmailFromView', 'getMessageId', 'extractEmailData', 'bannerKey']
+const fnSource = ['isSentByMeHeaders', 'confirmedSentByMe', 'getAccountEmail', 'findSenderEl', 'getBannerSenderEl', 'getEmailFromView', 'getMessageId', 'extractEmailData', 'bannerKey']
   .map(n => extractFunction(src, n)).join('\n');
 
 function load(html, hash = '', title = '') {
   const { window } = new JSDOM(`<!doctype html><html><head><title>${title}</title></head><body>${html}</body></html>`, {
     url: `https://mail.google.com/mail/u/0/${hash}`,
   });
-  const factory = new Function('document', 'window', 'CSS', `${fnSource}\nreturn { getMessageId, getEmailFromView, extractEmailData, bannerKey };`);
-  const fns = factory(window.document, window, CSSStub);
+  // Browsers give rendered text via innerText; jsdom has none, so mirror it.
+  Object.defineProperty(window.HTMLElement.prototype, 'innerText', {
+    configurable: true, get() { return this.textContent; },
+  });
+  const expandedMessageChecks = { results: new Map() };
+  const factory = new Function('document', 'window', 'CSS', 'expandedMessageChecks',
+    `${fnSource}\nreturn { getMessageId, getEmailFromView, extractEmailData, bannerKey };`);
+  const fns = factory(window.document, window, CSSStub, expandedMessageChecks);
   const getMessageId = (...a) => fns.getMessageId(...a);
   getMessageId.getEmailFromView = fns.getEmailFromView;
   getMessageId.extractEmailData = fns.extractEmailData;
   getMessageId.bannerKey = fns.bannerKey;
+  getMessageId.checks = expandedMessageChecks;
   return getMessageId;
 }
 
@@ -230,13 +237,30 @@ console.log('getEmailFromView — your own reply is the latest expanded message'
   const TITLE = 'NDA - me@mycorp.example - Mycorp Mail';
   const ownLatest = message({ legacy: '18c0000000000009', decimal: '1785000000000000009', email: ME, name: 'Me' });
   const g = load(thread(EXT_LATEST, ownLatest), '', TITLE);
-  assert('strip sender skips your own latest reply and shows the latest other sender', g.getEmailFromView() === EXT, g.getEmailFromView());
+  assert('your address alone is not enough: unconfirmed latest message is still described', g.getEmailFromView() === ME, g.getEmailFromView());
+  g.checks.results.set('18c0000000000009', { headers: 'Delivered-To: me@mycorp.example\r\nAuthentication-Results: mx.google.com; spf=fail\r\nFrom: me@mycorp.example\r\n' });
+  assert('a message "from you" with inbound headers (a spoof) is still described', g.getEmailFromView() === ME, g.getEmailFromView());
+  g.checks.results.set('18c0000000000009', { headers: 'From: Me <me@mycorp.example>\r\nTo: alice@partner.example\r\nDate: Mon, 28 Dec 2026 13:00:00 +0000\r\n' });
+  assert('confirmed sent by you (isSentByMeHeaders): skipped, latest other sender shown', g.getEmailFromView() === EXT, g.getEmailFromView());
   const r = g(g.getEmailFromView());
   assert('verdict comes from that other sender\'s message', r && r.id === '18c0000000000003', r);
+  g.checks.results.set('18c0000000000009', { error: 'timeout' });
+  assert('a failed fetch is not confirmation: latest message described', g.getEmailFromView() === ME, g.getEmailFromView());
   const onlyMine = load(thread(OWN_FIRST), '', TITLE);
   assert('a thread with only your messages still shows you', onlyMine.getEmailFromView() === ME, onlyMine.getEmailFromView());
   const unknown = load(thread(EXT_LATEST, ownLatest));
   assert('unknown account (no title/aria-label): latest expanded sender', unknown.getEmailFromView() === ME, unknown.getEmailFromView());
+}
+{
+  // Hidden text never reaches the AI: only rendered text (innerText) is read
+  const html = thread(message({ legacy: '18c00000000000a8', decimal: '1785000000000000048', email: EXT, name: 'Alice' }));
+  const { window } = new JSDOM(`<!doctype html><html><body>${html}</body></html>`, { url: 'https://mail.google.com/mail/u/0/' });
+  const body = window.document.querySelector('.a3s');
+  Object.defineProperty(body, 'innerText', { get() { return ''; } }); // rendered text empty, hidden text present
+  const expandedMessageChecks = { results: new Map() };
+  const f = new Function('document', 'window', 'CSS', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(window.document, window, CSSStub, expandedMessageChecks);
+  const d = f(EXT);
+  assert('empty rendered text stays empty (no textContent fallback for hidden text)', d && d.bodyText === '', d && d.bodyText);
 }
 
 console.log('extractEmailData — never analyzes another sender\'s message');

@@ -38,11 +38,25 @@
    * The .gD[email] the banner describes: the sender of the latest expanded
    * message ([data-legacy-message-id], last in DOM order), not the first .gD
    * in the DOM, which can sit in a collapsed opener with no message id.
-   * Your own messages (the signed-in account, getAccountEmail()) are skipped
-   * so a thread you replied to last describes the latest other sender; when
-   * every expanded message is yours, the latest one is used. Falls back to the
+   * A message from your address (getAccountEmail()) is skipped only once its
+   * raw headers confirm you sent it (confirmedSentByMe: isSentByMeHeaders on
+   * the fetched result), so a thread you replied to last describes the latest
+   * other sender. A From address alone is spoofable: until confirmed (not yet
+   * fetched, fetch failed, inbound markers present) that message is described
+   * so its own auth shows. When every expanded message is yours, the latest
+   * one is used. Falls back to the
    * first .gD[email] only when no expanded message has one.
    */
+  /**
+   * True only when this message's fetched raw headers (expandedMessageChecks)
+   * show it was sent by you (isSentByMeHeaders). Missing, failed or inbound
+   * results are false.
+   */
+  function confirmedSentByMe(id) {
+    const result = id && expandedMessageChecks.results.get(id);
+    return !!result && isSentByMeHeaders(result) === true;
+  }
+
   function getBannerSenderEl() {
     const me = getAccountEmail();
     const expanded = document.querySelectorAll('[data-legacy-message-id]');
@@ -50,7 +64,8 @@
     for (let i = expanded.length - 1; i >= 0; i--) {
       const el = expanded[i].querySelector('.gD[email]');
       if (!el) continue;
-      if (me && (el.getAttribute('email') || '').toLowerCase().trim() === me) {
+      if (me && (el.getAttribute('email') || '').toLowerCase().trim() === me
+        && confirmedSentByMe(expanded[i].getAttribute('data-legacy-message-id'))) {
         if (!latestOwn) latestOwn = el;
         continue;
       }
@@ -2414,7 +2429,9 @@
     const bodyEl = container
       ? (container.querySelector('.ii .a3s') || container.querySelector('.a3s') || container.querySelector('.ii'))
       : (document.querySelector('.ii .a3s') || document.querySelector('.ii'));
-    const bodyText = bodyEl ? String(bodyEl.innerText || bodyEl.textContent || '').substring(0, 2000) : '';
+    // Rendered text only: textContent would include hidden text a sender can
+    // use to steer the AI.
+    const bodyText = bodyEl && typeof bodyEl.innerText === 'string' ? bodyEl.innerText.substring(0, 2000) : '';
 
     // Links in the body
     const links = [];
