@@ -454,6 +454,24 @@ console.log('18b. Sender domain must be a valid multi-label hostname; case-insen
   assert('mixed-case sender: own subdomain origin is pushed out', !mh.includes('https://mail.sender.example') && m.hiddenLinksOmitted === 1, mh);
 }
 
+console.log('18c. Visible non-http(s) links share one origin bucket');
+{
+  // 15 distinct tel:/javascript:/data: anchors first, then 6 http(s) origins
+  // with 2 URLs each. Non-http(s) hrefs share one bucket, so they cannot take
+  // the one-per-origin slots meant for distinct http(s) origins (#84 review).
+  let html = '';
+  for (let i = 0; i < 5; i++) html += `<a href="tel:+1555000${i}">call ${i}</a>`;
+  for (let i = 0; i < 5; i++) html += `<a href="javascript:void(${i})">js ${i}</a>`;
+  for (let i = 0; i < 5; i++) html += `<a href="data:text/plain,${i}">data ${i}</a>`;
+  for (let i = 0; i < 6; i++) html += `<a href="https://o${i}.example/a">o${i} a</a><a href="https://o${i}.example/b">o${i} b</a>`;
+  const { fns, body } = load(html);
+  const c = collect(fns, body, 'a@sender.example');
+  const hrefs = c.links.map(l => l.href);
+  assert('20 visible slots used', c.links.length === 20 && c.visibleLinksOmitted === 7, { n: c.links.length, omitted: c.visibleLinksOmitted });
+  assert('every http(s) origin gets a slot', [0, 1, 2, 3, 4, 5].every(i => hrefs.some(h => h.startsWith(`https://o${i}.example/`))), hrefs);
+  assert('the first non-http(s) link still gets a slot', hrefs.includes('tel:+15550000'), hrefs);
+}
+
 console.log('19. Distinct-URL pass runs before extra texts for a kept URL');
 {
   // One origin only: the origin pass takes a/1 "t0"; then 19 more distinct
