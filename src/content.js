@@ -1917,6 +1917,10 @@
 
     const recompute = async () => {
       if (!printView || !chip.isConnected) return;
+      // Thread ids as of this pass: MX lookups are awaited below, and the user
+      // may open another thread meanwhile, so the live document cannot be
+      // read again for the cache key.
+      const threadIds = getThreadMessageIds().ids;
       const rawMessages = [...expandedMessageChecks.results.entries()]
         .map(([id, result]) => threadRawMessage(id, result))
         .filter(Boolean);
@@ -1953,7 +1957,9 @@
       if (unreadable) rows.push(unreadable);
       const opener = printView[0] && printView[0].from && printView[0].from.email;
       const openerDomain = opener && opener.includes('@') ? getRootDomain(opener.split('@').pop().toLowerCase()) : '';
-      setThreadRows(threadCache, getThreadMessageIds().ids, rows);
+      // Navigated away while lookups were pending: drop this pass.
+      if (!chip.isConnected) return;
+      setThreadRows(threadCache, threadIds, rows);
       publish(rows, participants.uniqueCount, openerDomain);
     };
 
