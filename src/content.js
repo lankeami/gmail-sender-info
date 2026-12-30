@@ -1286,9 +1286,12 @@
     }
     if (org && org.isOwn) return { state: 'own', facts: ['your org'] };
     if (verdicts.length > 0) {
-      const facts = ['DMARC pass'];
-      if (verdicts.length < sentTotal) facts.push(`${verdicts.length} of ${sentTotal} checked`);
-      return { state: 'verified', facts };
+      // Partly checked: an unchecked (collapsed) message from the same address
+      // could be a spoof, so the row is not green 'verified'.
+      if (verdicts.length < sentTotal) {
+        return { state: 'sender-unchecked', facts: ['DMARC pass', `${verdicts.length} of ${sentTotal} checked`] };
+      }
+      return { state: 'verified', facts: ['DMARC pass'] };
     }
     if (senders.length > 0) {
       return { state: 'sender-unchecked', facts: [`sent ${sentTotal} · open a message to verify`] };
@@ -1430,8 +1433,9 @@
   }
 
   /**
-   * INTRO line text, or null. Shown only when no row failed, every org that
-   * sent a message was verified, and verified senders come from 2+ orgs.
+   * INTRO line text, or null. Shown only when no row failed, every message
+   * each sender sent was checked and trusted, and verified senders come from
+   * 2+ orgs.
    */
   function introLineText(rows, openerDomain) {
     const list = rows || [];
@@ -1440,7 +1444,7 @@
     const allVerified = (r) => {
       const verdicts = r.senders.flatMap(s => s.checks || []);
       return verdicts.length > 0 && verdicts.every(v => v === 'trusted')
-        && r.senders.every(s => (s.checks || []).length > 0);
+        && r.senders.every(s => (s.checks || []).length > 0 && (s.checks || []).length >= (s.sentCount || 0));
     };
     if (senderOrgs.length < 2 || !senderOrgs.every(allVerified)) return null;
     const others = senderOrgs.map(r => r.domain).filter(d => d && d !== openerDomain);

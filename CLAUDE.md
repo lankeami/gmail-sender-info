@@ -194,9 +194,9 @@ Shows and checks everyone on the open thread, not just the first sender. Spec: `
 
 | State | Icon | When |
 |-------|------|------|
-| `verified` | ✓ green | Every checked message from this domain is trusted (`getVerdict()`), at least one checked |
+| `verified` | ✓ green | Every message this domain sent was checked and trusted (`getVerdict()`) |
 | `failed` | ✗ red | Any checked message from this domain is dangerous (outranks `own`, so a spoofed own-domain message still shows) |
-| `sender-unchecked` | ○ grey | Sent messages, but none could be checked (all collapsed) |
+| `sender-unchecked` | ○ grey | Sent messages, but not all could be checked (collapsed). Facts: `sent N · open a message to verify` when none were checked, `DMARC pass · 3 of 5 checked` when only some were |
 | `unverified-sender` | ⚠ amber | A checked message had caution-level auth (outranks `own`: an own-domain row with a caution sender gets facts `your org · auth incomplete` and counts as a warning) |
 | `domain-only` | ○ grey | To/Cc only, all domain checks clean |
 | `flagged` | ⚠ amber | To/Cc only with a lookalike match, no MX (`acceptsMail === false`), or a display-name mismatch |
@@ -206,7 +206,7 @@ Shows and checks everyone on the open thread, not just the first sender. Spec: `
 
 **Unreadable row** (`unreadableSenderRow(participants)`): when `buildThreadParticipants()` reports `unparsedCount` (print-view senders that could not be read) or `ambiguousCount` (To/Cc lists that could not be read unambiguously), an extra `unverified-sender` row (`unreadable: true`, domain `Unreadable sender` / `Unreadable recipients`) is added. It shows without a click, keeps the chip amber (never `all checks pass`) and suppresses the INTRO line.
 
-**INTRO line** (`.gsi-intro-tag` in the AI line slot): `introLineText(rows, openerDomain)` returns "Replies come from N other orgs (a.com, b.com). All senders verified." only when no row failed or is unreadable, every org that sent a message is fully verified, and verified senders come from 2+ orgs. `renderIntroLine(aiLine, text, aiVerdict)` shows it only while the AI verdict is `Ok` or AI is unavailable; a Caution/Reject AI result keeps the slot.
+**INTRO line** (`.gsi-intro-tag` in the AI line slot): `introLineText(rows, openerDomain)` returns "Replies come from N other orgs (a.com, b.com). All senders verified." only when no row failed or is unreadable, every message each sender sent was checked and trusted (`checks.length === sentCount`), and verified senders come from 2+ orgs. `renderIntroLine(aiLine, text, aiVerdict)` shows it only while the AI verdict is `Ok` or AI is unavailable; a Caution/Reject AI result keeps the slot.
 
 **Data flow:**
 1. **Who is on the thread:** print view (`fetchThreadParticipants()` in page-fetch.js, `view=pt`, header rows only). Complete list; the latest-20 cap does not apply.
