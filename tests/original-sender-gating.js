@@ -292,6 +292,17 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
     assert('HTML path: aiScoringSender returns the envelope', fns.aiScoringSender(env, hChecks) === env, fns.aiScoringSender(env, hChecks));
   }
 
+  console.log('15. System prompt explains original-sender claims (#86 review)');
+  {
+    const m = pageSrc.match(/const AI_SYSTEM_PROMPT = `([\s\S]*?)`;/);
+    const sys = m ? m[1] : '';
+    assert('AI_SYSTEM_PROMPT found', !!m);
+    const para = (sys.split(/\n\s*\n/).find(p => p.startsWith('ORIGINAL SENDER CLAIMS:')) || '');
+    assert('system prompt has an ORIGINAL SENDER CLAIMS paragraph', !!para, sys.slice(0, 200));
+    assert('it says Authentication applies only to the Envelope Sender', /Authentication results apply only to the Envelope Sender/.test(para), para);
+    assert('it says passing authentication never vouches for a claimed original sender', /Never treat passing authentication as vouching for a claimed original sender/.test(para), para);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 })();
