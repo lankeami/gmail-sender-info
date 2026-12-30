@@ -257,11 +257,15 @@ async function openEmail(session, { email, messageId, auth, ai, noMessageId = fa
   const sender = doc.createElement('span');
   sender.className = 'gD';
   sender.setAttribute('email', email);
-  doc.body.append(subject, sender);
+  doc.body.append(subject);
   if (!noMessageId) {
+    // As in Gmail, the sender header sits inside its message container.
     const msg = doc.createElement('div');
     msg.setAttribute('data-legacy-message-id', messageId);
+    msg.appendChild(sender);
     doc.body.appendChild(msg);
+  } else {
+    doc.body.appendChild(sender);
   }
 
   const settled = await waitFor(() => {
@@ -998,7 +1002,8 @@ async function openThread(session, {
     // jsdom has no innerText; extractEmailData reads it.
     Object.defineProperty(bodyText, 'innerText', { get() { return this.textContent; } });
     body.appendChild(bodyText);
-    doc.body.append(subject, sender, msg, body);
+    msg.append(sender, body);
+    doc.body.append(subject, msg);
     const analyzing = await waitFor(() => {
       const t = doc.querySelector('#gsi-banner .gsi-ai-line-text');
       return t && /Analyz/.test(t.textContent) ? t : false;

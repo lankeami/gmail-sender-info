@@ -192,7 +192,9 @@ async function openEmail(session, { email, messageId, auth, aiAvailable }) {
   sender.setAttribute('email', email);
   const msg = doc.createElement('div');
   msg.setAttribute('data-legacy-message-id', messageId);
-  doc.body.append(subject, sender, msg);
+  // As in Gmail, the sender header sits inside its message container.
+  msg.appendChild(sender);
+  doc.body.append(subject, msg);
 
   // Wait until auth has settled (verdict no longer Checking).
   const banner = await waitFor(() => {

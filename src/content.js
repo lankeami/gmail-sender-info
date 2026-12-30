@@ -38,15 +38,25 @@
    * The .gD[email] the banner describes: the sender of the latest expanded
    * message ([data-legacy-message-id], last in DOM order), not the first .gD
    * in the DOM, which can sit in a collapsed opener with no message id.
-   * Falls back to the first .gD[email] only when no expanded message has one.
+   * Your own messages (the signed-in account, getAccountEmail()) are skipped
+   * so a thread you replied to last describes the latest other sender; when
+   * every expanded message is yours, the latest one is used. Falls back to the
+   * first .gD[email] only when no expanded message has one.
    */
   function getBannerSenderEl() {
+    const me = getAccountEmail();
     const expanded = document.querySelectorAll('[data-legacy-message-id]');
+    let latestOwn = null;
     for (let i = expanded.length - 1; i >= 0; i--) {
       const el = expanded[i].querySelector('.gD[email]');
-      if (el) return el;
+      if (!el) continue;
+      if (me && (el.getAttribute('email') || '').toLowerCase().trim() === me) {
+        if (!latestOwn) latestOwn = el;
+        continue;
+      }
+      return el;
     }
-    return document.querySelector('.gD[email]');
+    return latestOwn || document.querySelector('.gD[email]');
   }
 
   /**
@@ -343,15 +353,29 @@
 
     // Broad fallbacks only when they cannot pick another sender's message:
     // exactly one expanded message. With several open, return null (Caution).
+    // The sole message is used only when nothing contradicts that it is the
+    // strip sender's: the matched sender sits outside it, or it holds a
+    // different sender's .gD[email] -> null (Caution).
+    const want = String(envelopeEmail || '').toLowerCase().trim();
+    const contradicts = (container) => {
+      if (senderEl && !container.contains(senderEl)) return true;
+      if (!want) return false;
+      return Array.from(container.querySelectorAll('.gD[email]'))
+        .some(g => (g.getAttribute('email') || '').toLowerCase().trim() !== want);
+    };
     const legacyEls = Array.from(document.querySelectorAll('[data-legacy-message-id]'))
       .filter(el => el.getAttribute('data-legacy-message-id'));
     if (legacyEls.length > 1) return null;
-    if (legacyEls.length === 1) return { id: legacyEls[0].getAttribute('data-legacy-message-id'), source: 'legacy' };
+    if (legacyEls.length === 1) {
+      if (contradicts(legacyEls[0])) return null;
+      return { id: legacyEls[0].getAttribute('data-legacy-message-id'), source: 'legacy' };
+    }
 
     // Strategy 2b: the only data-message-id element (several: fail closed)
     const allMsgEls = Array.from(document.querySelectorAll('[data-message-id]'))
       .filter(el => el.getAttribute('data-message-id'));
     if (allMsgEls.length > 1) return null;
+    if (allMsgEls.length === 1 && contradicts(allMsgEls[0])) return null;
     for (const el of allMsgEls) {
       const msgId = el.getAttribute('data-message-id');
       if (!msgId) continue;
@@ -2369,11 +2393,15 @@
    * Returns { displayName, senderEmail, subject, bodyText, links }.
    */
   function extractEmailData(envelopeEmail) {
-    // Scope selectors to the specific message container (conversation view safety)
-    const senderEl = (envelopeEmail && findSenderEl(envelopeEmail)) || getBannerSenderEl();
+    // Scope selectors to the specific message container (conversation view
+    // safety). With an envelope that matches no sender, return null: the AI
+    // must never analyze another sender's message.
+    const senderEl = envelopeEmail ? findSenderEl(envelopeEmail) : getBannerSenderEl();
+    if (envelopeEmail && !senderEl) return null;
     const displayName = senderEl ? senderEl.textContent.trim() : '';
 
-    const msgContainer = (senderEl && (senderEl.closest('.adn') || senderEl.closest('.gs'))) || document;
+    const container = senderEl && (senderEl.closest('.adn') || senderEl.closest('.gs'));
+    const msgContainer = container || document;
 
     // Subject line
     const subjectEl = msgContainer.querySelector('.hP') || document.querySelector('.hP');
@@ -2381,11 +2409,12 @@
 
     // Body text (truncated to ~2000 chars to fit token limits)
     // AMP emails (e.g. Google Docs sharing) may not use .a3s — fall back to .ii
-    const bodyEl = msgContainer.querySelector('.ii .a3s')
-      || document.querySelector('.ii .a3s')
-      || msgContainer.querySelector('.ii')
-      || document.querySelector('.ii');
-    const bodyText = bodyEl ? bodyEl.innerText.substring(0, 2000) : '';
+    // Once a message container is resolved, its body is the only source;
+    // document-wide fallbacks apply only when no container was found.
+    const bodyEl = container
+      ? (container.querySelector('.ii .a3s') || container.querySelector('.a3s') || container.querySelector('.ii'))
+      : (document.querySelector('.ii .a3s') || document.querySelector('.ii'));
+    const bodyText = bodyEl ? String(bodyEl.innerText || bodyEl.textContent || '').substring(0, 2000) : '';
 
     // Links in the body
     const links = [];
@@ -3406,7 +3435,7 @@
       setTimeout(() => { if (banner.isConnected) matchBodyWidth(); }, 1000);
     }
 
-    currentBannerEmail = info.fullDomain;
+    currentBannerEmail = bannerKey(envelopeEmail);
 
     // AI spam/phishing analysis (async, won't block banner render)
     const runAiFlow = async (attempt = 0) => {
@@ -3498,10 +3527,21 @@
       let emailData = extractEmailData(envelopeEmail);
 
       // Body may not be rendered yet — retry before committing to empty
-      if (emailData.isEmptyBody) {
+      if (emailData && emailData.isEmptyBody) {
         await new Promise(r => setTimeout(r, 500));
         if (!banner.isConnected) return;
         emailData = extractEmailData(envelopeEmail);
+      }
+      // The strip's sender could not be matched to a message: skip analysis
+      // (treated as unavailable) rather than analyze another sender's mail.
+      if (!emailData) {
+        geminiIcon.style.display = 'none';
+        aiLine.style.display = 'none';
+        bannerState.aiUnavailable = true;
+        bannerState.aiDone = true;
+        if (typeof bannerState.onVerdict === 'function') bannerState.onVerdict();
+        syncIntroLine();
+        return;
       }
 
       const msgResult = getMessageId(envelopeEmail);
@@ -3976,17 +4016,27 @@
     })();
   }
 
+  /**
+   * Banner refresh key: the full sender address plus the resolved message id,
+   * so expanding a different message (same domain or not) rebuilds the banner
+   * instead of leaving another message's verdict on screen.
+   */
+  function bannerKey(email) {
+    const msg = getMessageId(email);
+    return `${String(email || '').toLowerCase().trim()}|${msg ? msg.id : ''}`;
+  }
+
   async function processEmailView() {
     const email = getEmailFromView();
     if (!email) return;
 
-    const domain = email.split('@')[1];
     // If Gmail keyboard navigation destroyed the banner DOM, reset tracking
     if (currentBannerEmail && !document.getElementById('gsi-banner')) {
       currentBannerEmail = null;
     }
-    // Don't re-insert if already showing for this domain
-    if (currentBannerEmail === domain) return;
+    // Don't re-insert if already showing for this sender and message
+    const key = bannerKey(email);
+    if (currentBannerEmail === key) return;
 
     const info = await requestSenderInfo(email);
     if (!info) return;

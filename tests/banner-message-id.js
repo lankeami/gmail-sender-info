@@ -57,17 +57,19 @@ function assert(name, cond, detail) {
 // jsdom has no CSS.escape; a minimal stand-in is enough for email addresses.
 const CSSStub = { escape: (s) => String(s).replace(/["\\]/g, '\\$&') };
 
-const fnSource = ['findSenderEl', 'getBannerSenderEl', 'getEmailFromView', 'getMessageId']
+const fnSource = ['getAccountEmail', 'findSenderEl', 'getBannerSenderEl', 'getEmailFromView', 'getMessageId', 'extractEmailData', 'bannerKey']
   .map(n => extractFunction(src, n)).join('\n');
 
-function load(html, hash = '') {
-  const { window } = new JSDOM(`<!doctype html><html><body>${html}</body></html>`, {
+function load(html, hash = '', title = '') {
+  const { window } = new JSDOM(`<!doctype html><html><head><title>${title}</title></head><body>${html}</body></html>`, {
     url: `https://mail.google.com/mail/u/0/${hash}`,
   });
-  const factory = new Function('document', 'window', 'CSS', `${fnSource}\nreturn { getMessageId, getEmailFromView };`);
+  const factory = new Function('document', 'window', 'CSS', `${fnSource}\nreturn { getMessageId, getEmailFromView, extractEmailData, bannerKey };`);
   const fns = factory(window.document, window, CSSStub);
   const getMessageId = (...a) => fns.getMessageId(...a);
   getMessageId.getEmailFromView = fns.getEmailFromView;
+  getMessageId.extractEmailData = fns.extractEmailData;
+  getMessageId.bannerKey = fns.bannerKey;
   return getMessageId;
 }
 
@@ -207,6 +209,53 @@ console.log('getMessageId — own sent mail first, rendered without an email att
 {
   const r = load('<div>nothing here</div>', '#inbox')(EXT);
   assert('null when nothing resolves', r === null, r);
+}
+
+console.log('getMessageId — single-message fallback refuses a contradicted message');
+{
+  // Matched sender sits outside the only expanded message
+  const outside = load(`<span class="gD" email="${EXT}">Alice</span>
+    <div class="adn" data-legacy-message-id="18c00000000000e1"><span class="gD" email="bob@other.example">Bob</span></div>`);
+  assert('sender outside the sole message → null', outside(EXT) === null, outside(EXT));
+  // Sole message holds a different sender and no matching sender exists
+  const other = load(`<div class="adn" data-legacy-message-id="18c00000000000e2"><span class="gD" email="bob@other.example">Bob</span></div>`);
+  assert('sole message belongs to another sender → null', other(EXT) === null, other(EXT));
+  // Sole data-message-id element with another sender
+  const dm = load(`<div class="adn" data-message-id="#msg-f:1785000000000000077"><span class="gD" email="bob@other.example">Bob</span></div>`);
+  assert('sole data-message-id of another sender → null', dm(EXT) === null, dm(EXT));
+}
+
+console.log('getEmailFromView — your own reply is the latest expanded message');
+{
+  const TITLE = 'NDA - me@mycorp.example - Mycorp Mail';
+  const ownLatest = message({ legacy: '18c0000000000009', decimal: '1785000000000000009', email: ME, name: 'Me' });
+  const g = load(thread(EXT_LATEST, ownLatest), '', TITLE);
+  assert('strip sender skips your own latest reply and shows the latest other sender', g.getEmailFromView() === EXT, g.getEmailFromView());
+  const r = g(g.getEmailFromView());
+  assert('verdict comes from that other sender\'s message', r && r.id === '18c0000000000003', r);
+  const onlyMine = load(thread(OWN_FIRST), '', TITLE);
+  assert('a thread with only your messages still shows you', onlyMine.getEmailFromView() === ME, onlyMine.getEmailFromView());
+  const unknown = load(thread(EXT_LATEST, ownLatest));
+  assert('unknown account (no title/aria-label): latest expanded sender', unknown.getEmailFromView() === ME, unknown.getEmailFromView());
+}
+
+console.log('extractEmailData — never analyzes another sender\'s message');
+{
+  const g = load(thread(OWN_FIRST, EXT_LATEST));
+  assert('unknown envelope sender → null (AI analysis skipped)', g.extractEmailData('nobody@unknown.example') === null);
+  const d = g.extractEmailData(EXT);
+  assert('known sender: body comes from that sender\'s message', d && /Body from Alice/.test(d.bodyText) && !/Body from Me/.test(d.bodyText), d && d.bodyText);
+  const noBody = load(thread(OWN_FIRST, message({ legacy: '18c00000000000f1', decimal: '1785000000000000071', email: EXT, name: 'Alice' }).replace(/<div class="a3s ii">[^<]*<\/div>/, '')));
+  const nd = noBody.extractEmailData(EXT);
+  assert('resolved message without a body never borrows another message\'s body', nd && !/Body from Me/.test(nd.bodyText), nd && nd.bodyText);
+}
+
+console.log('bannerKey — refresh key is the full sender plus the resolved message id');
+{
+  const g = load(thread(OWN_FIRST, EXT_LATEST));
+  assert('key includes address and message id', g.bannerKey(EXT) === `${EXT}|18c0000000000003`, g.bannerKey(EXT));
+  const g2 = load(thread(OWN_FIRST, MIDDLE, EXT_LATEST));
+  assert('same domain, different message → different key', g2.bannerKey('bob@other.example') !== g2.bannerKey(EXT));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
