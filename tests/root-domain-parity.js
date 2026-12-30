@@ -45,6 +45,16 @@ const cases = {
   'a.b.example.com': 'example.com',
   'example.io': 'example.io',
   'sub.example.ai': 'example.ai',
+  // Edge and negative cases: a change to GENERIC_SLDS or the 2-letter rule must be deliberate.
+  'com.my': 'com.my',                 // bare two-label input is returned as is
+  'mail.co.com': 'co.com',            // generic label under a non-2-letter TLD is a normal root
+  'x.go.com': 'go.com',
+  'www.example.org.uk': 'example.org.uk',
+  // Accepted trade-off: a domain registered directly at a generic label under a
+  // 2-letter ccTLD (co.de is not a public suffix) is treated as a suffix, so
+  // mail.co.de is its own root. Fail-safe: two orgs never share a root.
+  'mail.co.de': 'mail.co.de',
+  'a.mail.co.de': 'mail.co.de',
 };
 for (const [domain, expected] of Object.entries(cases)) {
   const c = contentRoot(domain);
