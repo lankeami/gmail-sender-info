@@ -398,9 +398,7 @@
    * Sources: every expanded [data-legacy-message-id] (the latest message is
    * the last in DOM order) and the thread's first message
    * (h2.hP[data-legacy-thread-id]). Never expands collapsed messages.
-   * Returns { ids, olderCount }: ids newest first, deduped, at most
-   * THREAD_MESSAGE_CAP;
-   * olderCount is the number of unique IDs dropped by the cap.
+   * Returns { ids }: newest first, deduped, at most THREAD_MESSAGE_CAP.
    */
   function getThreadMessageIds(root = document) {
     const seen = new Set();
@@ -416,7 +414,7 @@
     for (let i = expanded.length - 1; i >= 0; i--) add(expanded[i]);
     const subject = root.querySelector('h2.hP[data-legacy-thread-id]');
     if (subject) add(subject.getAttribute('data-legacy-thread-id'));
-    return { ids: ordered.slice(0, THREAD_MESSAGE_CAP), olderCount: Math.max(0, ordered.length - THREAD_MESSAGE_CAP) };
+    return { ids: ordered.slice(0, THREAD_MESSAGE_CAP) };
   }
 
   /**
@@ -1208,10 +1206,11 @@
    * Merge the print-view participant list with raw-header (view=om) auth.
    * printView:   [{ from: { name, email }, to: [...], cc: [...], date }]
    * rawMessages: [{ id, fromEmail, date, authResults }]; only the latest
-   *              THREAD_MESSAGE_CAP by date are used, the rest are counted in `olderCount`.
+   *              THREAD_MESSAGE_CAP by date are used; messages left unchecked
+   *              show per row as "k of n checked" (classifyOrg).
    * A raw message counts toward a sender's `checks` only when it matches one of
    * that sender's print-view messages by address and Date to the minute.
-   * Returns { senders, recipients, uniqueCount, olderCount }.
+   * Returns { senders, recipients, uniqueCount, unparsedCount, ambiguousCount }.
    */
   function buildThreadParticipants({ printView = [], rawMessages = [], userEmail = '' } = {}) {
     const me = String(userEmail || '').trim().toLowerCase();
@@ -1301,7 +1300,6 @@
       senders: [...senders.values()],
       recipients: [...recipients.values()],
       uniqueCount: senders.size + recipients.size,
-      olderCount: Math.max(0, rawMessages.length - THREAD_MESSAGE_CAP),
       unparsedCount,
       ambiguousCount,
     };

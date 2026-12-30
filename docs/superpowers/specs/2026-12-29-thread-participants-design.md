@@ -24,7 +24,7 @@ The banner verifies one person: the sender of the first message in the thread. E
 |----------|--------|
 | Domain age (RDAP) | **Dropped.** Avoids a new host permission and a new third party |
 | "New to you" history | **Dropped from v1.** Needs a local history Gmail doesn't provide |
-| Long threads | **Check the latest 20 messages.** Older ones are listed as "N older messages not checked" |
+| Long threads | **Check the latest 20 messages.** Unchecked messages show on their org's row as "k of n checked" (the row stays `sender-unchecked`); there is no separate older-message count |
 | Mailbox existence (SMTP probing) | **Not done.** It's unreliable and looks like spam |
 | New permissions | **None.** MX lookups use the existing `https://dns.google/*` permission |
 
@@ -76,7 +76,7 @@ banner insert
   └─ createSecuritySection()            (not gated on AI)
        ├─ existing: auth for the open message
        └─ new: checkThreadParticipants()
-            ├─ getThreadMessageIds()           → latest 20 ids, plus count of older ones
+            ├─ getThreadMessageIds()           → latest 20 ids
             ├─ fetchEmailHeaders(id) ×N        → concurrency 3, deduped, 10s timeout each
             ├─ per message: From/To/Cc/Delivered-To + resolveAuthResults()
             ├─ buildThreadParticipants()       → senders + To/CC-only
@@ -190,7 +190,7 @@ A `failed`, `unverified-sender` or `flagged` row counts as a warning. It calls `
 | File | Covers |
 |------|--------|
 | `tests/address-list.js` | Quoted names with commas, encoded words, group syntax, bare addresses, duplicates |
-| `tests/thread-participants.js` | Sender vs To/CC-only split, you labeled "You", latest-20 cap and older count, grouping by root domain, row states |
+| `tests/thread-participants.js` | Sender vs To/CC-only split, you labeled "You", latest-20 cap, grouping by root domain, row states |
 | `tests/lookalike.js` | Hyphen, TLD swap, edit distance, punycode skeleton, exact match not flagged, short labels |
 | `tests/display-name-mismatch.js` | Address in name, domain in name, plain names untouched |
 | `tests/check-domain-mx.js` | MX / null MX / NXDOMAIN / A fallback / error → null |
