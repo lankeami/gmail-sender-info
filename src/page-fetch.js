@@ -62,27 +62,35 @@ function extractRawHeaderBlock(html) {
 
 /**
  * Split a rendered address list ("Name" <a@b.c>, d@e.f) into {name, email}.
- * Commas inside quotes or angle brackets do not split. Emails are lowercased;
- * tokens without a valid address are dropped.
+ * A comma ends a token only once the token so far is a complete address: it
+ * ends with `>` or is a bare address. So commas inside display names (quoted
+ * or not, balanced quotes or not) never split. The address is the LAST
+ * `<...>` in a token and must end the token; everything before it is the
+ * display name, so a name like `Patrick <ceo@victim.com>` cannot stand in for
+ * the real address. Emails are lowercased; tokens without a valid address are
+ * dropped.
  */
 function parsePrintViewAddresses(text) {
   const out = [];
   if (typeof text !== 'string') return out;
+  const EMAIL_RE = /^[^\s@<>()",;:\\]+@[^\s@<>()",;:\\]+$/;
   const tokens = [];
   let buf = '';
-  let inQuote = false;
   let inAngle = false;
   for (const ch of text) {
-    if (ch === '"' && !inAngle) inQuote = !inQuote;
-    else if (ch === '<' && !inQuote) inAngle = true;
-    else if (ch === '>' && !inQuote) inAngle = false;
-    if ((ch === ',' || ch === ';') && !inQuote && !inAngle) { tokens.push(buf); buf = ''; continue; }
+    if (ch === '<') inAngle = true;
+    else if (ch === '>') inAngle = false;
+    if ((ch === ',' || ch === ';') && !inAngle) {
+      const t = buf.trim();
+      if (t.endsWith('>') || EMAIL_RE.test(t)) { tokens.push(buf); buf = ''; continue; }
+    }
     buf += ch;
   }
   tokens.push(buf);
-  const EMAIL_RE = /^[^\s@<>()",;:\\]+@[^\s@<>()",;:\\]+$/;
-  for (const token of tokens) {
-    const angle = token.match(/<([^<>]*)>/);
+  for (const raw of tokens) {
+    const token = raw.trim();
+    if (!token) continue;
+    const angle = token.match(/<([^<>]*)>$/);
     const email = (angle ? angle[1] : token).trim().toLowerCase();
     if (!EMAIL_RE.test(email)) continue;
     const name = angle
@@ -91,6 +99,30 @@ function parsePrintViewAddresses(text) {
     out.push({ name, email });
   }
   return out;
+}
+
+/**
+ * Sender {name, email} from a print-view sender cell. With a `<b>` the name is
+ * the `<b>` text and the address is parsed only from the cell with every `<b>`
+ * removed, which must hold exactly one `<address>`. Without a `<b>` the address
+ * is the `<address>` anchored at the end of the cell. Returns null otherwise.
+ */
+function parsePrintViewSender(cell) {
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const EMAIL_RE = /^[^\s@<>()",;:\\]+@[^\s@<>()",;:\\]+$/;
+  const bold = cell.querySelector('b');
+  if (bold) {
+    const copy = cell.cloneNode(true);
+    copy.querySelectorAll('b').forEach(b => b.remove());
+    const m = clean(copy.textContent).match(/^<([^<>\s]+)>$/);
+    if (!m || !EMAIL_RE.test(m[1])) return null;
+    return { name: clean(bold.textContent), email: m[1].toLowerCase() };
+  }
+  const text = clean(cell.textContent);
+  const m = text.match(/<([^<>\s]+)>$/);
+  if (!m || !EMAIL_RE.test(m[1])) return null;
+  const name = text.slice(0, m.index).trim().replace(/^"(.*)"$/, '$1').trim();
+  return { name, email: m[1].toLowerCase() };
 }
 
 /**
@@ -119,10 +151,8 @@ function parsePrintViewParticipants(html) {
     const cells = Array.from(senderRow.cells);
     if (!cells.length || senderRow.querySelector('table')) continue;
     const senderCell = cells[0];
-    const parsed = parsePrintViewAddresses(clean(senderCell.textContent))[0];
-    if (!parsed) continue;
-    const bold = senderCell.querySelector('b');
-    const from = { name: bold ? clean(bold.textContent) : parsed.name, email: parsed.email };
+    const from = parsePrintViewSender(senderCell);
+    if (!from) continue;
     const date = cells.length > 1 ? clean(cells[cells.length - 1].textContent) : '';
 
     const to = [];

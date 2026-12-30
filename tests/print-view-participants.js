@@ -196,6 +196,41 @@ if (parse) {
       ['alice@acme.com', 'bob@globex.com', 'carol@initech.com', 'jane@acme.com']),
     [...new Set(found)].sort());
 
+  // Display names that contain address syntax must not replace the real address
+  const SPOOF = printViewPage([
+    {
+      fromName: 'Patrick &lt;ceo@victim.com&gt;',
+      fromEmail: 'attacker@evil.com',
+      date: 'Tue, Dec 29, 2026 at 9:00 AM',
+      to: 'Patrick &lt;ceo@victim.com&gt; &lt;to-real@evil.com&gt;',
+      cc: 'Pat" &lt;cfo@victim.com&gt; &lt;cc-real@evil.com&gt;, "victim@x.com, x" &lt;cc2@evil.com&gt;',
+      body: 'hi',
+    },
+  ]);
+  const [s1] = Array.from(parse(SPOOF) || []);
+  assert('sender: address in <b> display name ignored, real address used',
+    s1 && s1.from && s1.from.email === 'attacker@evil.com', s1 && s1.from);
+  assert('sender: display name kept as shown', s1 && s1.from && s1.from.name === 'Patrick <ceo@victim.com>', s1 && s1.from);
+  assert('To: last <...> in a token is the address',
+    s1 && JSON.stringify(emails(s1.to)) === JSON.stringify(['to-real@evil.com']), s1 && s1.to);
+  assert('Cc: unbalanced quote and comma-in-quoted-name do not inject victim addresses',
+    s1 && JSON.stringify(emails(s1.cc)) === JSON.stringify(['cc-real@evil.com', 'cc2@evil.com']), s1 && s1.cc);
+  const spoofLeak = allEmails(s1 ? [s1] : []).filter(e => /victim/.test(e));
+  assert('no victim address from a display name reaches participants', spoofLeak.length === 0, spoofLeak);
+
+  // Sender cell without <b>: only an address anchored at the end of the cell counts
+  const noBold = '<html><body><table class="message"><tr>'
+    + '<td><font size=-1>Patrick &lt;ceo@victim.com&gt; &lt;attacker@evil.com&gt;</font></td>'
+    + '<td align=right>Tue, Dec 29, 2026</td></tr></table></body></html>';
+  const [nb] = Array.from(parse(noBold) || []);
+  assert('sender without <b>: trailing address used', nb && nb.from && nb.from.email === 'attacker@evil.com', nb && nb.from);
+
+  // Sender cell whose non-name part holds two addresses is skipped
+  const twoAddr = '<html><body><table class="message"><tr>'
+    + '<td><font size=-1><b>X</b> &lt;a@evil.com&gt; &lt;b@evil.com&gt;</font></td>'
+    + '<td align=right>Tue, Dec 29, 2026</td></tr></table></body></html>';
+  assert('sender with two addresses outside <b> is skipped', Array.from(parse(twoAddr) || []).length === 0);
+
   // Degenerate input
   const empty = Array.from(parse('<html><body><p>No messages</p></body></html>') || []);
   assert('page with no table.message yields []', empty.length === 0, empty);
