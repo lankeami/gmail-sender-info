@@ -1342,11 +1342,6 @@
   }
 
   /**
-   * Warning row for print-view messages whose sender could not be read, or
-   * whose To/Cc list was ambiguous (fail closed); null when all parsed. It counts as a problem
-   * row: the chip turns amber and the INTRO line is suppressed.
-   */
-  /**
    * Neutral row when Gmail's To/Cc labels were not recognized (localized UI),
    * or null. State `recipients-unchecked` is not a review warning and not in
    * renderPeople's problem set; it counts as "not checked" on the chip.
@@ -1364,6 +1359,11 @@
     };
   }
 
+  /**
+   * Warning row for print-view messages whose sender could not be read, or
+   * whose To/Cc list was ambiguous (fail closed); null when all parsed. It counts as a problem
+   * row: the chip turns amber and the INTRO line is suppressed.
+   */
   function unreadableSenderRow(participants) {
     const n = (participants && participants.unparsedCount) || 0;
     const a = (participants && participants.ambiguousCount) || 0;
@@ -1667,6 +1667,10 @@
       // Only you sent from this domain (your own org, or your consumer
       // provider's row): every message is covered and trusted.
       if (!others.length) return true;
+      // Deliberate guard: `covered` already implies this for every sender
+      // with sentCount >= 1 (all print-view senders today). It keeps a row
+      // whose sentCount is missing or 0 from counting as verified with no
+      // authentication result at all.
       return others.every(s => (s.checks || []).length > 0);
     };
     if (senderOrgs.length < 2 || !senderOrgs.every(allVerified)) return null;
