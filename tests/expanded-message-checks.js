@@ -168,6 +168,20 @@ const newState = () => ({ threadId: null, results: new Map(), pending: new Set()
     assert('at most 20 fetched (latest 20)', c.length === 20 && !c.includes('m1') && !c.includes('first'), c);
   }
 
+  // A failed fetch is not cached: the next scan retries it.
+  {
+    const s = newState();
+    let attempt = 0;
+    const flaky = async (id) => { attempt++; return attempt === 1 ? { error: 'timeout' } : { headers: id }; };
+    const d = new JSDOM('<div data-legacy-message-id="r1"></div>').window.document;
+    await checkExpandedMessages(s, d, flaky);
+    assert('failed fetch is not stored', !s.results.has('r1') && s.pending.size === 0, [...s.results.keys()]);
+    const retry = checkExpandedMessages(s, d, flaky);
+    assert('failed fetch is retried on the next scan', retry !== null);
+    await retry;
+    assert('retried fetch stored once it succeeds', s.results.has('r1') && attempt === 2, attempt);
+  }
+
   // A throwing onChecked never breaks the check.
   {
     const s = newState();

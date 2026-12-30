@@ -582,7 +582,8 @@ async function openThread(session, { messages, to, cc, ai, noMail, participantsE
     });
     await waitFor(() => chipOf(errored) && chipOf(errored).style.display === 'none', 2000);
     check('print-view error: chip is hidden', !!chipOf(errored) && chipOf(errored).style.display === 'none');
-    check('print-view error: no people rows', errored.rowStates.length === 0);
+    check('print-view error: no people rows (re-queried after the chip settles)',
+      !!errored.banner && errored.banner.querySelectorAll('.gsi-people-row').length === 0);
     check('print-view error: review prompt is unaffected', errored.prompt === true);
 
     const noPerm = await openThread(boot(eligibleStore()), {
@@ -652,13 +653,29 @@ async function openThread(session, { messages, to, cc, ai, noMail, participantsE
     const thread = sent.thread || {};
     const verified = (thread.verifiedSenders || []).map((v) => v.domain);
     check('AI request has a thread field', !!sent.thread);
-    check('verifiedSenders lists the verified reply org', verified.indexOf('beta.test') !== -1);
+    const openDomain = String(sent.senderEmail || '').split('@').pop();
+    const otherDomain = openDomain === 'beta.test' ? 'alpha.test' : 'beta.test';
+    check('verifiedSenders never lists the open message\'s own sender domain', verified.indexOf(openDomain) === -1, { openDomain, verified });
+    check('verifiedSenders lists the other verified org', verified.indexOf(otherDomain) !== -1, { otherDomain, verified });
     check('verifiedSenders entries carry a sent count',
       (thread.verifiedSenders || []).every((v) => Number.isFinite(v.count) && v.count >= 1));
     const flagged = (thread.flagged || []).find((f) => f.domain === 'nomail.test');
-    check('flagged lists the no-MX CC domain with its reason', !!flagged && /doesn't accept mail/.test(flagged.reason));
+    check('flagged lists the no-MX CC domain with a structured noMail flag', !!flagged && flagged.noMail === true && !('reason' in flagged), flagged);
     check('your own org is neither verified nor flagged',
       verified.indexOf('mine.test') === -1 && !(thread.flagged || []).some((f) => f.domain === 'mine.test'));
+  }
+
+  console.log('single-message thread: no verified-senders context');
+  {
+    const solo = {
+      id: 'c3c3c3', email: 'ceo@paypa1-secure.test', name: 'PayPal Security',
+      date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR,
+    };
+    const session = boot(eligibleStore());
+    await openThread(session, { messages: [solo], to: [{ name: 'Me', email: 'me@mine.test' }], ai: 'Ok' });
+    const sent = session.scripted.analyzed[session.scripted.analyzed.length - 1] || {};
+    const verified = ((sent.thread || {}).verifiedSenders || []);
+    check('a single DMARC-passing message is never its own verified sender', verified.length === 0, sent.thread);
   }
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');

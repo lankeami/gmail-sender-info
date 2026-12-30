@@ -465,7 +465,9 @@
     return fetchThreadMessageHeaders(fresh, fetcher).then((entries) => {
       for (const { id, result } of entries) {
         pending.delete(id);
-        results.set(id, result);
+        // Only successful fetches are kept; a failed one is retried on the
+        // next scan (for example when the user expands that message).
+        if (result && !result.error) results.set(id, result);
       }
       // Thread changed mid-fetch: these results belong to the old thread.
       if (state.results !== results) return entries;
@@ -1354,14 +1356,27 @@
    * sent), flagged rows → flagged [{ domain, reason }] (facts joined).
    * Returns null when neither list has entries.
    */
-  function buildAiThreadContext(rows) {
+  function buildAiThreadContext(rows, ownSenderDomains = []) {
     if (!Array.isArray(rows)) return null;
-    const verifiedSenders = rows
-      .filter(r => r && r.state === 'verified' && r.domain)
+    // Only OTHER orgs count as verified thread senders: the open message's own
+    // sender domain is never listed (a single DMARC-passing phish must not
+    // exempt itself), and the list is sent only when 2+ orgs sent messages.
+    const own = new Set((ownSenderDomains || []).filter(Boolean).map(d => String(d).toLowerCase()));
+    const senderOrgs = rows.filter(r => r && !r.unreadable && (r.senders || []).length > 0);
+    const verifiedSenders = senderOrgs.length < 2 ? [] : rows
+      .filter(r => r && r.state === 'verified' && r.domain && !own.has(r.domain))
       .map(r => ({ domain: r.domain, count: (r.senders || []).reduce((n, x) => n + (x.sentCount || 0), 0) || 1 }));
     const flagged = rows
       .filter(r => r && r.state === 'flagged' && r.domain)
-      .map(r => ({ domain: r.domain, reason: (r.facts || []).join(', ') }));
+      .map(r => {
+        const c = r.checks || {};
+        return {
+          domain: r.domain,
+          lookalikeOf: c.lookalikeOf || null,
+          noMail: c.acceptsMail === false,
+          nameMismatch: Array.isArray(c.nameMismatches) && c.nameMismatches.length > 0,
+        };
+      });
     return verifiedSenders.length || flagged.length ? { verifiedSenders, flagged } : null;
   }
 
@@ -1751,7 +1766,9 @@
         };
       }));
 
-      const rows = orgs.map(org => ({ ...org, ...classifyOrg(org, checksByDomain[org.domain]) }));
+      const rows = orgs.map(org => ({
+        ...org, ...classifyOrg(org, checksByDomain[org.domain]), checks: checksByDomain[org.domain] || null,
+      }));
       const unreadable = unreadableSenderRow(participants);
       if (unreadable) rows.push(unreadable);
       const opener = printView[0] && printView[0].from && printView[0].from.email;
@@ -3203,7 +3220,10 @@
         await Promise.race([bannerState.peopleSettled, new Promise(r => setTimeout(r, 12000))]);
         if (!banner.isConnected) return;
       }
-      const threadContext = buildAiThreadContext(bannerState.peopleRows);
+      const ownSenderDomains = [emailData.senderEmail, envelopeEmail]
+        .filter(e => typeof e === 'string' && e.includes('@'))
+        .map(e => getRootDomain(e.split('@').pop().toLowerCase()));
+      const threadContext = buildAiThreadContext(bannerState.peopleRows, ownSenderDomains);
       if (threadContext) emailData.thread = threadContext;
 
       function applyAiResult(result) {
