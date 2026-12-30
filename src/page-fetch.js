@@ -556,7 +556,7 @@ function buildAiUserPrompt(data) {
     `Display Name: ${untrusted(data.displayName, 200) || '(none)'}`,
     `Subject: ${untrusted(data.subject, 500) || '(none)'}`,
   ];
-  if (!data.isEmptyBody && data.bodyText) {
+  if (!data.isEmptyBody && !data.bodyUnavailable && data.bodyText) {
     lines.push(`Body (excerpt):\n| ${untrusted(data.bodyText, 2000)}`);
   }
   if (data.links && data.links.length > 0) {
@@ -573,7 +573,9 @@ function buildAiUserPrompt(data) {
   if (data.recipientStatus === 'bcc') {
     lines.push('Recipient: BCC (not in To or Cc fields)');
   }
-  if (data.isEmptyBody) {
+  if (data.bodyUnavailable) {
+    lines.push('Body: not available (not read by the extension; do not treat as empty)');
+  } else if (data.isEmptyBody) {
     lines.push('Body: (empty)');
   }
   if (data.replyToMismatch) {
