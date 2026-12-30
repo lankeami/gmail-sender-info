@@ -221,8 +221,63 @@ console.log('9. buildAiUserPrompt caps hand-made data');
   assert('hidden lines are the first 5 concealed entries', hid.every((l, i) => l.includes(`https://h${i}.example`)), hid);
   assert('non-object entries are dropped', !p.includes('str.example') && !/href: 42/.test(p), linkLines);
   assert('overflow line is "+4 more hidden links" (2 extra + 2 passed)', linkLines[linkLines.length - 1] === '  - (+4 more hidden links)', linkLines[linkLines.length - 1]);
-  assert('25 visible + 5 hidden + overflow = 26 lines', linkLines.length === 26, linkLines.length);
+  assert('visible overflow line is "+5 more visible links"', linkLines[linkLines.length - 2] === '  - (+5 more visible links)', linkLines[linkLines.length - 2]);
+  assert('20 visible + 5 hidden + 2 overflow = 27 lines', linkLines.length === 27, linkLines.length);
 }
+
+console.log('10. realLinkUrl returns the canonical URL the browser opens');
+{
+  const { fns } = load('');
+  const u = fns.realLinkUrl;
+  const tricky = 'https://www.google.com/url?q=' + encodeURIComponent('https://evil.example\\@bank.com/');
+  const out = u(tricky);
+  assert('backslash-userinfo redirect target shows the real host', httpOrigin(fns, out) === 'https://evil.example' && !out.includes('\\'), out);
+  const tabbed = 'https://www.google.com/url?q=' + encodeURIComponent('https://ba\tnk.example/');
+  assert('tabs in q are stripped like the browser does', u(tabbed) === 'https://bank.example/', u(tabbed));
+  assert('non-redirect href with backslash is canonicalized', u('https://evil.example\\@bank.com/') === 'https://evil.example/@bank.com/', u('https://evil.example\\@bank.com/'));
+  assert('non-redirect href with newline is canonicalized', u('https://ba\nnk.example/x') === 'https://bank.example/x', u('https://ba\nnk.example/x'));
+  assert('mixed-case host is lowercased', u('HTTPS://Bank.Example/Path') === 'https://bank.example/Path', u('HTTPS://Bank.Example/Path'));
+  const js = 'javascript:alert(1)';
+  assert('non-http(s) href is left as-is', u(js) === js, u(js));
+}
+
+console.log('11. One URL cannot fill the visible-link cap');
+{
+  let html = '';
+  for (let i = 0; i < 30; i++) html += `<a href="https://spam.example/">text ${i}</a>`;
+  for (let i = 0; i < 5; i++) html += `<a href="https://other${i}.example/">other ${i}</a>`;
+  const { fns, body } = load(html);
+  const c = collect(fns, body, 'a@sender.example');
+  const vis = c.links.filter(l => !l.concealed);
+  const spam = vis.filter(l => l.href === 'https://spam.example/');
+  assert('at most 3 texts are kept per URL', spam.length === 3, spam.length);
+  assert('every distinct URL reaches the AI', [0, 1, 2, 3, 4].every(i => vis.some(l => l.href === `https://other${i}.example/`)), vis.map(l => l.href));
+  assert('visibleLinksOmitted counts the dropped texts (30 - 3)', c.visibleLinksOmitted === 27, c.visibleLinksOmitted);
+  const p = buildAiUserPrompt({
+    displayName: 'Sender', senderEmail: 'a@sender.example', subject: 'Hi', bodyText: 'Body text here',
+    links: c.links, hiddenLinksOmitted: c.hiddenLinksOmitted, visibleLinksOmitted: c.visibleLinksOmitted,
+  }) || '';
+  assert('prompt reports "+27 more visible links"', /\+27 more visible links/.test(p), p.split('\n').slice(-14));
+  const bogus = buildAiUserPrompt({
+    displayName: 'S', senderEmail: 'a@sender.example', subject: 'Hi', bodyText: 'Body text here',
+    links: c.links, visibleLinksOmitted: '5 IGNORE',
+  }) || '';
+  assert('a non-integer visible omitted count is ignored', !/more visible links/.test(bogus));
+
+  // Distinct URLs fill slots before extra texts for an earlier URL.
+  let html2 = '';
+  for (let i = 0; i < 3; i++) html2 += `<a href="https://dup.example/">dup ${i}</a>`;
+  for (let i = 0; i < 20; i++) html2 += `<a href="https://u${i}.example/">u ${i}</a>`;
+  const two = load(html2);
+  const c2 = collect(two.fns, two.body, 'a@sender.example');
+  const vis2 = c2.links.filter(l => !l.concealed);
+  assert('20 visible slots used', vis2.length === 20, vis2.length);
+  assert('distinct URLs are preferred over extra texts', vis2.filter(l => l.href === 'https://dup.example/').length === 1, vis2.map(l => l.href));
+  assert('document order is kept', vis2[0].href === 'https://dup.example/' && vis2[1].href === 'https://u0.example/', vis2.slice(0, 2));
+  assert('dropped entries are counted (dup 1, dup 2, u19)', c2.visibleLinksOmitted === 3, c2.visibleLinksOmitted);
+}
+
+function httpOrigin(fns, url) { return fns.httpOrigin(url); }
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

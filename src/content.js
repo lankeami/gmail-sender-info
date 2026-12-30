@@ -2459,8 +2459,12 @@
    * Gmail rewrites links through https://www.google.com/url?q= — return the
    * actual URL. The href is sender-controlled, so only https google.com /
    * www.google.com unwrap (a lookalike such as evilgoogle.com, or plain http,
-   * is returned as-is), and only when q= parses as an http(s) URL
+   * is not unwrapped), and only when q= parses as an http(s) URL
    * (javascript:, data: or free text in q= is never shown as the destination).
+   * Any http(s) result is returned in its WHATWG-serialized form (`.href`),
+   * so the AI sees the host the browser actually opens: tabs/newlines are
+   * stripped and `\` reads as `/` (e.g. `https://evil.example\@bank.com`
+   * becomes `https://evil.example/@bank.com`). Other schemes are left as-is.
    */
   function realLinkUrl(href) {
     try {
@@ -2468,8 +2472,9 @@
       if (parsed.protocol === 'https:' && /^(www\.)?google\.com$/i.test(parsed.hostname) && parsed.pathname === '/url') {
         const q = parsed.searchParams.get('q');
         const target = q ? new URL(q) : null;
-        if (target && (target.protocol === 'http:' || target.protocol === 'https:')) return q;
+        if (target && (target.protocol === 'http:' || target.protocol === 'https:')) return target.href;
       }
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.href;
     } catch { /* invalid URL, use as-is */ }
     return href;
   }
@@ -2538,13 +2543,15 @@
 
   /**
    * Links in a rendered email body, for the AI. Returns
-   * { links, hiddenLinksOmitted }.
+   * { links, hiddenLinksOmitted, visibleLinksOmitted }.
    *
    * Visible links (text a reader can see, or a rendered image) fill up to 20
    * slots first, deduped on (real URL, shown text) so differing anchor texts
-   * for one destination all reach the AI. Their text is built from rendered
-   * text nodes only; a visible link that also contains concealed text gets
-   * hiddenText: true.
+   * for one destination reach the AI. Each distinct URL gets a slot before
+   * any URL gets a second text, and one URL keeps at most 3 texts;
+   * visibleLinksOmitted counts the visible entries left out. Their text is
+   * built from rendered text nodes only; a visible link that also contains
+   * concealed text gets hiddenText: true.
    *
    * Concealed ones (laid out but transparent / visibility:hidden / tiny-font
    * text) get a separate cap of 5 and are sent as their http(s) origin only,
@@ -2562,6 +2569,7 @@
     // constants cannot be shared): keep the two in sync.
     const MAX_VISIBLE_LINKS = 20;
     const MAX_CONCEALED_LINKS = 5;
+    const MAX_TEXTS_PER_URL = 3;
     const isVisible = (a) => textNodesOf(a).some(n => isTextShown(n.parentElement, cache))
       || Array.from(a.querySelectorAll('img, svg, picture, video, canvas')).some(m => isRendered(m));
     const isLaidOut = (a) => hasLayoutBox(a) || Array.from(a.querySelectorAll('*')).some(hasLayoutBox);
@@ -2569,13 +2577,11 @@
       const href = a.getAttribute('href');
       return href && !href.startsWith('mailto:') && isLaidOut(a);
     });
-    const shown = [];
+    const candidates = [];
     const seenShown = new Map();
-    const shownOrigins = new Set();
     const concealedAnchors = [];
     for (const a of anchors) {
       if (!isVisible(a)) { concealedAnchors.push(a); continue; }
-      if (shown.length >= MAX_VISIBLE_LINKS) continue;
       const url = realLinkUrl(a.getAttribute('href'));
       const text = shownTextOf(a, cache).trim().substring(0, 100);
       const key = url + '\n' + text;
@@ -2587,13 +2593,30 @@
         if (hiddenText) seen.hiddenText = true;
         continue;
       }
-      const origin = httpOrigin(url);
-      if (origin) shownOrigins.add(origin);
       const link = { href: url, text };
       if (hiddenText) link.hiddenText = true;
       seenShown.set(key, link);
-      shown.push(link);
+      candidates.push(link);
     }
+    // Slot selection: one entry per distinct URL first (document order), then
+    // extra anchor texts up to MAX_TEXTS_PER_URL each, so repeating one URL
+    // with varied text cannot push other destinations out. Output keeps
+    // document order; visibleLinksOmitted counts what did not fit.
+    const chosen = new Set();
+    const perUrl = new Map();
+    for (const pass of [0, 1]) {
+      for (const link of candidates) {
+        if (chosen.size >= MAX_VISIBLE_LINKS) break;
+        if (chosen.has(link)) continue;
+        const n = perUrl.get(link.href) || 0;
+        if (pass === 0 ? n > 0 : n >= MAX_TEXTS_PER_URL) continue;
+        chosen.add(link);
+        perUrl.set(link.href, n + 1);
+      }
+    }
+    const shown = candidates.filter(l => chosen.has(l));
+    const visibleLinksOmitted = candidates.length - shown.length;
+    const shownOrigins = new Set(shown.map(l => httpOrigin(l.href)).filter(Boolean));
     const senderDomain = typeof senderEmail === 'string' && senderEmail.includes('@')
       ? senderEmail.split('@').pop().trim().toLowerCase() : '';
     const isSenderHost = (host) => !!senderDomain
@@ -2609,13 +2632,13 @@
     }
     const origins = foreign.concat(own);
     const concealed = origins.slice(0, MAX_CONCEALED_LINKS).map(href => ({ href, text: '(hidden link)', concealed: true }));
-    return { links: shown.concat(concealed), hiddenLinksOmitted: origins.length - concealed.length };
+    return { links: shown.concat(concealed), hiddenLinksOmitted: origins.length - concealed.length, visibleLinksOmitted };
   }
 
   /**
    * Extract structured email data from the DOM for AI analysis.
    * Returns { displayName, senderEmail, subject, bodyText, links,
-   * hiddenLinksOmitted, isEmptyBody, bodyUnavailable }.
+   * hiddenLinksOmitted, visibleLinksOmitted, isEmptyBody, bodyUnavailable }.
    */
   function extractEmailData(envelopeEmail) {
     // Scope selectors to the specific message container (conversation view
@@ -2646,9 +2669,9 @@
     const visibleBody = bodyEl && isRendered(bodyEl) ? bodyEl : null;
     const shownCache = new Map();
     const bodyText = visibleBody ? shownTextOf(visibleBody, shownCache).substring(0, 2000) : '';
-    const { links, hiddenLinksOmitted } = visibleBody
+    const { links, hiddenLinksOmitted, visibleLinksOmitted } = visibleBody
       ? collectBodyLinks(visibleBody, shownCache, envelopeEmail)
-      : { links: [], hiddenLinksOmitted: 0 };
+      : { links: [], hiddenLinksOmitted: 0, visibleLinksOmitted: 0 };
 
     // Body withheld (no body in the resolved container, or not rendered):
     // bodyUnavailable, never reported as an empty email (no EMPTY pill, no AI
@@ -2659,7 +2682,7 @@
     const textEmpty = !bodyText || bodyText.trim().length < 10;
     const hasRichContent = !!visibleBody && (visibleBody.children.length > 2 || visibleBody.innerHTML.length > 200);
     const isEmptyBody = !bodyUnavailable && textEmpty && !hasRichContent;
-    return { displayName, senderEmail: envelopeEmail, subject, bodyText, links, hiddenLinksOmitted, isEmptyBody, bodyUnavailable };
+    return { displayName, senderEmail: envelopeEmail, subject, bodyText, links, hiddenLinksOmitted, visibleLinksOmitted, isEmptyBody, bodyUnavailable };
   }
 
   const AI_MIN_CHROME_VERSION = 138;

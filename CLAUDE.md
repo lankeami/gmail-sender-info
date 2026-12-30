@@ -49,7 +49,7 @@ gmail-sender-info/
 │   ├── review-prompt-flow.js     # jsdom: once-per-tab review prompt, warnings (DELAYED, people rows) remove the row (node tests/review-prompt-flow.js)
 │   ├── domain-search-link.js     # gmailFromSearchHref root vs subdomain search links and profile fallback link (node tests/domain-search-link.js)
 │   ├── profile-image-extraction.js # extractProfileImageUrl strategies and placeholder detection (node tests/profile-image-extraction.js)
-│   ├── ai-link-hardening.js      # AI link list (#83): exact https Google redirect with http(s) q only, 20 visible + 5 reserved concealed prompt slots end to end, (url, text) dedupe, hiddenText flag, "+N more hidden links" with non-sender origins preferred (node tests/ai-link-hardening.js)
+│   ├── ai-link-hardening.js      # AI link list (#83): exact https Google redirect with http(s) q only, 20 visible + 5 reserved concealed prompt slots end to end, (url, text) dedupe, canonical http(s) hrefs, distinct URLs first with max 3 texts per URL and "+N more visible links", hiddenText flag, "+N more hidden links" with non-sender origins preferred (node tests/ai-link-hardening.js)
 │   ├── email-body-helpers.js     # Module-level body/link helpers extractEmailData uses: realLinkUrl, httpOrigin, shownTextOf, collectBodyLinks (node tests/email-body-helpers.js)
 │   ├── extract-email-data-selector.js # findSenderEl matches the envelope case-insensitively without building a selector from it; hostile addresses cannot alter a selector (node tests/extract-email-data-selector.js)
 │   ├── postmessage-origin.js     # Every content <-> MAIN world postMessage targets window.location.origin and has a listener (node tests/postmessage-origin.js)

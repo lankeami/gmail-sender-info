@@ -565,7 +565,10 @@ function buildAiUserPrompt(data) {
   const MAX_VISIBLE_LINKS = 20;
   const MAX_CONCEALED_LINKS = 5;
   const allLinks = Array.isArray(data.links) ? data.links.filter(l => l && typeof l === 'object') : [];
-  const visibleLinks = allLinks.filter(l => l.concealed !== true).slice(0, MAX_VISIBLE_LINKS);
+  const allVisible = allLinks.filter(l => l.concealed !== true);
+  const visibleLinks = allVisible.slice(0, MAX_VISIBLE_LINKS);
+  const visibleOmitted = allVisible.length - visibleLinks.length
+    + (Number.isInteger(data.visibleLinksOmitted) && data.visibleLinksOmitted > 0 ? data.visibleLinksOmitted : 0);
   const concealedLinks = allLinks.filter(l => l.concealed === true);
   const hiddenOmitted = concealedLinks.length - Math.min(concealedLinks.length, MAX_CONCEALED_LINKS)
     + (Number.isInteger(data.hiddenLinksOmitted) && data.hiddenLinksOmitted > 0 ? data.hiddenLinksOmitted : 0);
@@ -577,6 +580,7 @@ function buildAiUserPrompt(data) {
       const flag = link.concealed !== true && link.hiddenText === true ? ' (contains hidden text)' : '';
       lines.push(`  - text: "${text}" → href: ${href}${flag}`);
     }
+    if (visibleOmitted > 0) lines.push(`  - (+${visibleOmitted} more visible links)`);
     if (hiddenOmitted > 0) lines.push(`  - (+${hiddenOmitted} more hidden links)`);
   }
   lines.push(`<<END-${nonce}>>`);
