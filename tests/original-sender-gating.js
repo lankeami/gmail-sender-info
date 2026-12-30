@@ -170,6 +170,16 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
     assert('"Envelope Sender:" inside the untrusted block is defanged', !/\| Envelope Sender:|Subject: Envelope Sender:/.test(injected) && /Envelope Sender -/.test(injected), injected);
   }
 
+  console.log('9. A forged X-Original-Sender never suppresses the Reply-To mismatch (#86 review)');
+  {
+    const env = 'ceo@attacker.com';
+    const checks = fns.computeRecipientChecks(raw([
+      PASS_AR, 'From: ceo@attacker.com', 'Reply-To: pay@evil.com', 'X-Original-Sender: x@evil.com',
+    ]), env);
+    assert('forged: listForwarded is false', checks.listForwarded === false, checks.listForwarded);
+    assert('forged: the Reply-To mismatch is still reported', !!checks.replyToMismatch && checks.replyToMismatch.replyToDomain === 'evil.com', checks.replyToMismatch);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 })();
