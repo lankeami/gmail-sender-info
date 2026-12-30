@@ -659,6 +659,32 @@ async function openThread(session, {
       !!debug && debug.textContent.indexOf('Authentication-Results: not found in raw header block') !== -1);
   }
 
+  console.log('Debug Reply-To block follows the listForwarded gate (#86 review)');
+  {
+    const debugOf = async (res) => waitFor(() => {
+      const el = res.banner && res.banner.querySelector('.gsi-debug-section');
+      return el && el.textContent.indexOf('--- Reply-To ---') !== -1 ? el.textContent : null;
+    }, 4000);
+    const forged = await openEmail(boot(eligibleStore()), {
+      email: 'ceo@attacker.example', messageId: 'dbg001', ai: 'Ok',
+      auth: { rawHeaderBlock: PASS_AR + '\nFrom: ceo@attacker.example\nReply-To: pay@bank.example', originalSender: 'ceo@bank.example', replyTo: 'pay@bank.example' },
+    });
+    const fText = await debugOf(forged);
+    check('forged: Debug reports the Reply-To mismatch on the claimed domain',
+      !!fText && /Mismatch: YES — replies go to bank\.example instead of attacker\.example/.test(fText), fText);
+    check('forged: Debug says the message is not list-forwarded', !!fText && /List-forwarded: no/.test(fText), fText);
+    const genuine = await openEmail(boot(eligibleStore()), {
+      email: 'team@googlegroups.com', messageId: 'dbg002', ai: 'Ok',
+      auth: {
+        rawHeaderBlock: PASS_AR + '\nX-Original-Authentication-Results: mx.google.com; dmarc=pass (p=NONE) header.from=orig.example\nFrom: team@googlegroups.com',
+        originalSender: 'alice@orig.example', replyTo: 'alice@orig.example', googleGroup: true,
+      },
+    });
+    const gText = await debugOf(genuine);
+    check('genuine: Debug says the message is list-forwarded', !!gText && /List-forwarded: yes/.test(gText), gText);
+    check('genuine: Debug reports no Reply-To mismatch', !!gText && /Mismatch: no/.test(gText), gText);
+  }
+
   console.log('warning on the visible prompt leaves the tab consumed');
   {
     const store = eligibleStore();
