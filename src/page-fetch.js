@@ -116,7 +116,11 @@ function parsePrintViewAddressList(text) {
       : '';
     addresses.push({ name, email });
   }
-  const atCount = (text.match(/@/g) || []).length;
+  // A name that is exactly its own address (`"bob@x.com" <bob@x.com>`) is
+  // common and harmless: its '@' does not count. Any other address-like text
+  // in a name still makes the list ambiguous (fail closed).
+  const selfNamedAts = addresses.filter(a => a.name && a.name.toLowerCase() === a.email).length;
+  const atCount = (text.match(/@/g) || []).length - selfNamedAts;
   return { addresses, ambiguous: inQuote || atCount !== addresses.length };
 }
 
