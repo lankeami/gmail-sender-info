@@ -454,7 +454,27 @@ console.log('bannerKey — refresh key is the full sender plus the resolved mess
   const g = load(thread(OWN_FIRST, EXT_LATEST));
   assert('key includes address and message id', g.bannerKey(EXT) === `${EXT}|18c0000000000003`, g.bannerKey(EXT));
   const g2 = load(thread(OWN_FIRST, MIDDLE, EXT_LATEST));
-  assert('same domain, different message → different key', g2.bannerKey('bob@other.example') !== g2.bannerKey(EXT));
+  assert('different senders → different key', g2.bannerKey('bob@other.example') !== g2.bannerKey(EXT));
+}
+{
+  // Same address, different message: only the message id can tell them apart
+  const A1 = message({ legacy: '18c00000000000f5', decimal: '1785000000000000501', email: EXT, name: 'Alice' });
+  const A2 = message({ legacy: '18c00000000000f6', decimal: '1785000000000000502', email: EXT, name: 'Alice' });
+  const g = load(thread(OWN_FIRST, A1, A2));
+  const before = g.bannerKey(EXT);
+  assert('same sender: key ends in the latest message\'s id', before === `${EXT}|18c00000000000f6`, before);
+}
+{
+  // Appending a newer same-sender message changes the key (banner rebuilds)
+  const A1 = message({ legacy: '18c00000000000f5', decimal: '1785000000000000501', email: EXT, name: 'Alice' });
+  const A2 = message({ legacy: '18c00000000000f6', decimal: '1785000000000000502', email: EXT, name: 'Alice' });
+  const A3 = message({ legacy: '18c00000000000f7', decimal: '1785000000000000503', email: EXT, name: 'Alice' });
+  const { window } = new JSDOM(`<!doctype html><html><body>${thread(OWN_FIRST, A1, A2)}</body></html>`, { url: 'https://mail.google.com/mail/u/0/' });
+  const bannerKey = new Function('document', 'window', 'expandedMessageChecks', `${fnSource}\nreturn bannerKey;`)(window.document, window, { results: new Map() });
+  const before = bannerKey(EXT);
+  window.document.querySelector('[role="list"]').insertAdjacentHTML('beforeend', A3);
+  const after = bannerKey(EXT);
+  assert('a newer same-sender message changes the key', before !== after && after === `${EXT}|18c00000000000f7`, { before, after });
 }
 
 console.log('shared helpers: one email normalization and one message-container selector');
