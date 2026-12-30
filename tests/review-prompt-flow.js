@@ -94,7 +94,7 @@ function boot(store, { title = ACCOUNT_TITLE, source = contentSource } = {}) {
   // heldDomainChecks until the test calls them.
   const scripted = {
     auth: null, ai: 'Ok', authById: null, participants: null, noMail: [], domainChecks: [], analyzed: [],
-    aiUnavailable: false, holdDomainChecks: false, heldDomainChecks: [],
+    aiUnavailable: false, holdDomainChecks: false, heldDomainChecks: [], holdHeaders: false, heldHeaders: [],
   };
   function reply(data) {
     // jsdom's postMessage does not set event.source, and the content script
@@ -109,6 +109,11 @@ function boot(store, { title = ACCOUNT_TITLE, source = contentSource } = {}) {
   window.addEventListener('message', (event) => {
     const data = event.data || {};
     if (data.type === 'gsi-fetch-headers') {
+      if (scripted.holdHeaders) {
+        // Queue the reply until the test calls it (recipientChecks stays pending).
+        scripted.heldHeaders.push(() => reply({ type: 'gsi-headers-result', requestId: data.requestId, authData: scripted.auth }));
+        return;
+      }
       if (scripted.headersError) {
         reply({ type: 'gsi-headers-result', requestId: data.requestId, error: scripted.headersError });
         return;
@@ -1133,6 +1138,81 @@ async function openThread(session, {
     doc.body.textContent = ''; // user navigates away: banner leaves the DOM
     await new Promise((resolve) => setTimeout(resolve, 1300));
     check('disconnect: no gsi-analyze-email is posted after the banner is gone', scripted.analyzed.length === 0);
+  }
+
+  // Records every extractEmailData(envelopeEmail, linkSenderEmail) call in
+  // window.__extractCalls, so flow tests check what the AI flow passes.
+  const EXTRACT_SIG = 'function extractEmailData(envelopeEmail, linkSenderEmail) {';
+  if (contentSource.indexOf(EXTRACT_SIG) === -1) throw new Error('extractEmailData signature not found');
+  const spySource = contentSource.replace(EXTRACT_SIG, EXTRACT_SIG + '\n    (window.__extractCalls = window.__extractCalls || []).push([envelopeEmail, linkSenderEmail]);');
+
+  function mountMessage(doc, { id, email, bodyEl }) {
+    doc.body.textContent = '';
+    const subject = doc.createElement('div');
+    subject.className = 'hP';
+    subject.textContent = 'Subject';
+    const msg = doc.createElement('div');
+    msg.setAttribute('data-legacy-message-id', id);
+    const sender = doc.createElement('span');
+    sender.className = 'gD';
+    sender.setAttribute('email', email);
+    msg.append(sender, bodyEl);
+    doc.body.append(subject, msg);
+  }
+
+  console.log('mailing list: X-Original-Sender is passed to every AI extraction and scored (#84 review)');
+  {
+    const session = boot(eligibleStore(), { source: spySource });
+    const { window, scripted } = session;
+    scripted.auth = { rawHeaderBlock: PASS_AR, originalSender: 'orig@x0.example' };
+    scripted.ai = 'Ok';
+    const doc = window.document;
+    const body = doc.createElement('div');
+    body.className = 'a3s';
+    body.textContent = 'Withheld at first';
+    let shown = false;
+    // Not rendered on the first extraction, so the 500 ms retry runs too.
+    body.checkVisibility = () => shown;
+    Object.defineProperty(body, 'innerText', { get() { return this.textContent; } });
+    mountMessage(doc, { id: 'ccc888', email: 'list@groups.example', bodyEl: body });
+    await waitFor(() => (window.__extractCalls || []).length >= 1, 4000);
+    shown = true;
+    const sent = await waitFor(() => scripted.analyzed[0] || false, 4000);
+    const calls = window.__extractCalls || [];
+    check('mailing list: the AI request is sent', !!sent);
+    check('mailing list: the first extraction and the 500 ms retry both ran', calls.length === 2);
+    check('mailing list: every extraction gets the envelope and the X-Original-Sender',
+      calls.length > 0 && calls.every(([env, linkSender]) => env === 'list@groups.example' && linkSender === 'orig@x0.example'));
+    check('mailing list: emailData.senderEmail is the X-Original-Sender', !!sent && sent.senderEmail === 'orig@x0.example');
+  }
+
+  console.log('banner removed while recipient checks are pending: no extraction, no AI request (#84 review)');
+  {
+    const session = boot(eligibleStore(), { source: spySource });
+    const { window, scripted } = session;
+    scripted.auth = { rawHeaderBlock: PASS_AR, originalSender: 'orig@x0.example' };
+    scripted.ai = 'Ok';
+    scripted.holdHeaders = true;
+    const doc = window.document;
+    const body = doc.createElement('div');
+    body.className = 'a3s';
+    body.textContent = 'Hello, here is the agenda for tomorrow.';
+    Object.defineProperty(body, 'innerText', { get() { return this.textContent; } });
+    mountMessage(doc, { id: 'ddd999', email: 'pending@checks.example', bodyEl: body });
+    // The AI flow shows the Gemini icon right before it awaits recipientChecks.
+    const waiting = await waitFor(() => {
+      const icon = doc.querySelector('#gsi-banner .gsi-gemini-icon');
+      return icon && icon.style.display === '' && scripted.heldHeaders.length > 0 ? icon : false;
+    }, 4000);
+    check('pending checks: the AI flow is waiting on the held header fetch', !!waiting);
+    const aiLine = doc.querySelector('#gsi-banner .gsi-ai-line-text');
+    const aiTextBefore = aiLine ? aiLine.textContent : null;
+    doc.body.textContent = ''; // user navigates away: banner leaves the DOM
+    for (const release of scripted.heldHeaders.splice(0)) release();
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    check('pending checks: extractEmailData never runs after the banner is gone', (window.__extractCalls || []).length === 0);
+    check('pending checks: no gsi-analyze-email is posted', scripted.analyzed.length === 0);
+    check('pending checks: the detached AI line is not updated', !!aiLine && aiLine.textContent === aiTextBefore);
   }
 
   console.log('withheld body (not rendered): re-extracted once, no EMPTY pill, no empty-body signal to the AI');
