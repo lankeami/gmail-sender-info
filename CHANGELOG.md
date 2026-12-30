@@ -2,6 +2,7 @@
 
 ## 2026-12-30
 
+- [9f186ce](https://github.com/lankeami/gmail-sender-info/commit/9f186ce16cf7b92903451c27254b766631c5b78a) Body only from the sender's own container (incl. data-message-id); honest hidden-text docs; real flex-shrink style check (#81)
 - [dcd30be](https://github.com/lankeami/gmail-sender-info/commit/dcd30be6082ff27539b7176290baa0b379dcc0dc) Test: behavioral coverage for the bannerKey rebuild and keepChecks no-loop guarantee (#81)
 - [37406b8](https://github.com/lankeami/gmail-sender-info/commit/37406b8f58dee7ed97aaf1d51ee15ac0c1517f5b) Test: flow coverage for the extractEmailData-null branch (AI skipped, banner settles) (#81)
 - [3c2e443](https://github.com/lankeami/gmail-sender-info/commit/3c2e443b99e775307dbb5515b602a7aa78bbc7e4) Test: rendered people chip title equals its full text in ok and not-checked states (#81)
