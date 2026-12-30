@@ -643,7 +643,14 @@
    * Handles quoted display names (commas, colons, escaped quotes), RFC 2047
    * encoded words, group syntax, bare and <addr>-only addresses, folded values,
    * and case-insensitive de-duplication (first position, first non-empty name).
-   * Self-contained so tests can extract it on its own.
+   * Self-contained so tests can extract it on its own (EMAIL_RE stays local;
+   * it matches PRINT_VIEW_EMAIL_RE in page-fetch.js, keep them in step).
+   * Why page-fetch.js parsePrintViewAddressList() is separate: this parser
+   * reads raw header values from view=om and trusts RFC 5322 structure; that
+   * one reads Gmail's rendered print-view text, where quotes and brackets come
+   * from sender-chosen display names, so it uses heuristics and fails closed
+   * (`ambiguous`). They run in different worlds and cannot share code; check a
+   * fix to one against the other.
    * @param {string} value - raw header value
    * @returns {Array<{name: string, email: string}>}
    */

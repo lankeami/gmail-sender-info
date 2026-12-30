@@ -61,8 +61,24 @@ function extractRawHeaderBlock(html) {
 }
 
 /**
+ * Bare-address shape shared by the print-view parsers (parsePrintViewAddressList,
+ * parsePrintViewSender). Same pattern as EMAIL_RE in content.js
+ * parseAddressList(); keep them in step. buildAiUserPrompt() deliberately uses
+ * a stricter, domain-shaped pattern for values printed into the prompt.
+ */
+const PRINT_VIEW_EMAIL_RE = /^[^\s@<>()",;:\\]+@[^\s@<>()",;:\\]+$/;
+
+/**
  * Split a rendered address list ("Name" <a@b.c>, d@e.f) into addresses, and
- * say whether it was ambiguous. Rules:
+ * say whether it was ambiguous.
+ * Why this is not content.js parseAddressList(): that one reads raw RFC 5322
+ * header values (group syntax, encoded words, comments) from view=om and
+ * trusts the header structure. This one reads Gmail's rendered print-view
+ * text, where quotes and angle brackets come from display names a sender
+ * chose, so it uses quote-closing heuristics and fails closed (`ambiguous`)
+ * instead of guessing. The two run in different worlds (MAIN vs isolated)
+ * and cannot share code; a fix to one should be checked against the other.
+ * Rules:
  * - A `"` opens a quoted display name only at the start of a token, and closes
  *   it only when followed by optional whitespace and `<`; any other `"` is a
  *   literal character. Backslash escapes are honoured inside quotes.
@@ -81,7 +97,7 @@ function extractRawHeaderBlock(html) {
  */
 function parsePrintViewAddressList(text) {
   if (typeof text !== 'string') return { addresses: [], ambiguous: false };
-  const EMAIL_RE = /^[^\s@<>()",;:\\]+@[^\s@<>()",;:\\]+$/;
+  const EMAIL_RE = PRINT_VIEW_EMAIL_RE;
   const tokens = [];
   let buf = '';
   let inQuote = false;
@@ -133,7 +149,7 @@ function parsePrintViewAddressList(text) {
  */
 function parsePrintViewSender(cell) {
   const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
-  const EMAIL_RE = /^[^\s@<>()",;:\\]+@[^\s@<>()",;:\\]+$/;
+  const EMAIL_RE = PRINT_VIEW_EMAIL_RE;
   const bold = cell.querySelector('b');
   if (bold) {
     const copy = cell.cloneNode(true);
