@@ -69,21 +69,23 @@ function extractFunction(source, name) {
 // eval is safe here: input is this repo's own committed source.
 const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'content.js'), 'utf8');
 const tldMatch = src.match(/const MULTI_PART_TLDS = new Set\(\[[\s\S]*?\]\);/);
+const consumerMatch = src.match(/const CONSUMER_MAIL_DOMAINS = new Set\(\[[\s\S]*?\]\);/);
 // Existing dependencies plus the functions under test. Add any helper the
 // implementation introduces to this list.
-const names = ['getRootDomain', 'getVerdict', 'buildThreadParticipants', 'groupByOrg', 'classifyOrg', 'normalizePrintViewDate'];
+const names = ['getRootDomain', 'getVerdict', 'buildThreadParticipants', 'groupByOrg', 'classifyOrg', 'normalizePrintViewDate', 'orgNeedsDomainChecks'];
 
 let fns;
 try {
   if (!tldMatch) throw new Error('MULTI_PART_TLDS not found in src/content.js');
-  fns = new Function(tldMatch[0] + '\n' + names.map(n => extractFunction(src, n)).join('\n') +
+  if (!consumerMatch) throw new Error('CONSUMER_MAIL_DOMAINS not found in src/content.js');
+  fns = new Function(tldMatch[0] + '\n' + consumerMatch[0] + '\n' + names.map(n => extractFunction(src, n)).join('\n') +
     `\nreturn { ${names.join(', ')} };`)();
 } catch (err) {
   console.log(`  FAIL: load functions — ${err.message}`);
   console.log('\n0 passed, 1 failed');
   process.exit(1);
 }
-const { buildThreadParticipants, groupByOrg, classifyOrg, normalizePrintViewDate } = fns;
+const { buildThreadParticipants, groupByOrg, classifyOrg, normalizePrintViewDate, orgNeedsDomainChecks } = fns;
 
 let passed = 0;
 let failed = 0;
@@ -456,6 +458,48 @@ run('own-sent', () => {
   const ownUnknown = classifyOrg(groupByOrg(ru, ME).find(o => o.isOwn), {});
   assert('a message from your address with no auth results that is NOT confirmed sent stays caution (fail closed)',
     ownUnknown.state === 'unverified-sender', ownUnknown);
+});
+
+console.log('consumer mail account: your provider is not "your org"');
+run('consumer-own', () => {
+  const GME = 'jay@gmail.com';
+  const pv = [
+    { from: p('Jay', GME), to: [p('Bob B', 'bob@globex.com')], cc: [p('ceo@company.com', 'attacker@gmail.com')], date: pvDate(1) },
+  ];
+  const raw = [{ id: 'g1', fromEmail: GME, date: rawDate(1), authResults: null, sentByMe: true }];
+  const r = buildThreadParticipants({ printView: pv, rawMessages: raw, userEmail: GME });
+  const orgs = groupByOrg(r, GME);
+  const gmail = orgs.find(o => o.domain === 'gmail.com');
+  assert('gmail.com account: gmail.com org is not isOwn', gmail && gmail.isOwn === false, gmail);
+  assert('gmail.com org still holds you and the CC stranger', gmail &&
+    gmail.senders.map(s => s.email).join() === GME && gmail.recipients.map(x => x.email).join() === 'attacker@gmail.com', gmail);
+  assert('gmail.com org gets To/Cc domain checks (name mismatch can run)', orgNeedsDomainChecks(gmail) === true, gmail);
+  const flagged = classifyOrg(gmail, { acceptsMail: null, lookalikeOf: null, nameMismatches: ['attacker@gmail.com'] });
+  assert('CC whose display name is another address is flagged, not "own"', flagged.state === 'flagged', flagged);
+  assert('flagged facts say the name does not match', /name doesn't match address/.test(facts(flagged)), flagged);
+  assert('no "your org" fact on a consumer provider row', !/your org/.test(facts(flagged)), flagged);
+  const clean = classifyOrg(gmail, { acceptsMail: null, lookalikeOf: null, nameMismatches: [] });
+  assert('clean consumer row is not labelled "your org"', !/your org/.test(facts(clean)) && clean.state !== 'flagged', clean);
+
+  const onlyMe = groupByOrg(buildThreadParticipants({
+    printView: [{ from: p('Jay', GME), to: [p('Bob B', 'bob@globex.com')], cc: [], date: pvDate(1) }],
+    rawMessages: raw, userEmail: GME,
+  }), GME).find(o => o.domain === 'gmail.com');
+  const onlyMeRes = classifyOrg(onlyMe, {});
+  assert('row with only your confirmed-sent messages is not sender-unchecked', onlyMeRes.state === 'own', onlyMeRes);
+
+  const unconfirmed = groupByOrg(buildThreadParticipants({
+    printView: [{ from: p('Jay', GME), to: [p('Bob B', 'bob@globex.com')], cc: [], date: pvDate(1) }],
+    rawMessages: [], userEmail: GME,
+  }), GME).find(o => o.domain === 'gmail.com');
+  const unconfirmedRes = classifyOrg(unconfirmed, {});
+  assert('unchecked message from your consumer address is sender-unchecked', unconfirmedRes.state === 'sender-unchecked', unconfirmedRes);
+
+  // A corporate account keeps its own-org row and skips domain checks there.
+  const corp = groupByOrg(buildThreadParticipants({ printView: introPrintView, rawMessages: introRaw, userEmail: ME }), ME);
+  assert('corporate own org: no domain checks', orgNeedsDomainChecks(corp.find(o => o.isOwn)) === false);
+  assert('org with another sender: no domain checks', orgNeedsDomainChecks(corp.find(o => o.domain === 'globex.com')) === false);
+  assert('To/Cc-only org: domain checks', orgNeedsDomainChecks(corp.find(o => o.domain === 'umbrella.org')) === true);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);
