@@ -2558,7 +2558,8 @@
    * Visible links (text a reader can see, or a rendered image) fill up to 20
    * slots first, deduped on (real URL, shown text) so differing anchor texts
    * for one destination reach the AI. Slots go, in passes: one per distinct
-   * http(s) origin (origins other than the sender's first), then one per
+   * http(s) origin (origins other than the sender's first; all non-http(s)
+   * hrefs share one bucket), then one per
    * distinct URL, then up to 3 texts per URL, then anything left. Within each
    * pass, entries with hiddenText go first, so repeating one origin or URL
    * cannot push other destinations (or a hidden-text anchor) out.
@@ -2621,7 +2622,9 @@
       candidates.push(link);
     }
     // Slot selection (see the doc comment). Output keeps document order.
-    const originKey = (l) => httpOrigin(l.href) || l.href;
+    // Non-http(s) hrefs (tel:, sms:, javascript:, data:, ...) share one
+    // bucket, so they cannot take the one-per-origin slots of pass 1.
+    const originKey = (l) => httpOrigin(l.href) || 'non-http';
     const isOwn = (l) => { const o = httpOrigin(l.href); return !!o && isSenderHost(new URL(o).hostname.toLowerCase()); };
     const byPriority = candidates.filter(l => l.hiddenText).concat(candidates.filter(l => !l.hiddenText));
     const chosen = new Set();
