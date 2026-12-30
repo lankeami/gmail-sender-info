@@ -211,6 +211,23 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
     assert('custom domain: aiScoringSender returns the envelope', fns.aiScoringSender(env, checks) === env);
   }
 
+  console.log('12. claimedOriginalSender: only a well-formed claim on another domain is sent, normalized (#86 review)');
+  {
+    let claimedOriginalSender = null;
+    try {
+      claimedOriginalSender = new Function('addressDomain',
+        'return (' + extractFunction(contentSrc, 'claimedOriginalSender') + ');')(fns.addressDomain);
+    } catch (e) { /* missing helper: the assertions below fail */ }
+    assert('claimedOriginalSender helper exists', typeof claimedOriginalSender === 'function');
+    const call = (env, orig) => claimedOriginalSender ? claimedOriginalSender(env, { origSender: orig }) : 'missing';
+    assert('same domain in another case: absent', call('a@Env.Example', 'b@ENV.example') === null, call('a@Env.Example', 'b@ENV.example'));
+    assert('two @ signs: absent', call('a@env.example', 'a@b@evil.com') === null, call('a@env.example', 'a@b@evil.com'));
+    assert('invalid host: absent', call('a@env.example', 'a@-bad-.') === null, call('a@env.example', 'a@-bad-.'));
+    assert('non-string: absent', call('a@env.example', 42) === null, call('a@env.example', 42));
+    assert('no recipient checks: absent', claimedOriginalSender ? claimedOriginalSender('a@env.example', null) === null : false);
+    assert('padded mixed-case claim is trimmed and lowercased', call('a@env.example', ' CEO@Bank.Example ') === 'ceo@bank.example', call('a@env.example', ' CEO@Bank.Example '));
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 })();
