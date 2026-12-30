@@ -154,6 +154,9 @@ const isGoogleAvatarUrl = eval(
 const isGoogleDefaultAvatarUrl = eval(
   '(' + extractFunction(srcFile, 'isGoogleDefaultAvatarUrl') + ')'
 );
+// extractProfileImageUrl finds the sender via these helpers (issue #81).
+const findSenderEl = eval('(' + extractFunction(srcFile, 'findSenderEl') + ')');
+const getBannerSenderEl = eval('(' + extractFunction(srcFile, 'getBannerSenderEl') + ')');
 const extractProfileImageUrl = eval(
   '(' + extractFunction(srcFile, 'extractProfileImageUrl') + ')'
 );

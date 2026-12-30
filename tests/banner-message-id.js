@@ -10,8 +10,14 @@
  *   1. Find the .gD[email] matching the strip's envelope sender, walk up to
  *      its message container and return that container's
  *      data-legacy-message-id.
- *   2. With no matching .gD[email], return the LAST expanded
- *      [data-legacy-message-id] (the latest message), never the first.
+ *   2. Sender matching is case-insensitive. With no matching .gD[email] in a
+ *      message container, a broad fallback is used only when exactly one
+ *      message is expanded; otherwise null (verdict Caution), never another
+ *      sender's message (fail closed).
+ *
+ * getEmailFromView()
+ *   The strip's sender is the .gD[email] of the latest expanded message
+ *   (getBannerSenderEl), not the first .gD in the DOM (a collapsed opener).
  *   3. A single-message view keeps current behavior (its only legacy id, or
  *      the data-message-id decimal converted to hex when no legacy id exists).
  */
@@ -51,14 +57,18 @@ function assert(name, cond, detail) {
 // jsdom has no CSS.escape; a minimal stand-in is enough for email addresses.
 const CSSStub = { escape: (s) => String(s).replace(/["\\]/g, '\\$&') };
 
-const fnSource = extractFunction(src, 'getMessageId');
+const fnSource = ['findSenderEl', 'getBannerSenderEl', 'getEmailFromView', 'getMessageId']
+  .map(n => extractFunction(src, n)).join('\n');
 
 function load(html, hash = '') {
   const { window } = new JSDOM(`<!doctype html><html><body>${html}</body></html>`, {
     url: `https://mail.google.com/mail/u/0/${hash}`,
   });
-  const factory = new Function('document', 'window', 'CSS', `${fnSource}\nreturn getMessageId;`);
-  return factory(window.document, window, CSSStub);
+  const factory = new Function('document', 'window', 'CSS', `${fnSource}\nreturn { getMessageId, getEmailFromView };`);
+  const fns = factory(window.document, window, CSSStub);
+  const getMessageId = (...a) => fns.getMessageId(...a);
+  getMessageId.getEmailFromView = fns.getEmailFromView;
+  return getMessageId;
 }
 
 // Gmail renders each expanded message as div.adn carrying both ids, with the
@@ -101,12 +111,39 @@ console.log('getMessageId — envelope sender is a middle message');
   assert('resolves the message owning the matching .gD[email]', r && r.id === '18c0000000000002', r);
 }
 
-console.log('getMessageId — no matching .gD[email] falls back to the last expanded message');
+console.log('getMessageId — no matching .gD[email] with several messages open fails closed');
 {
   const getMessageId = load(thread(OWN_FIRST, MIDDLE, EXT_LATEST));
   const r = getMessageId('nobody@unknown.example');
-  assert('returns the last expanded message id', r && r.id === '18c0000000000003', r);
-  assert('never returns the first message id', !r || r.id !== '18c0000000000001', r);
+  assert('returns null (Caution), never another sender\'s message', r === null, r);
+}
+
+console.log('getMessageId — sender match is case-insensitive');
+{
+  const mixed = message({ legacy: '18c00000000000c3', decimal: '1785000000000000099', email: 'Alice@Partner.Example', name: 'Alice' });
+  const getMessageId = load(thread(OWN_FIRST, mixed));
+  const r = getMessageId(EXT);
+  assert('mixed-case email attribute still resolves its own message', r && r.id === '18c00000000000c3', r);
+}
+
+console.log('getMessageId — exactly one expanded message allows the broad fallback');
+{
+  const getMessageId = load(thread('<div class="adn ads" data-legacy-message-id="18c00000000000dd"></div>'));
+  const r = getMessageId('nobody@unknown.example');
+  assert('the only expanded message id is used', r && r.id === '18c00000000000dd', r);
+}
+
+console.log('getEmailFromView — the latest expanded sender, not a collapsed opener');
+{
+  const html = `
+    <h2 class="hP" data-legacy-thread-id="aaa0001">Subject</h2>
+    <div class="kv"><span class="gD" email="opener@first.example">Opener</span></div>
+    ${OWN_FIRST}
+    ${EXT_LATEST}`;
+  const g = load(html);
+  assert('strip sender is the latest expanded message sender', g.getEmailFromView() === EXT, g.getEmailFromView());
+  const r = g(g.getEmailFromView());
+  assert('and getMessageId resolves that same message', r && r.id === '18c0000000000003', r);
 }
 
 console.log('getMessageId — thread with no .gD[email] at all');
@@ -116,7 +153,7 @@ console.log('getMessageId — thread with no .gD[email] at all');
     '<div class="adn ads" data-legacy-message-id="18c00000000000bb"></div>',
   ));
   const r = getMessageId(EXT);
-  assert('returns the last expanded message id', r && r.id === '18c00000000000bb', r);
+  assert('two expanded messages and no sender: null (fail closed)', r === null, r);
 }
 
 console.log('getMessageId — single-message view keeps current behavior');
@@ -156,16 +193,16 @@ console.log('getMessageId — own sent mail first, rendered without an email att
   const withEnv = load(html)('news@external.com');
   assert('with envelope: id owns the strip .gD[email]', withEnv && withEnv.id === 'ccc0003', withEnv);
   const noEnv = load(html)();
-  assert('no envelope: id owns the first .gD[email]', noEnv && noEnv.id === 'ccc0003', noEnv);
+  assert('no envelope: id owns the latest expanded sender', noEnv && noEnv.id === 'ccc0003', noEnv);
 }
 {
-  // A matching .gD[email] outside any message container falls back to the last.
+  // A matching .gD[email] outside any message container, two messages open: fail closed.
   const html = `
     <span class="gD" email="news@external.com">outside</span>
     <div class="adn" data-legacy-message-id="aaa0001"></div>
     <div class="adn" data-legacy-message-id="ccc0003"></div>`;
   const r = load(html)('news@external.com');
-  assert('sender outside a container falls back to the last expanded message', r && r.id === 'ccc0003', r);
+  assert('sender outside a container with two messages open: null', r === null, r);
 }
 {
   const r = load('<div>nothing here</div>', '#inbox')(EXT);

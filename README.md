@@ -166,7 +166,7 @@ The extension combines the authentication results into a single verdict:
 
 The verdict appears in two places: an **inline badge** in the banner top row (between the logo and the domain text, icon only) and the **accordion summary column** (icon + label). Both are hidden when the verdict is "Trusted".
 
-**Which message is checked:** in a thread, the verdict comes from the message the banner strip describes: the extension finds that message's sender element in Gmail's view and reads the headers of the message that contains it. If that cannot be found, it uses the last expanded message (the latest), never the first, so your own sent reply at the top of a thread cannot leave the pills grey and the verdict at Use Caution when the latest sender passed.
+**Which message is checked:** in a thread, the banner describes the latest expanded message: the strip shows its sender, and the verdict comes from that message's own headers (the sender is matched regardless of letter case). Your own sent reply at the top of a thread therefore cannot leave the pills grey when the latest sender passed. If the message cannot be pinned down while several messages are open, the verdict is Use Caution rather than borrowing another sender's result; with a single message open, that message is used.
 
 If headers cannot be fetched (timeout, missing message ID, etc.), the verdict defaults to **Use Caution**.
 

@@ -34,9 +34,9 @@ const midSections = [];
 for (let i = claude.indexOf('getMessageId('); i >= 0; i = claude.indexOf('getMessageId(', i + 1)) {
   midSections.push(claude.slice(i, i + 1200));
 }
-const midSection = midSections.find(t => /\.gD\[email\]/.test(t) && /last expanded/i.test(t) && /data-legacy-message-id/.test(t)) || '';
-check(/\.gD\[email\]/.test(midSection) && /last expanded/i.test(midSection),
-  'CLAUDE.md documents getMessageId(): .gD[email] container, then last expanded message');
+const midSection = midSections.find(t => /\.gD\[email\]/.test(t) && /exactly one/i.test(t) && /data-legacy-message-id/.test(t)) || '';
+check(/\.gD\[email\]/.test(midSection) && /exactly one/i.test(midSection) && /case-insensitive/i.test(midSection) && /Caution/.test(midSection),
+  'CLAUDE.md documents getMessageId(): case-insensitive .gD[email] container, fallback only with exactly one message, else Caution');
 check(/data-legacy-message-id/.test(midSection), 'CLAUDE.md getMessageId docs name data-legacy-message-id');
 
 // People chip shrink/ellipsis/title
@@ -44,7 +44,7 @@ check(/gsi-people-chip[^\n]*text-overflow: ellipsis[^\n]*title/.test(claude), 'C
 
 // README: participant fetching and verdict sourcing
 check(/Trusted Types/.test(readme) && readme.includes('gsi-print-view'), 'README explains the gsi-print-view Trusted Types policy for the print view');
-check(/last expanded/i.test(readme), 'README says which message the verdict is read from (strip sender, else last expanded)');
+check(/latest expanded/i.test(readme) && /Use Caution/.test(readme), 'README says which message the verdict is read from (latest expanded sender, else Use Caution)');
 
 console.log(`\n${passes} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);

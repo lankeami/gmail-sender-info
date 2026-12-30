@@ -34,8 +34,39 @@
   /**
    * Extract sender email from the currently open email view.
    */
+  /**
+   * The .gD[email] the banner describes: the sender of the latest expanded
+   * message ([data-legacy-message-id], last in DOM order), not the first .gD
+   * in the DOM, which can sit in a collapsed opener with no message id.
+   * Falls back to the first .gD[email] only when no expanded message has one.
+   */
+  function getBannerSenderEl() {
+    const expanded = document.querySelectorAll('[data-legacy-message-id]');
+    for (let i = expanded.length - 1; i >= 0; i--) {
+      const el = expanded[i].querySelector('.gD[email]');
+      if (el) return el;
+    }
+    return document.querySelector('.gD[email]');
+  }
+
+  /**
+   * The .gD[email] for `email`, matched case-insensitively (Gmail's attribute
+   * casing can differ from the lowercased envelope). Prefers the latest match
+   * inside a message container, then any match. Null when none matches.
+   */
+  function findSenderEl(email) {
+    const want = String(email || '').toLowerCase().trim();
+    if (!want) return null;
+    const all = Array.from(document.querySelectorAll('.gD[email]'))
+      .filter(el => (el.getAttribute('email') || '').toLowerCase().trim() === want);
+    for (let i = all.length - 1; i >= 0; i--) {
+      if (all[i].closest('[data-legacy-message-id], [data-message-id]')) return all[i];
+    }
+    return all[0] || null;
+  }
+
   function getEmailFromView() {
-    const el = document.querySelector('.gD[email]');
+    const el = getBannerSenderEl();
     if (el) {
       const email = el.getAttribute('email');
       if (email && email.includes('@')) return email.toLowerCase().trim();
@@ -279,24 +310,15 @@
    * 3. URL hash — thread ID, may not work with view=om
    */
   function getMessageId(envelopeEmail) {
-    // With an envelope, only its matching sender counts; an unmatched envelope
-    // falls through to the last expanded message rather than the first .gD.
-    const senderEl = envelopeEmail
-      ? document.querySelector(`.gD[email="${CSS.escape(envelopeEmail)}"]`)
-      : document.querySelector('.gD[email]');
+    // The message the strip describes: its sender, matched case-insensitively
+    // (findSenderEl), or the latest expanded sender with no envelope.
+    const senderEl = envelopeEmail ? findSenderEl(envelopeEmail) : getBannerSenderEl();
 
     // Strategy 1: walk up from the strip's sender to its message container
     if (senderEl) {
       const container = senderEl.closest('[data-legacy-message-id]');
       const id = container && container.getAttribute('data-legacy-message-id');
       if (id) return { id, source: 'legacy-sender' };
-    }
-
-    // Strategy 1b: last expanded message (DOM order puts the latest last)
-    const legacyEls = document.querySelectorAll('[data-legacy-message-id]');
-    for (let i = legacyEls.length - 1; i >= 0; i--) {
-      const id = legacyEls[i].getAttribute('data-legacy-message-id');
-      if (id) return { id, source: 'legacy' };
     }
 
     // Strategy 2: Walk up from sender to find data-message-id
@@ -319,8 +341,17 @@
       }
     }
 
-    // Strategy 2b: Broad search for data-message-id
-    const allMsgEls = document.querySelectorAll('[data-message-id]');
+    // Broad fallbacks only when they cannot pick another sender's message:
+    // exactly one expanded message. With several open, return null (Caution).
+    const legacyEls = Array.from(document.querySelectorAll('[data-legacy-message-id]'))
+      .filter(el => el.getAttribute('data-legacy-message-id'));
+    if (legacyEls.length > 1) return null;
+    if (legacyEls.length === 1) return { id: legacyEls[0].getAttribute('data-legacy-message-id'), source: 'legacy' };
+
+    // Strategy 2b: the only data-message-id element (several: fail closed)
+    const allMsgEls = Array.from(document.querySelectorAll('[data-message-id]'))
+      .filter(el => el.getAttribute('data-message-id'));
+    if (allMsgEls.length > 1) return null;
     for (const el of allMsgEls) {
       const msgId = el.getAttribute('data-message-id');
       if (!msgId) continue;
@@ -2339,9 +2370,7 @@
    */
   function extractEmailData(envelopeEmail) {
     // Scope selectors to the specific message container (conversation view safety)
-    const senderSelector = envelopeEmail ? `.gD[email="${CSS.escape(envelopeEmail)}"]` : '.gD[email]';
-    let senderEl = document.querySelector(senderSelector);
-    if (!senderEl) senderEl = document.querySelector('.gD[email]');
+    const senderEl = (envelopeEmail && findSenderEl(envelopeEmail)) || getBannerSenderEl();
     const displayName = senderEl ? senderEl.textContent.trim() : '';
 
     const msgContainer = (senderEl && (senderEl.closest('.adn') || senderEl.closest('.gs'))) || document;
@@ -2668,7 +2697,7 @@
 
     // Strategy 2: Broader search — find any img near .gD[email] with googleusercontent src.
     // Skip images inside the message body (.a3s, .ii) to prevent spoofing.
-    const senderEl = document.querySelector(`.gD[email="${CSS.escape(envelopeEmail)}"]`) || document.querySelector('.gD[email]');
+    const senderEl = findSenderEl(envelopeEmail) || getBannerSenderEl();
     if (senderEl) {
       const container = senderEl.closest('[data-message-id]')
         || senderEl.closest('.gE') || senderEl.closest('.gs')
