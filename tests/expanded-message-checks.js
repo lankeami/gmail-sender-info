@@ -228,7 +228,7 @@ const newState = () => ({ threadId: null, results: new Map(), pending: new Set()
       !/\.click\(|dispatchEvent/.test(checkBody) && !/\.click\(|dispatchEvent/.test(scanBody));
     const insertBody = extractFunction(src, 'insertBanner');
     assert('insertBanner keeps checks when rebuilding in the same thread (no confirm/reset/refetch loop)',
-      /removeBanner\(\{ keepChecks: true \}\)/.test(insertBody));
+      /removeBanner\(\s*\{\s*keepChecks\s*:\s*true\s*\}\s*\)/.test(insertBody));
   }
 
   console.log('removeBanner() — keepChecks behavior');
