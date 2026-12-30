@@ -1337,7 +1337,18 @@
     if (verdicts.includes('caution')) {
       return { state: 'unverified-sender', facts: org && org.isOwn ? ['your org', 'auth incomplete'] : ['auth incomplete'] };
     }
-    if (org && org.isOwn) return { state: 'own', facts: ['your org'] };
+    if (org && org.isOwn) {
+      // Same partial-check rule as other orgs: an unchecked own-domain message
+      // could be a spoof. Your own sent messages are not inbound mail and are
+      // left out of the count.
+      const colleagues = senders.filter(s => !s.isYou);
+      const checked = colleagues.reduce((n, s) => n + (s.checks || []).length, 0);
+      const total = colleagues.reduce((n, s) => n + (s.sentCount || 0), 0);
+      if (checked < total) {
+        return { state: 'sender-unchecked', facts: ['your org', `${checked} of ${total} checked`] };
+      }
+      return { state: 'own', facts: ['your org'] };
+    }
     if (verdicts.length > 0) {
       // Partly checked: an unchecked (collapsed) message from the same address
       // could be a spoof, so the row is not green 'verified'.
