@@ -134,6 +134,29 @@ const newState = () => ({ threadId: null, results: new Map(), pending: new Set()
     assert('new thread ids fetched', calls.join() === 'o2,other9', calls);
   }
 
+  // Thread switch while thread A's fetch is still in flight: A's late results
+  // must not land in B's state or re-render B's rows.
+  {
+    const s = newState();
+    const seenIds = [];
+    s.onChecked = (entries) => seenIds.push(...entries.map(e => e.id));
+    let releaseA;
+    const deferred = (id) => (id === 'a1'
+      ? new Promise(r => { releaseA = () => r({ headers: 'From: a1@a.test' }); })
+      : Promise.resolve({ headers: `From: ${id}@b.test` }));
+    const d = new JSDOM('<h2 class="hP" data-legacy-thread-id="a1"></h2>').window.document;
+    const pA = checkExpandedMessages(s, d, deferred);
+    d.querySelector('h2.hP').setAttribute('data-legacy-thread-id', 'b1');
+    d.body.insertAdjacentHTML('beforeend', '<div data-legacy-message-id="b2"></div>');
+    await checkExpandedMessages(s, d, deferred);
+    releaseA();
+    await pA;
+    assert('mid-fetch switch: onChecked never sees thread A ids', !seenIds.includes('a1'), seenIds);
+    assert('mid-fetch switch: state holds only thread B ids',
+      s.threadId === 'b1' && [...s.results.keys()].sort().join() === 'b1,b2', [...s.results.keys()]);
+    assert('mid-fetch switch: thread B results were reported', seenIds.includes('b2'), seenIds);
+  }
+
   // 20-message cap respected.
   {
     let html = '<h2 class="hP" data-legacy-thread-id="first"></h2>';
