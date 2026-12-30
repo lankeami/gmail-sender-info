@@ -2591,8 +2591,7 @@
       const href = a.getAttribute('href');
       return href && !href.startsWith('mailto:') && isLaidOut(a);
     });
-    const senderDomain = typeof senderEmail === 'string' && senderEmail.includes('@')
-      ? senderEmail.split('@').pop().trim().toLowerCase() : '';
+    const senderDomain = addressDomain(senderEmail);
     const isSenderHost = (host) => !!senderDomain
       && (host === senderDomain || host.endsWith('.' + senderDomain));
     const candidates = [];
@@ -2672,16 +2671,29 @@
   }
 
   /**
+   * Lowercased domain of `email` when it has exactly one '@', a non-empty
+   * local part and a domain that is a valid hostname with at least two
+   * labels; otherwise ''. Used for every sender domain that ranks AI link
+   * slots, since X-Original-Sender is sender-controlled (a broad `a@com`
+   * would make every *.com host "own").
+   */
+  function addressDomain(email) {
+    if (typeof email !== 'string') return '';
+    const parts = email.trim().split('@');
+    if (parts.length !== 2 || !parts[0]) return '';
+    const domain = parts[1].toLowerCase();
+    return /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(domain) ? domain : '';
+  }
+
+  /**
    * The sender the AI scores: X-Original-Sender (recipientChecks.origSender)
-   * when it is a well-formed address on a different domain than the
-   * envelope (mailing lists, Google Groups), otherwise the envelope.
+   * when addressDomain() accepts it and its domain differs (case-insensitive)
+   * from the envelope's (mailing lists, Google Groups), otherwise the envelope.
    */
   function aiScoringSender(envelopeEmail, recipientChecks) {
     const orig = recipientChecks && recipientChecks.origSender;
-    if (typeof orig !== 'string' || !orig.includes('@') || orig === envelopeEmail) return envelopeEmail;
-    const origDomain = orig.split('@')[1];
-    const envDomain = typeof envelopeEmail === 'string' ? envelopeEmail.split('@')[1] : undefined;
-    return origDomain && origDomain !== envDomain ? orig : envelopeEmail;
+    const origDomain = addressDomain(orig);
+    return origDomain && origDomain !== addressDomain(envelopeEmail) ? orig : envelopeEmail;
   }
 
   /**
