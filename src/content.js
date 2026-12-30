@@ -1603,21 +1603,18 @@
 
   /**
    * Turn a fetchEmailHeaders() result into the raw-message shape
-   * buildThreadParticipants() expects. From/Date/Delivered-To come only from
-   * the raw header block (never the summary table or body).
-   * Returns { id, fromEmail, date, authResults, deliveredTo } or null.
+   * buildThreadParticipants() expects. From/Date come only from the raw
+   * header block (never the summary table or body).
+   * Returns { id, fromEmail, date, authResults } or null.
    */
   function threadRawMessage(id, result) {
     if (!result || result.error) return null;
     let fromValue = '';
-    let deliveredTo = '';
     if (result.headers) {
       const rh = parseRecipientHeaders(result.headers) || {};
       fromValue = rh.from || '';
-      deliveredTo = rh.deliveredTo || '';
     } else if (result.authData) {
       fromValue = result.authData.fromHeader || '';
-      deliveredTo = (result.authData.deliveredTo || '').toLowerCase();
     }
     const from = parseAddressList(fromValue)[0];
     const date = getTimestampHeaders(result).dates[0] || '';
@@ -1628,7 +1625,26 @@
       const { spf, dkim, dmarc, gatewaySpf } = parsed;
       authResults = { spf, dkim, dmarc, gatewaySpf };
     }
-    return { id, fromEmail: from.email, date, authResults, deliveredTo };
+    return { id, fromEmail: from.email, date, authResults };
+  }
+
+  /**
+   * The signed-in Gmail account address, read from Gmail's own page chrome and
+   * never from message headers (a sender can write any Delivered-To). First
+   * the Google Account button's aria-label ("Google Account: Name (address)"),
+   * skipping anything inside a message body; then the tab title, which ends
+   * "<subject> - <account> - Gmail", so only the address right before the
+   * final " - " segment counts. Returns '' when unknown.
+   */
+  function getAccountEmail(doc = document) {
+    const ADDR = /[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi;
+    for (const el of doc.querySelectorAll('[aria-label^="Google Account"]')) {
+      if (el.closest('.a3s, .ii, .adn')) continue;
+      const found = String(el.getAttribute('aria-label') || '').match(ADDR);
+      if (found) return found[found.length - 1].toLowerCase();
+    }
+    const m = String(doc.title || '').match(/ - ([a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+) - [^@]*$/i);
+    return m ? m[1].toLowerCase() : '';
   }
 
   /** Print-view dates read like "Mon, Dec 28, 2026 at 10:15 AM": make them parseable. */
@@ -1689,21 +1705,24 @@
       const rawMessages = [...expandedMessageChecks.results.entries()]
         .map(([id, result]) => threadRawMessage(id, result))
         .filter(Boolean);
-      const userEmail = (rawMessages.find(m => m.deliveredTo) || {}).deliveredTo || '';
+      // Own identity comes from the Gmail account, never from Delivered-To.
+      const userEmail = getAccountEmail();
+      const ownDomain = userEmail ? getRootDomain(userEmail.split('@').pop()) : '';
       const participants = buildThreadParticipants({ printView, rawMessages, userEmail });
       const orgs = groupByOrg(participants, userEmail);
-      const ownOrg = orgs.find(o => o.isOwn);
       const references = orgs.filter(o => o.isOwn || o.senders.length > 0).map(o => o.domain);
+      if (ownDomain && !references.includes(ownDomain)) references.push(ownDomain);
 
       const checksByDomain = {};
       await Promise.all(orgs.map(async (org) => {
         if (org.isOwn || org.senders.length > 0) return;
-        if (!domainChecks.has(org.domain)) {
-          domainChecks.set(org.domain, requestDomainCheck(org.domain, ownOrg ? ownOrg.domain : ''));
+        // Unknown identity: any CC domain could be your own, so no MX lookups.
+        if (ownDomain && !domainChecks.has(org.domain)) {
+          domainChecks.set(org.domain, requestDomainCheck(org.domain, ownDomain));
         }
         const lookalike = findLookalike(org.domain, references.filter(d => d !== org.domain));
         checksByDomain[org.domain] = {
-          acceptsMail: await domainChecks.get(org.domain),
+          acceptsMail: ownDomain ? await domainChecks.get(org.domain) : null,
           lookalikeOf: lookalike ? lookalike.lookalikeOf : null,
           nameMismatches: org.recipients.filter(r => displayNameMismatch(r.name, r.email)).map(r => r.email),
         };

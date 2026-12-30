@@ -61,7 +61,7 @@ There is one row per root domain:
 | `unverified-sender` | ⚠ amber | Sent a message whose auth is caution (missing or partial results) |
 | `domain-only` | ○ grey | To/CC only, all domain checks clean |
 | `flagged` | ⚠ amber | To/CC only with a lookalike match, no MX, or a display-name mismatch |
-| `own` | ✓ grey | Your root domain (`Delivered-To`). Facts say `your org` |
+| `own` | ✓ grey | Your root domain (signed-in Gmail account, never `Delivered-To`). Facts say `your org` |
 
 **Expansion rule:** collapsed by default. If any row is `failed`, `unverified-sender` or `flagged`, the list shows **only those rows** without a click. Clicking the chip then shows all rows.
 

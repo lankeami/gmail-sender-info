@@ -186,11 +186,11 @@ The banner also shows and checks everyone on the open thread, not just the first
 | Unverified sender (⚠ amber) | A checked message had incomplete authentication |
 | Domain only (○ grey) | On To/Cc only, and all domain checks are clean |
 | Flagged (⚠ amber) | On To/Cc only, and the domain looks like a lookalike, does not accept mail, or the display name names a different address |
-| Your org (✓ grey) | Your own root domain |
+| Your org (✓ grey) | Your own root domain (from the signed-in Gmail account, never from message headers) |
 
 People who are only on To/Cc cannot be identity-checked, since anyone can type any address. For them, only the domain is checked:
 
-- **Accepts mail:** an MX lookup for the recipient root domain at `dns.google` (an A record counts when there is no MX; a null MX or NXDOMAIN means it does not accept mail; a failed lookup is never flagged). Your own domain is never looked up.
+- **Accepts mail:** an MX lookup for the recipient root domain at `dns.google` (an A record counts when there is no MX; a null MX or NXDOMAIN means it does not accept mail; a failed lookup is never flagged). Your own domain is never looked up; when the signed-in account cannot be read from the Gmail page, no MX lookups are made at all.
 - **Lookalike:** compared with your domain and every sender domain in the thread: small spelling differences, hyphens removed (`guidepoint-security` vs `guidepointsecurity`), the same name with a different TLD (`.co` vs `.com`), and look-alike characters (Cyrillic letters, `0` for `o`, `1` for `l`, `rn` for `m`) whether written in plain ASCII, Unicode or punycode. Country suffixes such as `com.my` and `com.co` are treated as suffixes, so `maybannk.com.my` is compared with `maybank.com.my` rather than lumped together under `com.my`. Exact matches are never flagged.
 - **Display name:** a display name that contains an email address or a domain from a different organization than the actual address (for example `"ceo@company.com" <x@evil.com>`). Plain personal names are never flagged.
 
