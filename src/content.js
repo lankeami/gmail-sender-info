@@ -65,6 +65,16 @@
   }
 
   /**
+   * The key a message container is stored under in expandedMessageChecks:
+   * its data-legacy-message-id, else its messageIdHex(). getThreadMessageIds
+   * emits these keys and getBannerSenderEl looks them up, so both must use
+   * this one function.
+   */
+  function messageKey(el) {
+    return el.getAttribute('data-legacy-message-id') || messageIdHex(el);
+  }
+
+  /**
    * True only when this message's fetched raw headers (expandedMessageChecks)
    * show it was sent by you (isSentByMeHeaders). Missing, failed or inbound
    * results are false.
@@ -92,7 +102,7 @@
       const el = expanded[i].querySelector('.gD[email]');
       if (!el) continue;
       if (me && senderAddr(el) === me
-        && confirmedSentByMe(expanded[i].getAttribute('data-legacy-message-id') || messageIdHex(expanded[i]))) {
+        && confirmedSentByMe(messageKey(expanded[i]))) {
         if (!latestOwn) latestOwn = el;
         continue;
       }
@@ -534,10 +544,10 @@
     const room = threadId ? THREAD_MESSAGE_CAP - 1 : THREAD_MESSAGE_CAP;
     const seen = new Set();
     const ordered = [];
-    // A message with only data-message-id is emitted as its hex id
-    // (messageIdHex), the same key getBannerSenderEl looks up.
+    // messageKey(): a message with only data-message-id is emitted as its hex
+    // id, the same key getBannerSenderEl looks up.
     const expanded = Array.from(root.querySelectorAll(MESSAGE_CONTAINER_SEL))
-      .map(el => el.getAttribute('data-legacy-message-id') || messageIdHex(el));
+      .map(messageKey);
     for (let i = expanded.length - 1; i >= 0 && ordered.length < room; i--) {
       const v = String(expanded[i] || '').trim();
       if (!v || v === threadId || seen.has(v)) continue;

@@ -169,6 +169,7 @@ const normEmail = eval('(' + extractFunction(srcFile, 'normEmail') + ')');
 const senderAddr = eval('(' + extractFunction(srcFile, 'senderAddr') + ')');
 const isSentByMeHeaders = eval('(' + extractFunction(srcFile, 'isSentByMeHeaders') + ')');
 const messageIdHex = eval('(' + extractFunction(srcFile, 'messageIdHex') + ')');
+const messageKey = eval('(' + extractFunction(srcFile, 'messageKey') + ')');
 const confirmedSentByMe = eval('(' + extractFunction(srcFile, 'confirmedSentByMe') + ')');
 const getAccountEmail = eval('(' + extractFunction(srcFile, 'getAccountEmail') + ')');
 const findSenderEl = eval('(' + extractFunction(srcFile, 'findSenderEl') + ')');
