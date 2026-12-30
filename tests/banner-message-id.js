@@ -281,7 +281,7 @@ console.log('getEmailFromView — your own reply carries only data-message-id');
 console.log('identity carried through: a spoof from your address is the message checked');
 {
   const TITLE = 'NDA - me@mycorp.example - Mycorp Mail';
-  const spoof = message({ legacy: '18c00000000000s1'.replace('s', 'a'), decimal: '1785000000000000081', email: ME, name: 'Me (spoof)' });
+  const spoof = message({ legacy: '18c00000000000a1', decimal: '1785000000000000081', email: ME, name: 'Me (spoof)' });
   const mine = message({ legacy: '18c00000000000b2', decimal: '1785000000000000082', email: ME, name: 'Me' });
   const g = load(thread(EXT_LATEST, spoof, mine), '', TITLE);
   g.checks.results.set('18c00000000000b2', { headers: 'From: Me <me@mycorp.example>\r\nTo: x@y.example\r\n' }); // confirmed sent
