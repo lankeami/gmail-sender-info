@@ -53,7 +53,7 @@ gmail-sender-info/
 │   ├── postmessage-origin.js     # Every content <-> MAIN world postMessage targets window.location.origin and has a listener (node tests/postmessage-origin.js)
 │   ├── bimi-https.js             # lookupBimi returns only https .svg logo URLs (node tests/bimi-https.js)
 │   ├── cache-key-domain.js       # Background cache keyed by sender domain with 24h TTL, cleared on install (node tests/cache-key-domain.js)
-│   ├── docs-thread-participants.js # Spec/sketch present; CLAUDE.md, README and privacy policy document thread participants (node tests/docs-thread-participants.js)
+│   ├── docs-thread-participants.js # Structural doc checks only: spec/sketch present, CLAUDE.md lists the thread-participant classes, states, functions and every test file, README and privacy policy disclose dns.google MX and the print view (node tests/docs-thread-participants.js)
 │   └── ws-version.js             # Lockfile ws (jsdom test dep) is >= 8.23.0 and dev-only; enforced by the `overrides` entry in package.json (node tests/ws-version.js)
 └── CLAUDE.md
 ```
