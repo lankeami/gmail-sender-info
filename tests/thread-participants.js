@@ -71,7 +71,7 @@ const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'content.js'), 'ut
 const tldMatch = src.match(/const MULTI_PART_TLDS = new Set\(\[[\s\S]*?\]\);/);
 // Existing dependencies plus the functions under test. Add any helper the
 // implementation introduces to this list.
-const names = ['getRootDomain', 'getVerdict', 'buildThreadParticipants', 'groupByOrg', 'classifyOrg'];
+const names = ['getRootDomain', 'getVerdict', 'buildThreadParticipants', 'groupByOrg', 'classifyOrg', 'normalizePrintViewDate'];
 
 let fns;
 try {
@@ -83,7 +83,7 @@ try {
   console.log('\n0 passed, 1 failed');
   process.exit(1);
 }
-const { buildThreadParticipants, groupByOrg, classifyOrg } = fns;
+const { buildThreadParticipants, groupByOrg, classifyOrg, normalizePrintViewDate } = fns;
 
 let passed = 0;
 let failed = 0;
@@ -378,6 +378,27 @@ run('unparsed', () => {
   const ra = buildThreadParticipants({ printView: amb, rawMessages: introRaw, userEmail: ME });
   assert('ambiguousCount counts messages whose To/Cc could not be read unambiguously', ra.ambiguousCount === 1, ra.ambiguousCount);
   assert('ambiguousCount is 0 otherwise', clean.ambiguousCount === 0, clean.ambiguousCount);
+});
+
+
+console.log('normalizePrintViewDate makes print-view dates parseable');
+run('normalizePrintViewDate', () => {
+  const want = new Date(2026, 11, 28, 10, 15).getTime();
+  const cases = {
+    'Mon, Dec 28, 2026 at 10:15 AM': want,
+    'Mon, Dec 28, 2026, 10:15 AM (2 days ago)': want,
+    'Mon, Dec 28, 2026 at 10:15 AM': want,
+    'Mon, Dec 28, 2026 at 10:15 AM (2 days ago)': want,
+    'Mon, Dec 28, 2026 at 10:15 AM': want,
+  };
+  for (const [input, expected] of Object.entries(cases)) {
+    const out = normalizePrintViewDate(input);
+    assert(`${JSON.stringify(input)} parses to 10:15 local`, Date.parse(out) === expected, out);
+    assert(`${JSON.stringify(input)} has no nbsp / U+202F left`, !/[  ]/.test(out), out);
+  }
+  assert('empty string -> empty string', normalizePrintViewDate('') === '', normalizePrintViewDate(''));
+  assert('undefined -> empty string', normalizePrintViewDate(undefined) === '', normalizePrintViewDate(undefined));
+  assert('null -> empty string', normalizePrintViewDate(null) === '', normalizePrintViewDate(null));
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

@@ -257,8 +257,9 @@ function printViewDate(d) {
  * sender is the first message. Waits for the banner, the AI line and the
  * people chip to settle, then reports the final prompt state.
  * messages: [{ id, email, name, date: Date, ar: 'Authentication-Results: ...' }]
+ * pvDate: formats a message Date as the print view shows it (default printViewDate).
  */
-async function openThread(session, { messages, to, cc, ai, noMail, participantsError = null, noPermId = false, expectRows = true }) {
+async function openThread(session, { messages, to, cc, ai, noMail, participantsError = null, noPermId = false, expectRows = true, pvDate = printViewDate }) {
   const { window, skips, scripted } = session;
   const before = skips.length;
   scripted.ai = ai;
@@ -275,7 +276,7 @@ async function openThread(session, { messages, to, cc, ai, noMail, participantsE
   scripted.auth = scripted.authById[messages[0].id];
   scripted.participants = messages.map((m) => ({
     from: { name: m.name, email: m.email },
-    date: printViewDate(m.date),
+    date: pvDate(m.date),
     to: to || [],
     cc: cc || [],
   }));
@@ -602,6 +603,20 @@ async function openThread(session, { messages, to, cc, ai, noMail, participantsE
     check('cached rows stay visible when the fresh print-view fetch fails',
       cachedOpen.settled && cachedOpen.rowStates.length === warm.rowStates.length
       && !!chipOf(cachedOpen) && chipOf(cachedOpen).style.display !== 'none');
+  }
+
+  console.log('thread participants: print-view dates with U+202F / nbsp still join');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const replyMsg = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    // Newer Gmail/ICU output: narrow no-break space before AM/PM, nbsp elsewhere, relative suffix.
+    const unicodeDate = (d) => printViewDate(d).replace(' AM', ' AM').replace(' PM', ' PM')
+      .replace(' at ', ' at ') + ' (2 days ago)';
+    const r = await openThread(boot(eligibleStore()), {
+      messages: [opener, replyMsg], to: [{ name: 'Me', email: 'me@mine.test' }], ai: 'Ok', pvDate: unicodeDate,
+    });
+    check('U+202F print-view dates: thread settles', r.settled);
+    check('U+202F print-view dates: reply org is verified', r.rowByDomain['beta.test'] === 'verified', r.rowByDomain);
   }
 
   console.log('thread participants: own identity comes from the Gmail account, not Delivered-To');
