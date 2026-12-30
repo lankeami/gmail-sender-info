@@ -80,29 +80,49 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
     const env = 'team@googlegroups.com';
     const checks = fns.computeRecipientChecks(raw([
       arFor('googlegroups.com', 'pass'), 'From: "Alice via Team" <team@googlegroups.com>', 'List-Id: <team.googlegroups.com>',
-      'X-Google-Group-Id: 123456789', 'X-Original-Sender: alice@orig.example',
+      'X-Google-Group-Id: 123456789', 'X-Original-Sender: alice@orig.example', 'Reply-To: alice@orig.example',
     ]), env);
     assert('listForwarded is true', checks.listForwarded === true, checks.listForwarded);
     assert('aiScoringSender returns the original sender', fns.aiScoringSender(env, checks) === 'alice@orig.example', fns.aiScoringSender(env, checks));
+    assert('Reply-To to the original sender is not a mismatch', !checks.replyToMismatch, checks.replyToMismatch);
+
+    const padded = 'Team@GoogleGroups.com ';
+    const pChecks = fns.computeRecipientChecks(raw([
+      arFor('googlegroups.com', 'pass'), 'From: "Alice via Team" <Team@GoogleGroups.com>',
+      'X-Google-Group-Id: 123456789', 'X-Original-Sender: alice@orig.example',
+    ]), padded);
+    assert('mixed-case padded googlegroups.com envelope: listForwarded is true', pChecks.listForwarded === true, pChecks.listForwarded);
+    assert('mixed-case padded envelope: aiScoringSender returns the original sender', fns.aiScoringSender(padded, pChecks) === 'alice@orig.example', fns.aiScoringSender(padded, pChecks));
   }
 
-  console.log('4. Google Groups header with failing DMARC: the envelope is scored');
+  console.log('4. googlegroups.com envelope with X-Google-Group-Id but failing DMARC: the envelope is scored');
   {
-    const env = 'team@groups.example';
+    const env = 'team@googlegroups.com';
     const checks = fns.computeRecipientChecks(raw([
-      FAIL_AR, 'From: team@groups.example', 'X-Google-Group-Id: 123', 'X-Original-Sender: alice@orig.example',
+      arFor('googlegroups.com', 'fail'), 'From: team@googlegroups.com', 'X-Google-Group-Id: 123', 'X-Original-Sender: alice@orig.example',
     ]), env);
     assert('listForwarded is false', checks.listForwarded === false, checks.listForwarded);
     assert('aiScoringSender returns the envelope', fns.aiScoringSender(env, checks) === env);
   }
 
-  console.log('5. Google Groups header with no Authentication-Results: the envelope is scored');
+  console.log('5. googlegroups.com envelope with X-Google-Group-Id but no Authentication-Results: the envelope is scored');
   {
-    const env = 'team@groups.example';
+    const env = 'team@googlegroups.com';
     const checks = fns.computeRecipientChecks(raw([
-      'From: team@groups.example', 'X-Google-Group-Id: 123', 'X-Original-Sender: alice@orig.example',
+      'From: team@googlegroups.com', 'X-Google-Group-Id: 123', 'X-Original-Sender: alice@orig.example',
     ]), env);
     assert('listForwarded is false', checks.listForwarded === false, checks.listForwarded);
+    assert('aiScoringSender returns the envelope', fns.aiScoringSender(env, checks) === env);
+  }
+
+  console.log('5b. googlegroups.com envelope with DMARC pass but no X-Google-Group-Id: the envelope is scored');
+  {
+    const env = 'team@googlegroups.com';
+    const checks = fns.computeRecipientChecks(raw([
+      arFor('googlegroups.com', 'pass'), 'From: team@googlegroups.com', 'X-Original-Sender: alice@orig.example',
+    ]), env);
+    assert('listForwarded is false', checks.listForwarded === false, checks.listForwarded);
+    assert('aiScoringSender returns the envelope', fns.aiScoringSender(env, checks) === env, fns.aiScoringSender(env, checks));
   }
 
   console.log('6. aiScoringSender ignores origSender unless listForwarded === true');
