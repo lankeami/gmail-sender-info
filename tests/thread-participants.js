@@ -353,6 +353,21 @@ run('own', () => {
   assert('own domain with a caution sender → unverified-sender', spoofOwn.state === 'unverified-sender', spoofOwn);
   assert('own caution facts say "your org" and "auth incomplete"',
     /your org/.test(facts(spoofOwn)) && /auth incomplete/.test(facts(spoofOwn)), spoofOwn);
+  // A collapsed, unchecked own-domain message could be a spoof too: same
+  // partial-check rule as other orgs, so no reassuring check mark.
+  const partialOwn = classifyOrg(org('acme.com', [sender('ceo@acme.com', ['trusted'], 3)], [rcpt(ME)], true), {});
+  assert('own domain with unchecked colleague messages → sender-unchecked', partialOwn.state === 'sender-unchecked', partialOwn);
+  assert('partial own facts say "your org" and "1 of 3 checked"',
+    /your org/.test(facts(partialOwn)) && /1 of 3 checked/.test(facts(partialOwn)), partialOwn);
+  const noneOwn = classifyOrg(org('acme.com', [sender('ceo@acme.com', [], 2)], [rcpt(ME)], true), {});
+  assert('own domain with no checked colleague message → sender-unchecked', noneOwn.state === 'sender-unchecked', noneOwn);
+  assert('unchecked own facts say "your org" and "0 of 2 checked"',
+    /your org/.test(facts(noneOwn)) && /0 of 2 checked/.test(facts(noneOwn)), noneOwn);
+  // Your own sent messages are not inbound mail and carry no checks: they
+  // never make your org unchecked.
+  const you = { email: ME, name: 'Me', label: 'You', isYou: true, sentCount: 2, checks: [] };
+  const mine = classifyOrg(org('acme.com', [you, sender('alice@acme.com', ['trusted'])], [], true), {});
+  assert('your own unchecked sent messages keep the row own', mine.state === 'own', mine);
 });
 
 console.log('end to end: intro thread');
