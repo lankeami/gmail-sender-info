@@ -1,6 +1,6 @@
 /**
  * getRootDomain exists in both src/content.js and src/background.js. Both must
- * return the same root, including <generic SLD>.<cc> suffixes missing from
+ * return the same root, including public <SLD>.<cc> suffixes in
  * MULTI_PART_TLDS (com.my, com.co, gob.mx), so the banner's root domain, BIMI
  * root lookups and thread-participant grouping never disagree (issue #79).
  * Run: node tests/root-domain-parity.js
@@ -26,16 +26,23 @@ function extractFn(src, name) {
 function load(file) {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', file), 'utf8');
   const parts = [extract(src, /const MULTI_PART_TLDS = new Set\(\[[\s\S]*?\]\);/)];
-  const generic = src.match(/const GENERIC_SLDS = new Set\(\[[\s\S]*?\]\);/);
-  if (generic) parts.push(generic[0]);
   parts.push(extractFn(src, 'getRootDomain'));
-  return new Function(`${parts.join('\n')}\nreturn getRootDomain;`)();
+  return new Function(`${parts.join('\n')}\nreturn { getRootDomain, MULTI_PART_TLDS };`)();
 }
 
 let passed = 0;
 let failed = 0;
-const contentRoot = load('content.js');
-const bgRoot = load('background.js');
+const contentMod = load('content.js');
+const bgMod = load('background.js');
+const contentRoot = contentMod.getRootDomain;
+const bgRoot = bgMod.getRootDomain;
+{
+  const a = [...contentMod.MULTI_PART_TLDS].sort().join(',');
+  const b = [...bgMod.MULTI_PART_TLDS].sort().join(',');
+  const ok = a === b;
+  console.log(`  ${ok ? 'PASS' : 'FAIL'}: MULTI_PART_TLDS identical in content.js and background.js`);
+  ok ? passed++ : failed++;
+}
 const cases = {
   'maybank.com.my': 'maybank.com.my',
   'online.maybank.com.my': 'maybank.com.my',

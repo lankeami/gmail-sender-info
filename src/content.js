@@ -946,25 +946,55 @@
     'com.ar', 'org.ar', 'net.ar',
     'co.th', 'or.th', 'in.th',
     'com.tr', 'org.tr', 'net.tr',
+    // Further public second-level suffixes under country TLDs (ICANN section of
+    // the Public Suffix List). Only listed pairs get a 3-label root: a
+    // registrable pair such as go.tv or co.nu must collapse to 2 labels, or its
+    // owner could mint one root per recipient and get per-recipient DNS queries.
+    'ltd.uk', 'plc.uk', 'nhs.uk', 'sch.uk', 'police.uk',
+    'ac.nz', 'govt.nz',
+    'gov.in', 'ac.in', 'edu.in', 'res.in',
+    'gov.za', 'ac.za', 'edu.za',
+    'go.jp',
+    'gov.br', 'edu.br',
+    'gob.mx', 'edu.mx',
+    'gov.cn', 'edu.cn', 'ac.cn',
+    'ac.kr', 'go.kr',
+    'gov.sg', 'edu.sg',
+    'gov.hk', 'edu.hk', 'idv.hk',
+    'gov.il', 'ac.il',
+    'gov.tw', 'edu.tw', 'idv.tw',
+    'gob.ar', 'gov.ar', 'edu.ar',
+    'go.th', 'ac.th',
+    'gov.tr', 'edu.tr',
+    'com.my', 'net.my', 'org.my', 'gov.my', 'edu.my',
+    'com.co', 'net.co', 'org.co', 'gov.co', 'edu.co',
+    'co.id', 'or.id', 'ac.id', 'go.id', 'net.id', 'web.id',
+    'com.pk', 'net.pk', 'org.pk', 'gov.pk', 'edu.pk',
+    'com.ph', 'net.ph', 'org.ph', 'gov.ph', 'edu.ph',
+    'com.vn', 'net.vn', 'gov.vn', 'edu.vn',
+    'com.eg', 'gov.eg', 'edu.eg',
+    'com.sa', 'gov.sa', 'edu.sa',
+    'com.pe', 'gob.pe', 'edu.pe',
+    'com.ec', 'com.ve', 'gob.ve', 'com.uy', 'com.py', 'com.bo', 'gob.cl',
+    'com.ng', 'gov.ng', 'edu.ng', 'com.gh', 'gov.gh',
+    'co.ke', 'or.ke', 'go.ke', 'ac.ke', 'co.tz', 'co.ug', 'co.zw',
+    'com.kw', 'com.qa', 'com.bd', 'com.lb', 'com.np', 'com.ua', 'gov.ua',
+    'com.pl', 'net.pl', 'org.pl', 'gov.pl',
+    'com.es', 'org.es', 'gob.es', 'edu.es',
+    'com.gr', 'gov.gr',
+    'co.at', 'or.at', 'ac.at', 'gv.at',
+    'com.ly', 'org.ly', 'net.ly', 'gov.ly',
+    'com.io', 'net.io', 'org.io', 'gov.io',
+    'com.ai', 'net.ai', 'org.ai', 'off.ai',
+    'co.me', 'ac.me', 'net.me', 'org.me', 'gov.me',
   ]);
 
-  // Generic second-level labels used under many 2-letter country TLDs
-  // (com.my, com.co, gob.mx...). A `<generic>.<cc>` suffix missing from
-  // MULTI_PART_TLDS is still treated as a public suffix, so two different
-  // organizations under it never share a root domain.
-  const GENERIC_SLDS = new Set([
-    'com', 'co', 'net', 'org', 'gov', 'edu', 'ac', 'or', 'ne', 'go',
-    'mil', 'ltd', 'plc', 'gob', 'nic',
-  ]);
 
   function getRootDomain(domain) {
     const parts = domain.toLowerCase().split('.');
     if (parts.length <= 2) return domain.toLowerCase();
     const lastTwo = parts.slice(-2).join('.');
     if (MULTI_PART_TLDS.has(lastTwo)) return parts.slice(-3).join('.');
-    if (/^[a-z]{2}$/.test(parts[parts.length - 1]) && GENERIC_SLDS.has(parts[parts.length - 2])) {
-      return parts.slice(-3).join('.');
-    }
     return parts.slice(-2).join('.');
   }
 
