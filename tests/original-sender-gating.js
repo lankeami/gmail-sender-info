@@ -46,6 +46,8 @@ const buildAiUserPrompt = new Function('sanitizeForPrompt', 'return (' + extract
 
 const PASS_AR = 'Authentication-Results: mx.google.com; spf=pass; dkim=pass; dmarc=pass';
 const FAIL_AR = 'Authentication-Results: mx.google.com; spf=fail; dkim=fail; dmarc=fail';
+// Realistic results naming the domain they cover (header.from).
+const arFor = (domain, r) => `Authentication-Results: mx.google.com; dkim=${r} header.i=@${domain}; spf=${r} smtp.mailfrom=${domain}; dmarc=${r} (p=NONE) header.from=${domain}`;
 
 function raw(lines) { return { headers: lines.join('\r\n') }; }
 
@@ -73,11 +75,11 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
     assert('aiScoringSender returns the envelope', fns.aiScoringSender(env, checks) === env);
   }
 
-  console.log('3. Genuine Google Groups message: the original sender is scored');
+  console.log('3. Genuine Google Groups message (googlegroups.com relay): the original sender is scored');
   {
-    const env = 'team@groups.example';
+    const env = 'team@googlegroups.com';
     const checks = fns.computeRecipientChecks(raw([
-      PASS_AR, 'From: "Alice via Team" <team@groups.example>', 'List-Id: <team.groups.example>',
+      arFor('googlegroups.com', 'pass'), 'From: "Alice via Team" <team@googlegroups.com>', 'List-Id: <team.googlegroups.com>',
       'X-Google-Group-Id: 123456789', 'X-Original-Sender: alice@orig.example',
     ]), env);
     assert('listForwarded is true', checks.listForwarded === true, checks.listForwarded);
@@ -132,9 +134,9 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
       for (const l of listeners) await l({ source: win, data: { type: 'gsi-fetch-headers', messageId: 't', requestId: 1 } });
       return posted.find(m => m.type === 'gsi-headers-result' && m.requestId === 1);
     }
-    const genuine = await run([PASS_AR, 'From: team@groups.example', 'X-Google-Group-Id: 42', 'X-Original-Sender: alice@orig.example'].join('\n'), 'hi');
+    const genuine = await run([PASS_AR, 'From: team@googlegroups.com', 'X-Google-Group-Id: 42', 'X-Original-Sender: alice@orig.example'].join('\n'), 'hi');
     assert('googleGroup set from a real header', genuine && genuine.authData && genuine.authData.googleGroup === true, genuine && genuine.authData);
-    const gChecks = genuine && fns.computeRecipientChecks(genuine, 'team@groups.example');
+    const gChecks = genuine && fns.computeRecipientChecks(genuine, 'team@googlegroups.com');
     assert('HTML path: genuine Google Groups is listForwarded', gChecks && gChecks.listForwarded === true, gChecks);
     const forged = await run([PASS_AR, 'From: ceo@attacker.com', 'X-Original-Sender: ceo@bank.com'].join('\n'), 'X-Google-Group-Id: 99');
     assert('googleGroup not set from body or summary table', forged && forged.authData && !forged.authData.googleGroup, forged && forged.authData);
@@ -178,6 +180,35 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
     ]), env);
     assert('forged: listForwarded is false', checks.listForwarded === false, checks.listForwarded);
     assert('forged: the Reply-To mismatch is still reported', !!checks.replyToMismatch && checks.replyToMismatch.replyToDomain === 'evil.com', checks.replyToMismatch);
+  }
+
+  console.log('10. Self-forged X-Google-Group-Id on an attacker domain that passes DMARC: the envelope is scored (#86 review)');
+  {
+    const env = 'ceo@attacker.com';
+    const checks = fns.computeRecipientChecks(raw([
+      arFor('attacker.com', 'pass'), 'From: "Bank Inc" <ceo@attacker.com>', 'X-Google-Group-Id: 1',
+      'X-Original-Sender: ceo@bank.com', 'Reply-To: ceo@bank.com',
+    ]), env);
+    assert('attacker domain: listForwarded is false', checks.listForwarded === false, checks.listForwarded);
+    assert('attacker domain: aiScoringSender returns the envelope', fns.aiScoringSender(env, checks) === env, fns.aiScoringSender(env, checks));
+    assert('attacker domain: Reply-To to the claimed domain is still a mismatch', !!checks.replyToMismatch, checks.replyToMismatch);
+    const prompt = buildAiUserPrompt({ displayName: 'Bank Inc', subject: 'Hi', bodyText: 'Hello there',
+      auth: { spf: 'pass', dkim: 'pass', dmarc: 'pass' }, senderEmail: fns.aiScoringSender(env, checks),
+      envelopeEmail: env, claimedOriginalSender: 'ceo@bank.com' });
+    const lines = prompt.split('\n');
+    assert('attacker domain: the prompt scores the envelope', lines.includes('Sender Email: ceo@attacker.com'), lines);
+    const claim = lines.find(l => l.includes('ceo@bank.com'));
+    assert('attacker domain: the bank address is only an unverified claim', !!claim && /unverified/i.test(claim) && !/^Sender Email:/.test(claim), claim);
+  }
+
+  console.log('11. Custom-domain Google Group (not googlegroups.com): fail closed, the envelope is scored');
+  {
+    const env = 'team@company.example';
+    const checks = fns.computeRecipientChecks(raw([
+      arFor('company.example', 'pass'), 'From: team@company.example', 'X-Google-Group-Id: 7', 'X-Original-Sender: alice@orig.example',
+    ]), env);
+    assert('custom domain: listForwarded is false', checks.listForwarded === false, checks.listForwarded);
+    assert('custom domain: aiScoringSender returns the envelope', fns.aiScoringSender(env, checks) === env);
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);

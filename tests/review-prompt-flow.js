@@ -1174,7 +1174,7 @@ async function openThread(session, {
     // Not rendered on the first extraction, so the 500 ms retry runs too.
     body.checkVisibility = () => shown;
     Object.defineProperty(body, 'innerText', { get() { return this.textContent; } });
-    mountMessage(doc, { id: 'ccc888', email: 'list@groups.example', bodyEl: body });
+    mountMessage(doc, { id: 'ccc888', email: 'list@googlegroups.com', bodyEl: body });
     await waitFor(() => (window.__extractCalls || []).length >= 1, 4000);
     shown = true;
     const sent = await waitFor(() => scripted.analyzed[0] || false, 4000);
@@ -1182,7 +1182,7 @@ async function openThread(session, {
     check('mailing list: the AI request is sent', !!sent);
     check('mailing list: the first extraction and the 500 ms retry both ran', calls.length === 2);
     check('mailing list: every extraction gets the envelope and the X-Original-Sender',
-      calls.length > 0 && calls.every(([env, linkSender]) => env === 'list@groups.example' && linkSender === 'orig@x0.example'));
+      calls.length > 0 && calls.every(([env, linkSender]) => env === 'list@googlegroups.com' && linkSender === 'orig@x0.example'));
     check('mailing list: emailData.senderEmail is the X-Original-Sender', !!sent && sent.senderEmail === 'orig@x0.example');
   }
 
