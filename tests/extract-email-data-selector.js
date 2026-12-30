@@ -51,7 +51,6 @@ const document = {
 const src = path.join(__dirname, '..', 'src', 'content.js');
 // eval is safe here: input is this repo's own committed source.
 const findSenderEl = eval('(' + extractFunction(src, 'findSenderEl') + ')');
-const getBannerSenderEl = eval('(' + extractFunction(src, 'getBannerSenderEl') + ')');
 
 let passed = 0;
 let failed = 0;

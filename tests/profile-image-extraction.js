@@ -100,9 +100,14 @@ class El {
     return remaining.length === 0;
   }
 
+  /** Selector list ("a, b"): matches when any compound selector does. */
+  _matchesList(sel) {
+    return sel.split(',').some(s => this._matches(s));
+  }
+
   querySelector(sel) {
     for (const child of this._children) {
-      if (child._matches(sel)) return child;
+      if (child._matchesList(sel)) return child;
       const found = child.querySelector(sel);
       if (found) return found;
     }
@@ -112,7 +117,7 @@ class El {
   querySelectorAll(sel) {
     const results = [];
     for (const child of this._children) {
-      if (child._matches(sel)) results.push(child);
+      if (child._matchesList(sel)) results.push(child);
       results.push(...child.querySelectorAll(sel));
     }
     return results;
@@ -155,9 +160,16 @@ const isGoogleDefaultAvatarUrl = eval(
   '(' + extractFunction(srcFile, 'isGoogleDefaultAvatarUrl') + ')'
 );
 // extractProfileImageUrl finds the sender via these helpers (issue #81).
+// The full dependency set of getBannerSenderEl is loaded, so a fixture whose
+// account matches a sender exercises the sent-by-you skip instead of throwing.
+const expandedMessageChecks = { results: new Map() };
+const isSentByMeHeaders = eval('(' + extractFunction(srcFile, 'isSentByMeHeaders') + ')');
+const messageIdHex = eval('(' + extractFunction(srcFile, 'messageIdHex') + ')');
+const confirmedSentByMe = eval('(' + extractFunction(srcFile, 'confirmedSentByMe') + ')');
 const getAccountEmail = eval('(' + extractFunction(srcFile, 'getAccountEmail') + ')');
 const findSenderEl = eval('(' + extractFunction(srcFile, 'findSenderEl') + ')');
 const getBannerSenderEl = eval('(' + extractFunction(srcFile, 'getBannerSenderEl') + ')');
+const resolveSenderEl = eval('(' + extractFunction(srcFile, 'resolveSenderEl') + ')');
 const extractProfileImageUrl = eval(
   '(' + extractFunction(srcFile, 'extractProfileImageUrl') + ')'
 );
@@ -468,5 +480,53 @@ console.log('\n--- Bug: Picks sender avatar, skips other person\'s ---');
 }
 
 // --- Summary ---
+// =========================================================================
+// Issue #81 review: the avatar comes from the same message as the verdict
+// (resolveSenderEl). An envelope that matches no sender gets no photo, never
+// another sender's avatar.
+// =========================================================================
+console.log('\n--- Envelope with no matching sender: no photo from another sender ---');
+{
+  const bobPhoto = 'https://lh3.googleusercontent.com/a/bob-photo';
+  const bobSpan = new El('span', { class: 'gD', email: 'bob@example.com' });
+  const gE = new El('div', { class: 'gE' });
+  gE.append(bobSpan);
+  const avatar = new El('img', { class: 'ajn', src: bobPhoto });
+  const msg = new El('div', { class: 'adn', 'data-legacy-message-id': '18c0000000000001' });
+  msg.append(gE, avatar);
+  const doc = new El('div');
+  doc.append(msg);
+  global.document = doc;
+  const result = extractProfileImageUrl('alice@example.com');
+  assert('no photo when the envelope matches no .gD[email]', result.url, null);
+  delete global.document;
+}
+{
+  // Your own confirmed reply is the latest message: its avatar is not used
+  // for the external sender, and the account fixture does not throw.
+  const alicePhoto = 'https://lh3.googleusercontent.com/a/alice-photo';
+  const mePhoto = 'https://lh3.googleusercontent.com/a/me-photo';
+  const mk = (id, email, src) => {
+    const span = new El('span', { class: 'gD', email });
+    const gE = new El('div', { class: 'gE' });
+    gE.append(span);
+    const m = new El('div', { class: 'adn', 'data-legacy-message-id': id });
+    m.append(gE, new El('img', { class: 'ajn', src }));
+    return m;
+  };
+  const doc = new El('div');
+  doc.title = 'Subj - me@mycorp.example - Gmail';
+  doc.append(mk('18c0000000000001', 'alice@example.com', alicePhoto), mk('18c0000000000002', 'me@mycorp.example', mePhoto));
+  global.document = doc;
+  expandedMessageChecks.results.set('18c0000000000002', { headers: 'From: Me <me@mycorp.example>\r\nTo: alice@example.com\r\n' });
+  let result = null;
+  let error = null;
+  try { result = extractProfileImageUrl('alice@example.com'); } catch (e) { error = e; }
+  assert('account fixture matching a sender does not throw', error && String(error), null);
+  assert('external sender gets their own avatar', result && result.url, alicePhoto);
+  expandedMessageChecks.results.clear();
+  delete global.document;
+}
+
 console.log(`\n${passed + failed} tests: ${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);
