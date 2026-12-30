@@ -2558,6 +2558,10 @@
    * links are dropped.
    */
   function collectBodyLinks(visibleBody, cache, senderEmail) {
+    // Same caps as buildAiUserPrompt() in page-fetch.js (MAIN world, so the
+    // constants cannot be shared): keep the two in sync.
+    const MAX_VISIBLE_LINKS = 20;
+    const MAX_CONCEALED_LINKS = 5;
     const isVisible = (a) => textNodesOf(a).some(n => isTextShown(n.parentElement, cache))
       || Array.from(a.querySelectorAll('img, svg, picture, video, canvas')).some(m => isRendered(m));
     const isLaidOut = (a) => hasLayoutBox(a) || Array.from(a.querySelectorAll('*')).some(hasLayoutBox);
@@ -2566,27 +2570,34 @@
       return href && !href.startsWith('mailto:') && isLaidOut(a);
     });
     const shown = [];
-    const seenShown = new Set();
+    const seenShown = new Map();
     const shownOrigins = new Set();
     const concealedAnchors = [];
     for (const a of anchors) {
       if (!isVisible(a)) { concealedAnchors.push(a); continue; }
-      if (shown.length >= 20) continue;
+      if (shown.length >= MAX_VISIBLE_LINKS) continue;
       const url = realLinkUrl(a.getAttribute('href'));
       const text = shownTextOf(a, cache).trim().substring(0, 100);
       const key = url + '\n' + text;
-      if (seenShown.has(key)) continue;
-      seenShown.add(key);
+      const hiddenText = textNodesOf(a).some(n => !isTextShown(n.parentElement, cache));
+      const seen = seenShown.get(key);
+      if (seen) {
+        // Shown text leaves out concealed nodes, so a flagged anchor can share
+        // a key with a plain one: carry the flag onto the kept entry.
+        if (hiddenText) seen.hiddenText = true;
+        continue;
+      }
       const origin = httpOrigin(url);
       if (origin) shownOrigins.add(origin);
       const link = { href: url, text };
-      if (textNodesOf(a).some(n => !isTextShown(n.parentElement, cache))) link.hiddenText = true;
+      if (hiddenText) link.hiddenText = true;
+      seenShown.set(key, link);
       shown.push(link);
     }
     const senderDomain = typeof senderEmail === 'string' && senderEmail.includes('@')
       ? senderEmail.split('@').pop().trim().toLowerCase() : '';
     const isSenderHost = (host) => !!senderDomain
-      && (host === senderDomain || host.endsWith('.' + senderDomain) || senderDomain.endsWith('.' + host));
+      && (host === senderDomain || host.endsWith('.' + senderDomain));
     const foreign = [];
     const own = [];
     const seenConcealed = new Set();
@@ -2597,7 +2608,7 @@
       (isSenderHost(new URL(origin).hostname.toLowerCase()) ? own : foreign).push(origin);
     }
     const origins = foreign.concat(own);
-    const concealed = origins.slice(0, 5).map(href => ({ href, text: '(hidden link)', concealed: true }));
+    const concealed = origins.slice(0, MAX_CONCEALED_LINKS).map(href => ({ href, text: '(hidden link)', concealed: true }));
     return { links: shown.concat(concealed), hiddenLinksOmitted: origins.length - concealed.length };
   }
 

@@ -560,16 +560,18 @@ function buildAiUserPrompt(data) {
     lines.push(`Body (excerpt):\n| ${untrusted(data.bodyText, 2000)}`);
   }
   // Caps match collectBodyLinks() in content.js (isolated world, so not
-  // shared): 20 visible links plus 5 reserved slots for concealed origins, so
-  // a full visible list can never push the concealed ones out.
+  // shared; keep the two in sync): visible links plus reserved slots for
+  // concealed origins, so a full visible list can never push those out.
+  const MAX_VISIBLE_LINKS = 20;
+  const MAX_CONCEALED_LINKS = 5;
   const allLinks = Array.isArray(data.links) ? data.links.filter(l => l && typeof l === 'object') : [];
-  const visibleLinks = allLinks.filter(l => l.concealed !== true).slice(0, 20);
+  const visibleLinks = allLinks.filter(l => l.concealed !== true).slice(0, MAX_VISIBLE_LINKS);
   const concealedLinks = allLinks.filter(l => l.concealed === true);
-  const hiddenOmitted = concealedLinks.length - Math.min(concealedLinks.length, 5)
+  const hiddenOmitted = concealedLinks.length - Math.min(concealedLinks.length, MAX_CONCEALED_LINKS)
     + (Number.isInteger(data.hiddenLinksOmitted) && data.hiddenLinksOmitted > 0 ? data.hiddenLinksOmitted : 0);
   if (visibleLinks.length > 0 || concealedLinks.length > 0) {
     lines.push('Links in email:');
-    for (const link of visibleLinks.concat(concealedLinks.slice(0, 5))) {
+    for (const link of visibleLinks.concat(concealedLinks.slice(0, MAX_CONCEALED_LINKS))) {
       const text = untrusted(link.text, 200).replace(/\n\| /g, ' ');
       const href = untrusted(link.href, 500).replace(/\n\| /g, ' ');
       const flag = link.concealed !== true && link.hiddenText === true ? ' (contains hidden text)' : '';
