@@ -2840,7 +2840,7 @@
     // The same message as the verdict (resolveSenderEl); no match, no photo.
     const senderEl = resolveSenderEl(envelopeEmail);
     if (senderEl) {
-      const container = senderEl.closest('[data-message-id]')
+      const container = senderEl.closest(MESSAGE_CONTAINER_SEL)
         || senderEl.closest('.gE') || senderEl.closest('.gs')
         || senderEl.closest('.adn');
       // Gmail may render the avatar as a sibling of .gE (in a .go container
