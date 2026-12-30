@@ -2,6 +2,8 @@
 
 ## 2026-12-30
 
+- [bf8afb1](https://github.com/lankeami/gmail-sender-info/commit/bf8afb139c76efa67483d4d5edbe4b690bad1c56) Pin the banner to the latest expanded sender; case-insensitive sender match; fail closed with several messages open (#81)
+  Security findings on the getMessageId() change: - getBannerSenderEl(): the strip's sender is the latest expanded message's .gD[email], not the first .gD in the DOM (a collapsed opener with no id). getEmailFromView() and getMessageId() now use the same element, so the verdict is read from the message the strip shows - findSenderEl(): case-insensitive match in JS, no selector built from the address; used by getMessageId, extractEmailData and extractProfileImageUrl - Broad fallbacks (legacy id, data-message-id) only when exactly one message is expanded; with several open and no matching sender, null -> Caution, never another sender's auth
 - [a1b85b6](https://github.com/lankeami/gmail-sender-info/commit/a1b85b6ecf1968dc530c1fcd0f0b7ea5609c8a97) Audit page-fetch.js HTML sinks: only the policy-routed print-view parse remains (#81)
   Step 3 (track A): grep for innerHTML/outerHTML/insertAdjacentHTML/document.write/DOMParser in src/page-fetch.js finds only the DOMParser parse already routed through toPrintViewHTML() (gsi-print-view policy). No source change needed. Extend tests/print-view-trusted-types.js with a static sink audit over comment-stripped source, self-checked against planted sinks.
 - [ff217ed](https://github.com/lankeami/gmail-sender-info/commit/ff217ed516bbbd91f142c90cc4f46045de60bf7c) Let the people chip shrink with ellipsis so the strip fits the reading pane (#81)
