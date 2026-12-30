@@ -467,7 +467,11 @@ function buildAiUserPrompt(data) {
   else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
   const nonce = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
   const RESERVED = /\b(Other DMARC-authenticated senders in thread|Flagged participants|Authentication|Reply-To mismatch|Recipient|Sender Email|Note|Body|Display Name|Subject|Links in email)\s*:/gi;
-  const untrusted = (text, max) => sanitizeForPrompt(text, max)
+  // NFKC folds fullwidth punctuation/letters to ASCII and \p{Cf} drops
+  // zero-width and other format characters, so a confusable label
+  // ("Subject：", "Flagged​ participants:") is caught by RESERVED.
+  const fold = (text) => (typeof text === 'string' ? text.normalize('NFKC').replace(/\p{Cf}/gu, '') : text);
+  const untrusted = (text, max) => sanitizeForPrompt(fold(text), max)
     .replace(/<</g, '‹‹')
     .replace(RESERVED, '$1 -')
     .split('\n').join('\n| ');
