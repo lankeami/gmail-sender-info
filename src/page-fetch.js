@@ -169,6 +169,29 @@ function parsePrintViewSender(cell) {
   return { name, email: m[1].toLowerCase() };
 }
 
+/** Cached `gsi-print-view` Trusted Types policy, created on first use. */
+let printViewPolicy = null;
+
+/**
+ * Wrap print-view HTML for the inert DOMParser parse in
+ * parsePrintViewParticipants(). Gmail enforces Trusted Types in the MAIN world,
+ * where a plain string passed to DOMParser throws. The `gsi-print-view` policy
+ * (identity createHTML) is created lazily once and reused. It must never feed a
+ * live DOM sink. Returns the plain string only when `window.trustedTypes` is
+ * absent. If createPolicy throws, the error propagates (fail closed: the
+ * participants fetch rejects and the chip stays hidden; no plain-string retry).
+ * @param {string} html
+ * @returns {TrustedHTML|string}
+ */
+function toPrintViewHTML(html) {
+  const tt = window.trustedTypes;
+  if (!tt) return html;
+  if (!printViewPolicy) {
+    printViewPolicy = tt.createPolicy('gsi-print-view', { createHTML: (s) => s });
+  }
+  return printViewPolicy.createHTML(html);
+}
+
 /**
  * Parse Gmail's print view (`?view=pt&search=all&permthid=...`) into one record
  * per message. Reads ONLY the header rows of each top-level `table.message`:
@@ -188,7 +211,7 @@ function parsePrintViewSender(cell) {
  */
 function parsePrintViewParticipants(html) {
   if (typeof html !== 'string' || !html) return [];
-  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const doc = new DOMParser().parseFromString(toPrintViewHTML(html), 'text/html');
   const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
   const messages = [];
   let sawLabel = false;
