@@ -70,12 +70,13 @@ function load(html, hash = '', title = '') {
   });
   const expandedMessageChecks = { results: new Map() };
   const factory = new Function('document', 'window', 'expandedMessageChecks',
-    `${fnSource}\nreturn { getMessageId, getEmailFromView, extractEmailData, bannerKey };`);
+    `${fnSource}\nreturn { getMessageId, getEmailFromView, extractEmailData, bannerKey, messageIdHex };`);
   const fns = factory(window.document, window, expandedMessageChecks);
   const getMessageId = (...a) => fns.getMessageId(...a);
   getMessageId.getEmailFromView = fns.getEmailFromView;
   getMessageId.extractEmailData = fns.extractEmailData;
   getMessageId.bannerKey = fns.bannerKey;
+  getMessageId.messageIdHex = fns.messageIdHex;
   getMessageId.checks = expandedMessageChecks;
   return getMessageId;
 }
@@ -276,6 +277,30 @@ console.log('getEmailFromView — your own reply carries only data-message-id');
   assert('unconfirmed data-message-id-only reply is described', g.getEmailFromView() === ME, g.getEmailFromView());
   g.checks.results.set(BigInt(DEC).toString(16), { headers: 'From: Me <me@mycorp.example>\r\nTo: alice@partner.example\r\n' });
   assert('confirmation keyed by the hex of data-message-id skips your reply', g.getEmailFromView() === EXT, g.getEmailFromView());
+}
+
+console.log('messageIdHex — the one data-message-id parser, shared with getMessageId');
+{
+  const { window } = new JSDOM('<div id="a" data-message-id="#msg-f:123"></div><div id="b" data-message-id="abc"></div><div id="c"></div>'
+    + '<div id="d" data-message-id="#msg-f:1785000000000000003"></div><div id="e" data-message-id="fedcbaabcdef"></div>');
+  const g = load('');
+  const $ = (id) => window.document.getElementById(id);
+  assert('fewer than 10 digits → null', g.messageIdHex($('a')) === null, g.messageIdHex($('a')));
+  assert('no digits (short non-hex) → null', g.messageIdHex($('b')) === null, g.messageIdHex($('b')));
+  assert('no data-message-id attribute → null', g.messageIdHex($('c')) === null, g.messageIdHex($('c')));
+  assert('null element → null', g.messageIdHex(null) === null);
+  assert('#msg-f:<decimal> → hex', g.messageIdHex($('d')) === BigInt('1785000000000000003').toString(16), g.messageIdHex($('d')));
+  assert('hex-looking data-message-id is kept as-is (same as getMessageId)', g.messageIdHex($('e')) === 'fedcbaabcdef', g.messageIdHex($('e')));
+}
+{
+  // getMessageId and the sent-by-you confirmation must use the same key
+  const TITLE = 'NDA - me@mycorp.example - Mycorp Mail';
+  const ownHex = `<div class="adn ads" data-message-id="fedcbaabcdef"><span class="gD" email="${ME}">Me</span><div class="a3s ii">mine</div></div>`;
+  const g = load(thread(EXT_LATEST, ownHex), '', TITLE);
+  const r = g(ME);
+  assert('getMessageId uses the hex-looking id', r && r.id === 'fedcbaabcdef', r);
+  g.checks.results.set('fedcbaabcdef', { headers: 'From: Me <me@mycorp.example>\r\nTo: alice@partner.example\r\n' });
+  assert('confirmation keyed by that same id skips your reply', g.getEmailFromView() === EXT, g.getEmailFromView());
 }
 
 console.log('identity carried through: a spoof from your address is the message checked');
