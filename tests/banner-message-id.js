@@ -440,18 +440,19 @@ console.log('extractEmailData — hidden links and hidden bodies never reach the
     assert('a link sender override makes its origin own (pushed out)', !lh.includes('https://x0.example') && lh.includes('https://partner.example'), lh);
     assert('the envelope still selects the message', ld && ld.senderEmail === EXT, ld && ld.senderEmail);
     const scoring = new Function(`${extractFunction(src, 'addressDomain')}\n${extractFunction(src, 'aiScoringSender')}\nreturn aiScoringSender;`)();
-    assert('aiScoringSender: a foreign X-Original-Sender is scored', scoring(EXT, { origSender: 'orig@x0.example' }) === 'orig@x0.example');
-    assert('aiScoringSender: same-domain original sender keeps the envelope', scoring('a@list.example', { origSender: 'b@list.example' }) === 'a@list.example');
+    assert('aiScoringSender: a foreign X-Original-Sender is scored', scoring(EXT, { origSender: 'orig@x0.example', listForwarded: true }) === 'orig@x0.example');
+    assert('aiScoringSender: same-domain original sender keeps the envelope', scoring('a@list.example', { origSender: 'b@list.example', listForwarded: true }) === 'a@list.example');
+    assert('aiScoringSender: an unforwarded X-Original-Sender keeps the envelope (#85)', scoring(EXT, { origSender: 'orig@x0.example' }) === EXT);
     assert('aiScoringSender: no checks keeps the envelope', scoring(EXT, null) === EXT && scoring(EXT, {}) === EXT);
-    assert('aiScoringSender: malformed original sender keeps the envelope', scoring(EXT, { origSender: 'no-at-sign' }) === EXT && scoring(EXT, { origSender: 42 }) === EXT);
+    assert('aiScoringSender: malformed original sender keeps the envelope', scoring(EXT, { origSender: 'no-at-sign', listForwarded: true }) === EXT && scoring(EXT, { origSender: 42, listForwarded: true }) === EXT);
     // X-Original-Sender is sender-controlled: only a single-@ address with a
     // valid multi-label hostname is used, compared case-insensitively (#84 review).
-    assert('aiScoringSender: a single-label domain (a@com) keeps the envelope', scoring(EXT, { origSender: 'a@com' }) === EXT, scoring(EXT, { origSender: 'a@com' }));
-    assert('aiScoringSender: two @ signs keep the envelope', scoring(EXT, { origSender: 'a@b@evil.com' }) === EXT, scoring(EXT, { origSender: 'a@b@evil.com' }));
-    assert('aiScoringSender: an invalid hostname keeps the envelope', scoring(EXT, { origSender: 'a@evil..com' }) === EXT && scoring(EXT, { origSender: 'a@-evil.com' }) === EXT && scoring(EXT, { origSender: 'a@' }) === EXT);
-    assert('aiScoringSender: same domain in another case keeps the envelope', scoring('a@list.example', { origSender: 'b@LIST.Example' }) === 'a@list.example', scoring('a@list.example', { origSender: 'b@LIST.Example' }));
-    assert('aiScoringSender: a valid foreign original sender in mixed case is still scored', scoring('a@list.example', { origSender: 'b@Orig.Example' }) === 'b@Orig.Example');
-    const sd = new Function('document', 'window', 'expandedMessageChecks', `${fnSource}\nreturn (env, checks) => extractEmailData(env, aiScoringSender(env, checks));`)(ow.document, ow, { results: new Map() })(EXT, { origSender: 'orig@x0.example' });
+    assert('aiScoringSender: a single-label domain (a@com) keeps the envelope', scoring(EXT, { origSender: 'a@com', listForwarded: true }) === EXT, scoring(EXT, { origSender: 'a@com', listForwarded: true }));
+    assert('aiScoringSender: two @ signs keep the envelope', scoring(EXT, { origSender: 'a@b@evil.com', listForwarded: true }) === EXT, scoring(EXT, { origSender: 'a@b@evil.com', listForwarded: true }));
+    assert('aiScoringSender: an invalid hostname keeps the envelope', scoring(EXT, { origSender: 'a@evil..com', listForwarded: true }) === EXT && scoring(EXT, { origSender: 'a@-evil.com', listForwarded: true }) === EXT && scoring(EXT, { origSender: 'a@', listForwarded: true }) === EXT);
+    assert('aiScoringSender: same domain in another case keeps the envelope', scoring('a@list.example', { origSender: 'b@LIST.Example', listForwarded: true }) === 'a@list.example', scoring('a@list.example', { origSender: 'b@LIST.Example', listForwarded: true }));
+    assert('aiScoringSender: a valid foreign original sender in mixed case is still scored', scoring('a@list.example', { origSender: 'b@Orig.Example', listForwarded: true }) === 'b@Orig.Example');
+    const sd = new Function('document', 'window', 'expandedMessageChecks', `${fnSource}\nreturn (env, checks) => extractEmailData(env, aiScoringSender(env, checks));`)(ow.document, ow, { results: new Map() })(EXT, { origSender: 'orig@x0.example', listForwarded: true });
     const sh = (sd && sd.links || []).filter(l => l.concealed).map(l => l.href);
     assert('one extraction with the scored sender ranks links against it', !sh.includes('https://x0.example') && sh.includes('https://partner.example'), sh);
     // The AI flow's ordering (await recipientChecks, then extract with the

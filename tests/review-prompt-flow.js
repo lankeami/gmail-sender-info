@@ -659,6 +659,32 @@ async function openThread(session, {
       !!debug && debug.textContent.indexOf('Authentication-Results: not found in raw header block') !== -1);
   }
 
+  console.log('Debug Reply-To block follows the listForwarded gate (#86 review)');
+  {
+    const debugOf = async (res) => waitFor(() => {
+      const el = res.banner && res.banner.querySelector('.gsi-debug-section');
+      return el && el.textContent.indexOf('--- Reply-To ---') !== -1 ? el.textContent : null;
+    }, 4000);
+    const forged = await openEmail(boot(eligibleStore()), {
+      email: 'ceo@attacker.example', messageId: 'dbg001', ai: 'Ok',
+      auth: { rawHeaderBlock: PASS_AR + '\nFrom: ceo@attacker.example\nReply-To: pay@bank.example', originalSender: 'ceo@bank.example', replyTo: 'pay@bank.example' },
+    });
+    const fText = await debugOf(forged);
+    check('forged: Debug reports the Reply-To mismatch on the claimed domain',
+      !!fText && /Mismatch: YES — replies go to bank\.example instead of attacker\.example/.test(fText), fText);
+    check('forged: Debug says the message is not list-forwarded', !!fText && /List-forwarded: no/.test(fText), fText);
+    const genuine = await openEmail(boot(eligibleStore()), {
+      email: 'team@googlegroups.com', messageId: 'dbg002', ai: 'Ok',
+      auth: {
+        rawHeaderBlock: PASS_AR + '\nX-Original-Authentication-Results: mx.google.com; dmarc=pass (p=NONE) header.from=orig.example\nFrom: team@googlegroups.com',
+        originalSender: 'alice@orig.example', replyTo: 'alice@orig.example', googleGroup: true,
+      },
+    });
+    const gText = await debugOf(genuine);
+    check('genuine: Debug says the message is list-forwarded', !!gText && /List-forwarded: yes/.test(gText), gText);
+    check('genuine: Debug reports no Reply-To mismatch', !!gText && /Mismatch: no/.test(gText), gText);
+  }
+
   console.log('warning on the visible prompt leaves the tab consumed');
   {
     const store = eligibleStore();
@@ -1164,7 +1190,7 @@ async function openThread(session, {
   {
     const session = boot(eligibleStore(), { source: spySource });
     const { window, scripted } = session;
-    scripted.auth = { rawHeaderBlock: PASS_AR, originalSender: 'orig@x0.example' };
+    scripted.auth = { rawHeaderBlock: PASS_AR + '\nX-Original-Authentication-Results: mx.google.com; dmarc=pass (p=NONE) header.from=x0.example', originalSender: 'orig@x0.example', googleGroup: true };
     scripted.ai = 'Ok';
     const doc = window.document;
     const body = doc.createElement('div');
@@ -1174,7 +1200,7 @@ async function openThread(session, {
     // Not rendered on the first extraction, so the 500 ms retry runs too.
     body.checkVisibility = () => shown;
     Object.defineProperty(body, 'innerText', { get() { return this.textContent; } });
-    mountMessage(doc, { id: 'ccc888', email: 'list@groups.example', bodyEl: body });
+    mountMessage(doc, { id: 'ccc888', email: 'list@googlegroups.com', bodyEl: body });
     await waitFor(() => (window.__extractCalls || []).length >= 1, 4000);
     shown = true;
     const sent = await waitFor(() => scripted.analyzed[0] || false, 4000);
@@ -1182,8 +1208,34 @@ async function openThread(session, {
     check('mailing list: the AI request is sent', !!sent);
     check('mailing list: the first extraction and the 500 ms retry both ran', calls.length === 2);
     check('mailing list: every extraction gets the envelope and the X-Original-Sender',
-      calls.length > 0 && calls.every(([env, linkSender]) => env === 'list@groups.example' && linkSender === 'orig@x0.example'));
+      calls.length > 0 && calls.every(([env, linkSender]) => env === 'list@googlegroups.com' && linkSender === 'orig@x0.example'));
     check('mailing list: emailData.senderEmail is the X-Original-Sender', !!sent && sent.senderEmail === 'orig@x0.example');
+    check('mailing list: envelopeEmail is the group address', !!sent && sent.envelopeEmail === 'list@googlegroups.com');
+    check('mailing list: scoredOriginalSender is true', !!sent && sent.scoredOriginalSender === true);
+    check('mailing list: claimedOriginalSender is the X-Original-Sender', !!sent && sent.claimedOriginalSender === 'orig@x0.example');
+  }
+
+  console.log('forged X-Original-Sender with no list evidence: the envelope is scored (#85)');
+  {
+    const session = boot(eligibleStore(), { source: spySource });
+    const { window, scripted } = session;
+    scripted.auth = { rawHeaderBlock: PASS_AR, originalSender: 'ceo@bank.example' };
+    scripted.ai = 'Ok';
+    const doc = window.document;
+    const body = doc.createElement('div');
+    body.className = 'a3s';
+    body.textContent = 'Please wire the funds today.';
+    Object.defineProperty(body, 'innerText', { get() { return this.textContent; } });
+    mountMessage(doc, { id: 'fff777', email: 'ceo@attacker.example', bodyEl: body });
+    const sent = await waitFor(() => scripted.analyzed[0] || false, 4000);
+    const calls = window.__extractCalls || [];
+    check('forged: the AI request is sent', !!sent);
+    check('forged: extraction ranks links against the envelope',
+      calls.length > 0 && calls.every(([env, linkSender]) => env === 'ceo@attacker.example' && linkSender === 'ceo@attacker.example'));
+    check('forged: emailData.senderEmail is the envelope', !!sent && sent.senderEmail === 'ceo@attacker.example');
+    check('forged: envelopeEmail is sent', !!sent && sent.envelopeEmail === 'ceo@attacker.example');
+    check('forged: the claim is sent separately', !!sent && sent.claimedOriginalSender === 'ceo@bank.example');
+    check('forged: scoredOriginalSender is not set', !!sent && !('scoredOriginalSender' in sent));
   }
 
   console.log('banner removed while recipient checks are pending: no extraction, no AI request (#84 review)');
