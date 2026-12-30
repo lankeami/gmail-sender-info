@@ -79,7 +79,7 @@
         <tr>
           <td>Google DNS-over-HTTPS (<code>dns.google</code>)</td>
           <td>Recipient root domain name (as an MX lookup, with an A lookup if there is no MX record) for people who are only on To/Cc in the thread you have open</td>
-          <td>Check whether a recipient's domain accepts mail. Full email addresses are never sent; only the root domain is</td>
+          <td>Check whether a recipient's domain accepts mail (at most 20 domains per thread). Full email addresses are never sent; only the root domain is. All <code>dns.google</code> queries ask Google not to forward any part of your IP address (EDNS Client Subnet) to the domain's nameserver</td>
         </tr>
         <tr>
           <td>Google Favicon Service (<code>www.google.com/s2/favicons</code>)</td>
