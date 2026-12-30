@@ -1648,6 +1648,20 @@
   }
 
   /**
+   * What the INTRO line should do now: 'clear' (no INTRO text), 'render'
+   * (AI finished with Ok, or AI is unavailable), or 'wait'. AI unavailability
+   * comes from the explicit bannerState.aiUnavailable flag, never from the AI
+   * line's display, which renderIntroLine() itself changes.
+   */
+  function introLineAction({ introText, aiDone, aiVerdict, aiUnavailable } = {}) {
+    if (!introText) return 'clear';
+    if (!aiDone) return 'wait';
+    if (aiVerdict === 'Ok') return 'render';
+    if (aiVerdict === null && aiUnavailable === true) return 'render';
+    return 'wait';
+  }
+
+  /**
    * Undo renderIntroLine(): put back the AI line content (and hidden state)
    * it replaced. Used when introText goes null after a recompute. Returns
    * true when an INTRO line was showing.
@@ -3124,16 +3138,10 @@
     // INTRO line: takes the AI slot once AI is done and its verdict is Ok,
     // or AI is unavailable (line hidden). Caution/Reject and failures keep it.
     const syncIntroLine = () => {
-      if (!bannerState.introText) {
-        // Rows changed and the thread no longer qualifies: restore the AI line.
-        clearIntroLine(aiLine);
-        return;
-      }
-      if (!bannerState.aiDone) return;
-      const aiUnavailable = bannerState.aiVerdict === null && aiLine.style.display === 'none';
-      if (bannerState.aiVerdict === 'Ok' || aiUnavailable) {
-        renderIntroLine(aiLine, bannerState.introText, bannerState.aiVerdict);
-      }
+      const action = introLineAction(bannerState);
+      // Rows changed and the thread no longer qualifies: restore the AI line.
+      if (action === 'clear') clearIntroLine(aiLine);
+      else if (action === 'render') renderIntroLine(aiLine, bannerState.introText, bannerState.aiVerdict);
     };
     bannerState.onPeople = syncIntroLine;
 
@@ -3324,6 +3332,7 @@
           aiLineText.textContent = 'AI safety check ready — restart Chrome to activate';
         } else {
           aiLine.style.display = 'none';
+          bannerState.aiUnavailable = true;
         }
         // Unavailable or disabled: nothing more is coming, so the prompt may show.
         // A model that is still downloading is not done until the retries stop.

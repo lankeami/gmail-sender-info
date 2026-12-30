@@ -89,7 +89,7 @@ function check(name, cond, detail) {
 const NAMES = [
   'getRootDomain', 'getVerdict', 'buildThreadParticipants', 'groupByOrg', 'classifyOrg',
   'createPeopleChip', 'createPeopleList', 'renderPeople', 'introLineText', 'renderIntroLine',
-  'clearIntroLine', 'unreadableSenderRow', 'peopleRowsWarning',
+  'clearIntroLine', 'unreadableSenderRow', 'peopleRowsWarning', 'introLineAction',
 ];
 
 function load() {
@@ -408,6 +408,19 @@ console.log('\n=== INTRO line ===');
     t.introLineText(rowsFor(t, meOnlyUnchecked).rows, 'acme.com') === null);
   const anyUnverified = [...rowsFor(t, cleanThread()).rows, { domain: 'x.test', state: 'unverified-sender', senders: [], recipients: [] }];
   check('intro: none when any row is unverified-sender', t.introLineText(anyUnverified, 'acme.com') === null);
+
+  // INTRO decision uses an explicit aiUnavailable flag, never the AI line's
+  // display (renderIntroLine un-hides the line, so display is unreliable)
+  check('introLineAction: no text → clear', t.introLineAction({ introText: null, aiDone: true, aiVerdict: 'Ok' }) === 'clear');
+  check('introLineAction: AI not done → wait', t.introLineAction({ introText: 'x', aiDone: false, aiVerdict: null }) === 'wait');
+  check('introLineAction: AI Ok → render', t.introLineAction({ introText: 'x', aiDone: true, aiVerdict: 'Ok' }) === 'render');
+  check('introLineAction: AI unavailable flag → render (every time the text changes)',
+    t.introLineAction({ introText: 'y', aiDone: true, aiVerdict: null, aiUnavailable: true }) === 'render');
+  check('introLineAction: AI failed (null verdict, not unavailable) → wait',
+    t.introLineAction({ introText: 'x', aiDone: true, aiVerdict: null, aiUnavailable: false }) === 'wait');
+  check('introLineAction: AI Caution → wait', t.introLineAction({ introText: 'x', aiDone: true, aiVerdict: 'Caution' }) === 'wait');
+  check('the hidden-AI branch sets bannerState.aiUnavailable', /aiLine\.style\.display = 'none';\s*\n\s*bannerState\.aiUnavailable = true;/.test(src));
+  check('syncIntroLine no longer reads the AI line display', !/aiUnavailable = bannerState\.aiVerdict === null && aiLine\.style\.display/.test(src));
 
   const makeAiLine = (resultText) => {
     const aiLine = t.document.createElement('div');

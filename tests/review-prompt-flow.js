@@ -97,6 +97,10 @@ function boot(store, { title = ACCOUNT_TITLE, source = contentSource } = {}) {
   window.addEventListener('message', (event) => {
     const data = event.data || {};
     if (data.type === 'gsi-fetch-headers') {
+      if (scripted.headersError) {
+        reply({ type: 'gsi-headers-result', requestId: data.requestId, error: scripted.headersError });
+        return;
+      }
       reply({
         type: 'gsi-headers-result',
         requestId: data.requestId,
@@ -222,7 +226,7 @@ function waitFor(fn, ms) {
   });
 }
 
-async function openEmail(session, { email, messageId, auth, ai }) {
+async function openEmail(session, { email, messageId, auth, ai, noMessageId = false }) {
   const { window, skips, scripted } = session;
   const before = skips.length;
   scripted.auth = auth;
@@ -235,9 +239,12 @@ async function openEmail(session, { email, messageId, auth, ai }) {
   const sender = doc.createElement('span');
   sender.className = 'gD';
   sender.setAttribute('email', email);
-  const msg = doc.createElement('div');
-  msg.setAttribute('data-legacy-message-id', messageId);
-  doc.body.append(subject, sender, msg);
+  doc.body.append(subject, sender);
+  if (!noMessageId) {
+    const msg = doc.createElement('div');
+    msg.setAttribute('data-legacy-message-id', messageId);
+    doc.body.appendChild(msg);
+  }
 
   const settled = await waitFor(() => {
     const banner = doc.getElementById('gsi-banner');
@@ -405,6 +412,23 @@ async function openThread(session, { messages, to, cc, ai, noMail, participantsE
     const failPills = spoofed.banner ? spoofed.banner.querySelectorAll('.gsi-pill-fail').length : 0;
     check('SPF, DKIM and DMARC pills show fail', failPills >= 3);
     check('no review prompt on the spoofed email', spoofed.prompt === false);
+  }
+
+  console.log('AI request still goes out when the header fetch fails or there is no message id');
+  for (const variant of ['headers-error', 'no-message-id']) {
+    const session = boot(eligibleStore());
+    if (variant === 'headers-error') session.scripted.headersError = 'HTTP 500';
+    const before = session.scripted.analyzed.length;
+    const res = await openEmail(session, {
+      email: 'h@hdr.test', messageId: 'hhh888', ai: 'Ok', auth: null, noMessageId: variant === 'no-message-id',
+    });
+    const sent = session.scripted.analyzed[session.scripted.analyzed.length - 1];
+    check(variant + ': the AI request is still sent', session.scripted.analyzed.length > before && !!sent);
+    check(variant + ': no recipientStatus or replyToMismatch in the AI request',
+      !!sent && sent.recipientStatus === undefined && sent.replyToMismatch === undefined, sent);
+    const lineText = res.banner && res.banner.querySelector('.gsi-ai-line-text');
+    check(variant + ': the AI line settles', !!lineText && lineText.textContent !== '' && !/Analyz|Retrying/.test(lineText.textContent),
+      lineText && lineText.textContent);
   }
 
   console.log('HTML path: Debug says auth is unknown when Authentication-Results is missing');
@@ -642,13 +666,16 @@ async function openThread(session, { messages, to, cc, ai, noMail, participantsE
     const manyCc = [];
     for (let i = 0; i < 30; i++) manyCc.push({ name: 'Cc ' + i, email: 'x@cc' + i + '-org.test' });
     const session = boot(eligibleStore());
-    const r = await openThread(session, { messages: [opener], to: [{ name: 'Me', email: 'me@mine.test' }], cc: manyCc, ai: 'Ok' });
+    const allNoMail = manyCc.map((c) => c.email.split('@')[1]);
+    const r = await openThread(session, { messages: [opener], to: [{ name: 'Me', email: 'me@mine.test' }], cc: manyCc, ai: 'Ok', noMail: allNoMail });
     check('30 CC domains: thread settles', r.settled);
     const looked = session.scripted.domainChecks;
-    check('at most 20 CC-only domains are sent to the MX lookup', looked.length > 0 && looked.length <= 20, looked.length);
+    check('exactly 20 CC-only domains are sent to the MX lookup', looked.length === 20, looked.length);
     check('no domain is looked up twice', new Set(looked).size === looked.length);
-    check('domains past the cap are not flagged (acceptsMail stays unknown)',
-      !r.rowStates.some((s) => s === 'flagged'), r.rowStates);
+    const flaggedN = r.rowStates.filter((s) => s === 'flagged').length;
+    const domainOnlyN = r.rowStates.filter((s) => s === 'domain-only').length;
+    check('every looked-up no-MX domain is flagged (20 rows)', flaggedN === 20, r.rowStates);
+    check('the 10 domains past the cap stay unflagged (acceptsMail unknown)', domainOnlyN === 10, r.rowStates);
   }
 
   console.log('thread participants: checkDomain transport failures map to unknown, never flagged');
