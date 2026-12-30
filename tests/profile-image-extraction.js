@@ -508,7 +508,8 @@ console.log('\n--- Envelope with no matching sender: no photo from another sende
 }
 {
   // Your own confirmed reply is the latest message: its avatar is not used
-  // for the external sender, and the account fixture does not throw.
+  // for the external sender, the account fixture does not throw, and the
+  // sent-by-you skip in getBannerSenderEl depends on the header confirmation.
   const alicePhoto = 'https://lh3.googleusercontent.com/a/alice-photo';
   const mePhoto = 'https://lh3.googleusercontent.com/a/me-photo';
   const mk = (id, email, src) => {
@@ -529,7 +530,17 @@ console.log('\n--- Envelope with no matching sender: no photo from another sende
   try { result = extractProfileImageUrl('alice@example.com'); } catch (e) { error = e; }
   assert('account fixture matching a sender does not throw', error && String(error), null);
   assert('external sender gets their own avatar', result && result.url, alicePhoto);
+  // Contrast (#81 review): the avatar lookup above resolves Alice either way
+  // (resolveSenderEl falls through to findSenderEl), so check the skip itself.
+  // Confirmed own reply: the banner describes Alice. Without the header
+  // confirmation the latest message (yours) is described.
+  const bannerWith = getBannerSenderEl();
+  assert('confirmed own reply is skipped: banner sender is the external sender',
+    bannerWith && bannerWith.getAttribute('email'), 'alice@example.com');
   expandedMessageChecks.results.clear();
+  const bannerWithout = getBannerSenderEl();
+  assert('unconfirmed own reply is not skipped: banner sender is your own message',
+    bannerWithout && bannerWithout.getAttribute('email'), 'me@mycorp.example');
   delete global.document;
 }
 
