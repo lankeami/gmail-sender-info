@@ -432,9 +432,10 @@
       .filter(el => el.getAttribute('data-message-id'));
     if (allMsgEls.length > 1) return null;
     if (allMsgEls.length === 1 && contradicts(allMsgEls[0])) return null;
-    for (const el of allMsgEls) {
-      const id = messageIdHex(el);
-      if (id) return { id, source: 'data-msg-id-broad' };
+    if (allMsgEls.length === 1) {
+      const id = messageIdHex(allMsgEls[0]);
+      // Unparseable id: fail closed rather than fall through to the hash
+      return id ? { id, source: 'data-msg-id-broad' } : null;
     }
 
     // Strategy 3: URL hash (last resort — thread ID, often doesn't work)
