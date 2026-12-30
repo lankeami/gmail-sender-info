@@ -171,22 +171,55 @@ run('matching', () => {
     carol && carol.checks.length === 1 && carol.checks[0] === 'trusted', carol);
   const bob = r.senders.find(s => s.email === 'bob@globex.com');
   assert('sender with no fetched message has no checks', bob && bob.checks.length === 0, bob);
+  const twoFromBob = [...introPrintView,
+    { from: p('Bob B', 'bob@globex.com'), to: [p('Carol C', 'carol@mail.initech.co.uk')], cc: [], date: pvDate(20) }];
   const r2 = buildThreadParticipants({
-    printView: introPrintView,
-    rawMessages: [{ id: 'x', fromEmail: 'bob@globex.com', date: rawDate(30), authResults: PASS }],
+    printView: twoFromBob,
+    rawMessages: [{ id: 'x', fromEmail: 'bob@globex.com', date: rawDate(45), authResults: PASS }],
     userEmail: ME,
   });
   const bob2 = r2.senders.find(s => s.email === 'bob@globex.com');
-  assert('raw message whose minute matches none of the sender\'s messages is not counted',
+  assert('raw message far from every one of a sender\'s 2+ unmatched messages is not counted (ambiguous)',
     bob2 && bob2.checks.length === 0, bob2);
   const r3 = buildThreadParticipants({
     printView: introPrintView,
     rawMessages: [{ id: 'y', fromEmail: 'alice@acme.com', date: rawDate(9), authResults: PASS }],
     userEmail: ME,
   });
-  const alice3 = r3.senders.find(s => s.email === 'alice@acme.com');
+  const bob3 = r3.senders.find(s => s.email === 'bob@globex.com');
   assert('raw message matching another sender\'s minute is not counted for the wrong address',
-    alice3 && alice3.checks.length === 0, alice3);
+    bob3 && bob3.checks.length === 0, bob3);
+
+  // Delivery across a minute boundary: Date 10:15:58, print view shows 10:16.
+  const edge = buildThreadParticipants({
+    printView: [{ from: p('Bob B', 'bob@globex.com'), to: [p('Me', ME)], cc: [], date: pvDate(16) },
+      { from: p('Bob B', 'bob@globex.com'), to: [p('Me', ME)], cc: [], date: pvDate(40) }],
+    rawMessages: [{ id: 'e', fromEmail: 'bob@globex.com', date: rawDate(15, 58), authResults: PASS }],
+    userEmail: ME,
+  });
+  const bobEdge = edge.senders.find(s => s.email === 'bob@globex.com');
+  assert('raw Date one minute before the print-view time still matches (small window)',
+    bobEdge && bobEdge.checks.length === 1, bobEdge);
+  // Closest message wins inside the window.
+  const close = buildThreadParticipants({
+    printView: [{ from: p('Bob B', 'bob@globex.com'), to: [p('Me', ME)], cc: [], date: pvDate(10) },
+      { from: p('Bob B', 'bob@globex.com'), to: [p('Me', ME)], cc: [], date: pvDate(11) }],
+    rawMessages: [{ id: 'c1', fromEmail: 'bob@globex.com', date: rawDate(11, 5), authResults: PASS },
+      { id: 'c2', fromEmail: 'bob@globex.com', date: rawDate(10, 5), authResults: FAIL }],
+    userEmail: ME,
+  });
+  const bobClose = close.senders.find(s => s.email === 'bob@globex.com');
+  assert('two raw messages a minute apart each match one print-view message',
+    bobClose && bobClose.checks.length === 2, bobClose);
+  // Browser timezone differs from Gmail's display timezone: hours off.
+  const skew = buildThreadParticipants({
+    printView: introPrintView,
+    rawMessages: [{ id: 's', fromEmail: 'bob@globex.com', date: 'Mon, 21 Dec 2026 15:09:42 +0000', authResults: PASS }],
+    userEmail: ME,
+  });
+  const bobSkew = skew.senders.find(s => s.email === 'bob@globex.com');
+  assert('one unmatched print-view message for the address: matched by address alone',
+    bobSkew && bobSkew.checks.length === 1 && bobSkew.checks[0] === 'trusted', bobSkew);
   const r4 = buildThreadParticipants({
     printView: introPrintView,
     rawMessages: [{ id: 'z', fromEmail: 'carol@mail.initech.co.uk', date: rawDate(5), authResults: FAIL }],
