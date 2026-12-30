@@ -24,6 +24,14 @@ const MULTI_PART_TLDS = new Set([
   'com.tr', 'org.tr', 'net.tr',
 ]);
 
+// Generic second-level labels under 2-letter country TLDs (com.my, com.co,
+// gob.mx...). Kept identical to GENERIC_SLDS in content.js; checked by
+// tests/root-domain-parity.js.
+const GENERIC_SLDS = new Set([
+  'com', 'co', 'net', 'org', 'gov', 'edu', 'ac', 'or', 'ne', 'go',
+  'mil', 'ltd', 'plc', 'gob', 'nic',
+]);
+
 /**
  * Extract root domain from a full domain.
  * e.g. "mail.example.co.uk" → "example.co.uk"
@@ -36,6 +44,9 @@ function getRootDomain(domain) {
   const lastTwo = parts.slice(-2).join('.');
   if (MULTI_PART_TLDS.has(lastTwo)) {
     // Need 3 parts minimum for multi-part TLD: example.co.uk
+    return parts.slice(-3).join('.');
+  }
+  if (/^[a-z]{2}$/.test(parts[parts.length - 1]) && GENERIC_SLDS.has(parts[parts.length - 2])) {
     return parts.slice(-3).join('.');
   }
   return parts.slice(-2).join('.');

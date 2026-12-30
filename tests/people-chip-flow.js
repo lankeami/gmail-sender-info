@@ -346,6 +346,11 @@ console.log('\n=== INTRO line ===');
   check('unreadable sender: a warning row is produced', extra && extra.state === 'unverified-sender' && extra.unreadable === true, extra);
   check('unreadable sender: no row when every sender parsed',
     t.unreadableSenderRow(t.buildThreadParticipants({ printView: cleanThread().printView, rawMessages: [], userEmail: ME })) === null);
+  const ambThread = cleanThread();
+  ambThread.printView[1] = { ...ambThread.printView[1], ambiguous: true };
+  const ambRow = t.unreadableSenderRow(t.buildThreadParticipants({ printView: ambThread.printView, rawMessages: ambThread.rawMessages, userEmail: ME }));
+  check('ambiguous recipient list: a warning row is produced', ambRow && ambRow.state === 'unverified-sender' && /recipient list/.test(ambRow.facts.join(' ')), ambRow);
+  check('intro: none when a recipient list is ambiguous', !t.introLineText([...rowsFor(t, ambThread).rows, ambRow], 'acme.com'));
   const urRows = [...ur.rows, extra].filter(Boolean);
   check('intro: none when a sender is unreadable', !t.introLineText(urRows, 'acme.com'));
   {

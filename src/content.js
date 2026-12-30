@@ -1161,7 +1161,9 @@
     const senders = new Map();
     const sentMessages = []; // { email, minute, sender }
     let unparsedCount = 0;
+    let ambiguousCount = 0;
     for (const msg of printView) {
+      if (msg && msg.ambiguous) ambiguousCount++;
       const from = person(msg && msg.from);
       if (!from.email) { unparsedCount++; continue; }
       let sender = senders.get(from.email);
@@ -1209,25 +1211,30 @@
       uniqueCount: senders.size + recipients.size,
       olderCount: Math.max(0, rawMessages.length - RAW_CAP),
       unparsedCount,
+      ambiguousCount,
     };
   }
 
   /**
-   * Warning row for print-view messages whose sender could not be read
-   * (fail closed), or null when every sender parsed. It counts as a problem
+   * Warning row for print-view messages whose sender could not be read, or
+   * whose To/Cc list was ambiguous (fail closed); null when all parsed. It counts as a problem
    * row: the chip turns amber and the INTRO line is suppressed.
    */
   function unreadableSenderRow(participants) {
     const n = (participants && participants.unparsedCount) || 0;
-    if (n <= 0) return null;
+    const a = (participants && participants.ambiguousCount) || 0;
+    if (n <= 0 && a <= 0) return null;
+    const facts = [];
+    if (n > 0) facts.push(`${n} message${n === 1 ? '' : 's'} with a sender that could not be read`);
+    if (a > 0) facts.push(`${a} recipient list${a === 1 ? '' : 's'} could not be read unambiguously`);
     return {
-      domain: 'Unreadable sender',
+      domain: n > 0 ? 'Unreadable sender' : 'Unreadable recipients',
       isOwn: false,
       senders: [],
       recipients: [],
       unreadable: true,
       state: 'unverified-sender',
-      facts: [`${n} message${n === 1 ? '' : 's'} with a sender that could not be read`],
+      facts,
     };
   }
 

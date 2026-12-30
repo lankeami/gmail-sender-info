@@ -246,6 +246,41 @@ if (parse) {
   assert('quoted name with semicolon, and escaped quote, do not inject',
     q && JSON.stringify(emails(q.cc)) === JSON.stringify(['real-cc@evil.com', 'esc@evil.com']), q && q.cc);
 
+  // A quote opens a quoted name only at the start of a token, and closes only
+  // right before the <address>; otherwise it is a literal character
+  const stray = printViewPage([{
+    fromName: 'Real', fromEmail: 'real@evil.com', date: 'Tue, Dec 29, 2026 at 9:00 AM',
+    to: 'Pat"x &lt;a@evil.com&gt;, ceo@acme-look.com, y" &lt;b@evil.com&gt;',
+    cc: '"Smith" x, hidden@evil.com, "y" &lt;c@evil.com&gt;',
+    body: 'hi',
+  }]);
+  const [st] = Array.from(parse(stray) || []);
+  assert('mid-token quote is literal: no address hidden',
+    st && JSON.stringify(emails(st.to)) === JSON.stringify(['a@evil.com', 'ceo@acme-look.com', 'b@evil.com']), st && st.to);
+  assert('an address the parser could not read marks the record ambiguous (fail closed)',
+    st && st.ambiguous === true, st);
+  assert('ambiguous list injects nothing from inside a quoted name',
+    st && JSON.stringify(emails(st.cc)) === JSON.stringify(['c@evil.com']), st && st.cc);
+
+  const okList = printViewPage([{
+    fromName: 'A', fromEmail: 'a@acme.com', date: 'Tue', to: '"Doe, Jane" &lt;jane@acme.com&gt;, carol@initech.com', body: 'hi',
+  }]);
+  const [ok] = Array.from(parse(okList) || []);
+  assert('normal quoted list is not ambiguous', ok && ok.ambiguous !== true, ok);
+
+  const atName = printViewPage([{
+    fromName: 'A', fromEmail: 'a@acme.com', date: 'Tue', cc: '"victim@x.com, x" &lt;cc2@evil.com&gt;', body: 'hi',
+  }]);
+  const [an] = Array.from(parse(atName) || []);
+  assert('address-like text in a display name marks the record ambiguous', an && an.ambiguous === true, an);
+  assert('...but the name\'s address is never emitted', an && JSON.stringify(emails(an.cc)) === JSON.stringify(['cc2@evil.com']), an && an.cc);
+
+  const unbalanced = printViewPage([{
+    fromName: 'A', fromEmail: 'a@acme.com', date: 'Tue', to: '"Open &lt;x@evil.com&gt;, y@acme.com', body: 'hi',
+  }]);
+  const [ub] = Array.from(parse(unbalanced) || []);
+  assert('unbalanced quote marks the record ambiguous', ub && ub.ambiguous === true, ub);
+
   // Nameless senders: a cell that is only an address, with or without <b>
   const bareBold = '<html><body><table class="message"><tr>'
     + '<td><font size=-1><b>solo@acme.com</b></font></td><td align=right>Tue</td></tr></table></body></html>';

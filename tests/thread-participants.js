@@ -332,6 +332,10 @@ run('unparsed', () => {
   assert('their To/Cc still become participants', r.recipients.some(x => x.email === 'zed@zeta.com'), r.recipients);
   const clean = buildThreadParticipants({ printView: introPrintView, rawMessages: introRaw, userEmail: ME });
   assert('unparsedCount is 0 when every sender parsed', clean.unparsedCount === 0, clean.unparsedCount);
+  const amb = [...introPrintView.slice(0, 1).map(m => ({ ...m, ambiguous: true })), ...introPrintView.slice(1)];
+  const ra = buildThreadParticipants({ printView: amb, rawMessages: introRaw, userEmail: ME });
+  assert('ambiguousCount counts messages whose To/Cc could not be read unambiguously', ra.ambiguousCount === 1, ra.ambiguousCount);
+  assert('ambiguousCount is 0 otherwise', clean.ambiguousCount === 0, clean.ambiguousCount);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

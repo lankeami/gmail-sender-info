@@ -61,46 +61,50 @@ function extractRawHeaderBlock(html) {
 }
 
 /**
- * Split a rendered address list ("Name" <a@b.c>, d@e.f) into {name, email}.
- * A comma or semicolon ends a token only outside a quoted display name
- * (backslash escapes honoured) and outside `<...>`, and only once the token so
- * far is a complete address (ends with `>` or is a bare address). If a quote is
- * left unbalanced, the list is re-split ignoring quotes. The address is the
- * LAST `<...>` in a token and must end it; everything before it is the display
- * name, so a name like `Patrick <ceo@victim.com>` cannot stand in for the real
- * address. Emails are lowercased; tokens without a valid address are dropped.
+ * Split a rendered address list ("Name" <a@b.c>, d@e.f) into addresses, and
+ * say whether it was ambiguous. Rules:
+ * - A `"` opens a quoted display name only at the start of a token, and closes
+ *   it only when followed by optional whitespace and `<`; any other `"` is a
+ *   literal character. Backslash escapes are honoured inside quotes.
+ * - A comma or semicolon ends a token only outside a quoted name and outside
+ *   `<...>`, and only once the token so far is a complete address (ends with
+ *   `>` or is a bare address).
+ * - The address is the LAST `<...>` in a token and must end it; everything
+ *   before it is the display name, so a name like `Patrick <ceo@victim.com>`
+ *   cannot stand in for the real address.
+ * - Fail closed: the list is `ambiguous` when a quote is left open or the text
+ *   holds more `@` characters than addresses parsed (an address-like string
+ *   was not read, e.g. inside a display name). Ambiguous addresses are still
+ *   the strict parse; nothing extra is emitted.
+ * Emails are lowercased; tokens without a valid address are dropped.
+ * @returns {{ addresses: Array<{name: string, email: string}>, ambiguous: boolean }}
  */
-function parsePrintViewAddresses(text) {
-  const out = [];
-  if (typeof text !== 'string') return out;
+function parsePrintViewAddressList(text) {
+  if (typeof text !== 'string') return { addresses: [], ambiguous: false };
   const EMAIL_RE = /^[^\s@<>()",;:\\]+@[^\s@<>()",;:\\]+$/;
-  const split = (useQuotes) => {
-    const tokens = [];
-    let buf = '';
-    let inQuote = false;
-    let inAngle = false;
-    for (let i = 0; i < text.length; i++) {
-      const ch = text[i];
-      if (useQuotes && inQuote) {
-        buf += ch;
-        if (ch === '\\' && i + 1 < text.length) buf += text[++i];
-        else if (ch === '"') inQuote = false;
-        continue;
-      }
-      if (useQuotes && ch === '"') { inQuote = true; buf += ch; continue; }
-      if (ch === '<') inAngle = true;
-      else if (ch === '>') inAngle = false;
-      if ((ch === ',' || ch === ';') && !inAngle) {
-        const t = buf.trim();
-        if (t.endsWith('>') || EMAIL_RE.test(t)) { tokens.push(buf); buf = ''; continue; }
-      }
+  const tokens = [];
+  let buf = '';
+  let inQuote = false;
+  let inAngle = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuote) {
       buf += ch;
+      if (ch === '\\' && i + 1 < text.length) buf += text[++i];
+      else if (ch === '"' && /^\s*</.test(text.slice(i + 1))) inQuote = false;
+      continue;
     }
-    tokens.push(buf);
-    return { tokens, balanced: !inQuote };
-  };
-  let { tokens, balanced } = split(true);
-  if (!balanced) tokens = split(false).tokens;
+    if (ch === '"' && !inAngle && buf.trim() === '') { inQuote = true; buf += ch; continue; }
+    if (ch === '<') inAngle = true;
+    else if (ch === '>') inAngle = false;
+    if ((ch === ',' || ch === ';') && !inAngle) {
+      const t = buf.trim();
+      if (t.endsWith('>') || EMAIL_RE.test(t)) { tokens.push(buf); buf = ''; continue; }
+    }
+    buf += ch;
+  }
+  tokens.push(buf);
+  const addresses = [];
   for (const raw of tokens) {
     const token = raw.trim();
     if (!token) continue;
@@ -110,9 +114,15 @@ function parsePrintViewAddresses(text) {
     const name = angle
       ? token.slice(0, angle.index).replace(/\s+/g, ' ').trim().replace(/^"(.*)"$/, '$1').replace(/\\(.)/g, '$1').trim()
       : '';
-    out.push({ name, email });
+    addresses.push({ name, email });
   }
-  return out;
+  const atCount = (text.match(/@/g) || []).length;
+  return { addresses, ambiguous: inQuote || atCount !== addresses.length };
+}
+
+/** Addresses only; see parsePrintViewAddressList(). */
+function parsePrintViewAddresses(text) {
+  return parsePrintViewAddressList(text).addresses;
 }
 
 /**
@@ -177,6 +187,7 @@ function parsePrintViewParticipants(html) {
 
     const to = [];
     const cc = [];
+    let ambiguous = false;
     for (const row of rows.slice(1)) {
       if (row.querySelector('table')) break; // body row: stop before it
       const divs = Array.from(row.querySelectorAll('div')).filter(d => !d.querySelector('div'));
@@ -184,10 +195,14 @@ function parsePrintViewParticipants(html) {
       for (const line of lines) {
         const m = clean(line).match(/^(To|Cc)\s*:\s*(.*)$/i);
         if (!m) continue;
-        (m[1].toLowerCase() === 'to' ? to : cc).push(...parsePrintViewAddresses(m[2]));
+        const parsedList = parsePrintViewAddressList(m[2]);
+        if (parsedList.ambiguous) ambiguous = true;
+        (m[1].toLowerCase() === 'to' ? to : cc).push(...parsedList.addresses);
       }
     }
-    messages.push(from ? { from, date, to, cc } : { from: null, unparsed: true, date, to, cc });
+    const record = from ? { from, date, to, cc } : { from: null, unparsed: true, date, to, cc };
+    if (ambiguous) record.ambiguous = true;
+    messages.push(record);
   }
   return messages;
 }
@@ -458,15 +473,19 @@ function buildAiUserPrompt(data) {
     .replace(RESERVED, '$1 -')
     .split('\n').join('\n| ');
   const oneLine = (text, max) => sanitizeForPrompt(text, max).replace(/\s*\n\s*/g, ' ');
+  // Values printed after the untrusted block must be strict addresses/domains;
+  // anything else becomes "(malformed)" so it cannot carry a label or text.
+  const DOMAIN_RE = /^[\p{L}\p{N}-]+(\.[\p{L}\p{N}-]+)+$/u;
+  const EMAIL_RE = /^[^\s@<>()",;:\\]+@[\p{L}\p{N}-]+(\.[\p{L}\p{N}-]+)+$/u;
+  const strictEmail = (v) => (typeof v === 'string' && v.length <= 320 && EMAIL_RE.test(v.trim()) ? v.trim() : '(malformed)');
+  const strictDomain = (v) => (typeof v === 'string' && v.length <= 253 && DOMAIN_RE.test(v.trim()) ? v.trim() : '(malformed)');
 
   const lines = [
     `<<UNTRUSTED-${nonce}>>`,
     `Display Name: ${untrusted(data.displayName, 200) || '(none)'}`,
     `Subject: ${untrusted(data.subject, 500) || '(none)'}`,
   ];
-  if (data.isEmptyBody) {
-    lines.push('Body: (empty)');
-  } else if (data.bodyText) {
+  if (!data.isEmptyBody && data.bodyText) {
     lines.push(`Body (excerpt):\n| ${untrusted(data.bodyText, 2000)}`);
   }
   if (data.links && data.links.length > 0) {
@@ -479,12 +498,15 @@ function buildAiUserPrompt(data) {
   }
   lines.push(`<<END-${nonce}>>`);
 
-  lines.push(`Sender Email: ${oneLine(data.senderEmail, 320)}`);
+  lines.push(`Sender Email: ${strictEmail(data.senderEmail)}`);
   if (data.recipientStatus === 'bcc') {
     lines.push('Recipient: BCC (not in To or Cc fields)');
   }
+  if (data.isEmptyBody) {
+    lines.push('Body: (empty)');
+  }
   if (data.replyToMismatch) {
-    lines.push(`Reply-To mismatch: replies go to ${oneLine(data.replyToMismatch.replyToEmail, 320)} (domain: ${oneLine(data.replyToMismatch.replyToDomain, 200)}) instead of sender domain ${oneLine(data.replyToMismatch.senderDomain, 200)}`);
+    lines.push(`Reply-To mismatch: replies go to ${strictEmail(data.replyToMismatch.replyToEmail)} (domain: ${strictDomain(data.replyToMismatch.replyToDomain)}) instead of sender domain ${strictDomain(data.replyToMismatch.senderDomain)}`);
   }
   if (data.auth) {
     lines.push(`Authentication: SPF=${data.auth.spf || 'unknown'}, DKIM=${data.auth.dkim || 'unknown'}, DMARC=${data.auth.dmarc || 'unknown'}`);
@@ -494,11 +516,11 @@ function buildAiUserPrompt(data) {
   }
   if (data.thread) {
     const verified = Array.isArray(data.thread.verifiedSenders)
-      ? data.thread.verifiedSenders.filter(v => v && typeof v.domain === 'string' && v.domain)
+      ? data.thread.verifiedSenders.filter(v => v && strictDomain(v.domain) !== '(malformed)')
       : [];
     if (verified.length > 0) {
       const list = verified.slice(0, 20)
-        .map(v => `${oneLine(v.domain, 200)} (${Number.isFinite(v.count) ? v.count : 1})`)
+        .map(v => `${strictDomain(v.domain)} (${Number.isFinite(v.count) ? v.count : 1})`)
         .join(', ');
       lines.push(`Verified senders in thread: ${list}`);
     }
@@ -509,7 +531,7 @@ function buildAiUserPrompt(data) {
       lines.push('Flagged participants:');
       for (const f of flagged.slice(0, 20)) {
         const reason = oneLine(f.reason, 200);
-        lines.push(`  - ${oneLine(f.domain, 200)}${reason ? `: ${reason}` : ''}`);
+        lines.push(`  - ${strictDomain(f.domain)}${reason ? `: ${reason}` : ''}`);
       }
     }
   }
