@@ -231,6 +231,16 @@ console.log('9. buildAiUserPrompt caps hand-made data');
   assert('overflow line is "+4 more hidden links" (2 extra + 2 passed)', linkLines[linkLines.length - 1] === '  - (+4 more hidden links)', linkLines[linkLines.length - 1]);
   assert('visible overflow line is "+5 more visible links"', linkLines[linkLines.length - 2] === '  - (+5 more visible links)', linkLines[linkLines.length - 2]);
   assert('20 visible + 5 hidden + 2 overflow = 27 lines', linkLines.length === 27, linkLines.length);
+  // Flags on concealed entries are ignored: an origin-only line never carries
+  // the hidden-text or user@ markers (#84 review).
+  const flagged = buildAiUserPrompt({
+    displayName: 'Sender', senderEmail: 'a@sender.example', subject: 'Hi', bodyText: 'Body text here',
+    links: [{ href: 'https://flagged.example', text: '(hidden link)', concealed: true, hiddenText: true, userinfo: true }],
+  }) || '';
+  const fl = flagged.split('\n').find(l => l.includes('https://flagged.example')) || '';
+  assert('concealed line is present', fl.includes('(hidden link)'), fl);
+  assert('concealed line has no "(contains hidden text)" marker', !fl.includes('contains hidden text'), fl);
+  assert('concealed line has no user@ prefix note', !/user@ prefix/.test(fl), fl);
 }
 
 console.log('10. realLinkUrl returns the canonical URL the browser opens');
