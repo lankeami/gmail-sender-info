@@ -1131,6 +1131,39 @@ async function openThread(session, {
     check('disconnect: no gsi-analyze-email is posted after the banner is gone', scripted.analyzed.length === 0);
   }
 
+  console.log('withheld body (not rendered): re-extracted once, no EMPTY pill, no empty-body signal to the AI');
+  {
+    const session = boot(eligibleStore());
+    const { window, scripted } = session;
+    scripted.auth = { rawHeaderBlock: PASS_AR };
+    scripted.ai = 'Ok';
+    const doc = window.document;
+    doc.body.textContent = '';
+    const subject = doc.createElement('div');
+    subject.className = 'hP';
+    subject.textContent = 'Subject';
+    const msg = doc.createElement('div');
+    msg.setAttribute('data-legacy-message-id', 'bbb777');
+    const sender = doc.createElement('span');
+    sender.className = 'gD';
+    sender.setAttribute('email', 'body@withheld.test');
+    const body = doc.createElement('div');
+    body.className = 'a3s';
+    body.textContent = 'Text that is in the DOM but not rendered';
+    let bodyChecks = 0;
+    // checkVisibility false: the body is withheld (bodyUnavailable)
+    body.checkVisibility = () => { bodyChecks++; return false; };
+    msg.append(sender, body);
+    doc.body.append(subject, msg);
+    const sent = await waitFor(() => scripted.analyzed[0] || false, 4000);
+    check('withheld body: the AI request is sent', !!sent);
+    check('withheld body: extractEmailData ran again after the 500 ms retry', bodyChecks >= 2);
+    check('withheld body: payload marks bodyUnavailable', !!sent && sent.bodyUnavailable === true);
+    check('withheld body: payload carries no empty-body signal', !!sent && sent.isEmptyBody === false && sent.bodyText === '');
+    const empty = Array.from(doc.querySelectorAll('#gsi-banner .gsi-pill-warn')).find((p) => p.textContent === 'EMPTY');
+    check('withheld body: EMPTY pill stays hidden', !!empty && empty.style.display === 'none');
+  }
+
   console.log('thread participants: Gmail display timezone differs from the browser timezone');
   {
     // Print view shows Gmail-account local time, raw Date is the sender's
