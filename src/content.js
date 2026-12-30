@@ -749,6 +749,36 @@
   }
 
   /**
+   * DMARC result and its header.from domain from the topmost
+   * X-Original-Authentication-Results (added by Google Groups for the post it
+   * relays) in a raw header block. Returns { dmarc, headerFrom } (headerFrom
+   * '' when absent) or null when the header is missing. Quoted strings and
+   * comments are removed first, so a header.from inside them is ignored.
+   */
+  function parseOriginalAuthDmarc(headerText) {
+    if (typeof headerText !== 'string') return null;
+    const name = 'x-original-authentication-results:';
+    const unfolded = headerText.replace(/\r?\n[ \t]+/g, ' ');
+    const line = unfolded.split(/\r?\n/).find(l => l.toLowerCase().startsWith(name));
+    if (!line) return null;
+    const value = line.substring(name.length);
+    const parsed = parseAuthResults('Authentication-Results:' + value);
+    let bare = value.replace(/"(?:\\.|[^"\\])*"/g, ' ');
+    let prev;
+    do { prev = bare; bare = bare.replace(/\([^()]*\)/g, ' '); } while (bare !== prev);
+    // An unterminated quote or comment discards the rest of the field.
+    const cut = bare.search(/["()]/);
+    if (cut !== -1) bare = bare.slice(0, cut);
+    let headerFrom = '';
+    const dmarcSeg = bare.split(';').find(seg => /(?:^|\s)dmarc=/i.test(seg));
+    if (dmarcSeg) {
+      const m = dmarcSeg.match(/(?:^|\s)header\.from=([a-z0-9.-]+)(?=\s|$)/i);
+      if (m) headerFrom = m[1].toLowerCase();
+    }
+    return { dmarc: (parsed && parsed.dmarc) || null, headerFrom };
+  }
+
+  /**
    * Parse X-Original-Sender from raw email headers (non-HTML path).
    * Returns { originalSender } or null.
    */
@@ -1342,7 +1372,11 @@
    * (X-Google-Group-Id in the raw header block) whose envelope (From) root
    * domain is googlegroups.com and passes DMARC in the topmost
    * Authentication-Results: only Google can pass DMARC for googlegroups.com,
-   * so an attacker's own DMARC-passing domain never qualifies. Custom-domain
+   * so an attacker's own DMARC-passing domain never qualifies. A relay does
+   * not prove authorship (anyone can post to a public group as a p=none
+   * domain), so the topmost X-Original-Authentication-Results must also show
+   * dmarc=pass with a header.from on the X-Original-Sender's root domain
+   * (parseOriginalAuthDmarc()). Custom-domain
    * Groups cannot be told apart from that forgery and fail closed (the
    * envelope is scored, the claim is sent as unverified). Only when
    * listForwarded does the AI score origSender.
@@ -1382,7 +1416,16 @@
       && envelopeDomain === GOOGLE_GROUPS_RELAY_DOMAIN
       ? resolveAuthResults(headerResult)
       : null;
-    const listForwarded = !!(auth && auth.dmarc === 'pass');
+    // Google relaying the post does not prove who wrote it: anyone can post
+    // to a public group with a From they do not own (e.g. on a p=none
+    // domain). The original sender counts only when Google's topmost
+    // X-Original-Authentication-Results passed DMARC for its own domain.
+    const origHost = addressDomain(origSender);
+    const origAuth = auth && auth.dmarc === 'pass' && origHost
+      ? parseOriginalAuthDmarc(headerResult.authData ? (headerResult.authData.rawHeaderBlock || '') : headerBlock)
+      : null;
+    const listForwarded = !!(origAuth && origAuth.dmarc === 'pass' && origAuth.headerFrom
+      && getRootDomain(origAuth.headerFrom) === getRootDomain(origHost));
 
     // Reply-To mismatch is suppressed for mailing-list forwarding (origSender),
     // but only when listForwarded: a forged X-Original-Sender on the Reply-To
@@ -2743,7 +2786,8 @@
   /**
    * The sender the AI scores: X-Original-Sender (recipientChecks.origSender)
    * only when the message is really list-forwarded (recipientChecks.listForwarded
-   * === true: a googlegroups.com envelope with DMARC pass, see computeRecipientChecks()),
+   * === true: a googlegroups.com envelope with DMARC pass and an original
+   * DMARC pass for the claimed domain, see computeRecipientChecks()),
    * addressDomain() accepts it and its domain differs (case-insensitive) from
    * the envelope's; otherwise the envelope. A forged header alone never wins.
    */
