@@ -291,15 +291,22 @@ console.log('messageIdHex — the one data-message-id parser, shared with getMes
   assert('null element → null', g.messageIdHex(null) === null);
   assert('#msg-f:<decimal> → hex', g.messageIdHex($('d')) === BigInt('1785000000000000003').toString(16), g.messageIdHex($('d')));
   assert('hex-looking data-message-id is kept as-is (same as getMessageId)', g.messageIdHex($('e')) === 'fedcbaabcdef', g.messageIdHex($('e')));
+  // Real Gmail hex ids contain long digit runs: they must not be read as decimal
+  const { window: w2 } = new JSDOM('<div id="h" data-message-id="18c0000000000003"></div><div id="n" data-message-id="1785000000000000003"></div>'
+    + '<div id="s" data-message-id="#msg-a:r-1785000000000000004"></div>');
+  const $2 = (id) => w2.document.getElementById(id);
+  assert('realistic hex id with a 13-digit run is kept as-is', g.messageIdHex($2('h')) === '18c0000000000003', g.messageIdHex($2('h')));
+  assert('bare decimal id is still converted to hex', g.messageIdHex($2('n')) === BigInt('1785000000000000003').toString(16), g.messageIdHex($2('n')));
+  assert('#msg-a:r-<decimal> (sent mail) is converted to hex', g.messageIdHex($2('s')) === BigInt('1785000000000000004').toString(16), g.messageIdHex($2('s')));
 }
 {
   // getMessageId and the sent-by-you confirmation must use the same key
   const TITLE = 'NDA - me@mycorp.example - Mycorp Mail';
-  const ownHex = `<div class="adn ads" data-message-id="fedcbaabcdef"><span class="gD" email="${ME}">Me</span><div class="a3s ii">mine</div></div>`;
+  const ownHex = `<div class="adn ads" data-message-id="18c0000000000009"><span class="gD" email="${ME}">Me</span><div class="a3s ii">mine</div></div>`;
   const g = load(thread(EXT_LATEST, ownHex), '', TITLE);
   const r = g(ME);
-  assert('getMessageId uses the hex-looking id', r && r.id === 'fedcbaabcdef', r);
-  g.checks.results.set('fedcbaabcdef', { headers: 'From: Me <me@mycorp.example>\r\nTo: alice@partner.example\r\n' });
+  assert('getMessageId uses the hex-looking id', r && r.id === '18c0000000000009', r);
+  g.checks.results.set('18c0000000000009', { headers: 'From: Me <me@mycorp.example>\r\nTo: alice@partner.example\r\n' });
   assert('confirmation keyed by that same id skips your reply', g.getEmailFromView() === EXT, g.getEmailFromView());
 }
 
