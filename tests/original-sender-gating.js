@@ -276,6 +276,22 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
     assert('co.uk: a Reply-To on another co.uk org is a mismatch', !!checks.replyToMismatch && checks.replyToMismatch.replyToDomain === 'other.co.uk', checks.replyToMismatch);
   }
 
+  console.log('14. Only the topmost Authentication-Results counts: a lower attacker-added dmarc=pass is ignored (#86 review)');
+  {
+    const env = 'team@googlegroups.com';
+    const headers = [
+      arFor('googlegroups.com', 'fail'), arFor('googlegroups.com', 'pass'), 'From: team@googlegroups.com',
+      'X-Google-Group-Id: 1', 'X-Original-Sender: ceo@bank.com',
+    ];
+    const checks = fns.computeRecipientChecks(raw(headers), env);
+    assert('raw path: listForwarded is false', checks.listForwarded === false, checks.listForwarded);
+    assert('raw path: aiScoringSender returns the envelope', fns.aiScoringSender(env, checks) === env, fns.aiScoringSender(env, checks));
+    const html = { authData: { rawHeaderBlock: headers.join('\n'), originalSender: 'ceo@bank.com', googleGroup: true } };
+    const hChecks = fns.computeRecipientChecks(html, env);
+    assert('HTML path: listForwarded is false', hChecks.listForwarded === false, hChecks.listForwarded);
+    assert('HTML path: aiScoringSender returns the envelope', fns.aiScoringSender(env, hChecks) === env, fns.aiScoringSender(env, hChecks));
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 })();
