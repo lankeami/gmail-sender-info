@@ -559,13 +559,30 @@ function buildAiUserPrompt(data) {
   if (!data.isEmptyBody && !data.bodyUnavailable && data.bodyText) {
     lines.push(`Body (excerpt):\n| ${untrusted(data.bodyText, 2000)}`);
   }
-  if (data.links && data.links.length > 0) {
+  // Caps match collectBodyLinks() in content.js (isolated world, so not
+  // shared; keep the two in sync): visible links plus reserved slots for
+  // concealed origins, so a full visible list can never push those out.
+  const MAX_VISIBLE_LINKS = 20;
+  const MAX_CONCEALED_LINKS = 5;
+  const allLinks = Array.isArray(data.links) ? data.links.filter(l => l && typeof l === 'object') : [];
+  const allVisible = allLinks.filter(l => l.concealed !== true);
+  const visibleLinks = allVisible.slice(0, MAX_VISIBLE_LINKS);
+  const visibleOmitted = allVisible.length - visibleLinks.length
+    + (Number.isInteger(data.visibleLinksOmitted) && data.visibleLinksOmitted > 0 ? data.visibleLinksOmitted : 0);
+  const concealedLinks = allLinks.filter(l => l.concealed === true);
+  const hiddenOmitted = concealedLinks.length - Math.min(concealedLinks.length, MAX_CONCEALED_LINKS)
+    + (Number.isInteger(data.hiddenLinksOmitted) && data.hiddenLinksOmitted > 0 ? data.hiddenLinksOmitted : 0);
+  if (visibleLinks.length > 0 || concealedLinks.length > 0) {
     lines.push('Links in email:');
-    for (const link of data.links.slice(0, 20)) {
+    for (const link of visibleLinks.concat(concealedLinks.slice(0, MAX_CONCEALED_LINKS))) {
       const text = untrusted(link.text, 200).replace(/\n\| /g, ' ');
       const href = untrusted(link.href, 500).replace(/\n\| /g, ' ');
-      lines.push(`  - text: "${text}" → href: ${href}`);
+      let flag = link.concealed !== true && link.hiddenText === true ? ' (contains hidden text)' : '';
+      if (link.concealed !== true && link.userinfo === true) flag += ' (a link to this URL in the email had a user@ prefix before the host, removed)';
+      lines.push(`  - text: "${text}" → href: ${href}${flag}`);
     }
+    if (visibleOmitted > 0) lines.push(`  - (+${visibleOmitted} more visible links)`);
+    if (hiddenOmitted > 0) lines.push(`  - (+${hiddenOmitted} more hidden links)`);
   }
   lines.push(`<<END-${nonce}>>`);
 

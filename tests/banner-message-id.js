@@ -57,7 +57,7 @@ function assert(name, cond, detail) {
 // No CSS stub: the extracted functions never build selectors from addresses,
 // so any CSS.escape call here would throw (CSS is undefined in Node).
 
-const fnSource = [(src.match(/const MESSAGE_CONTAINER_SEL = '[^']+';/) || (() => { throw new Error('MESSAGE_CONTAINER_SEL not found in src/content.js'); })())[0]].concat(['normEmail', 'senderAddr', 'isSentByMeHeaders', 'messageIdHex', 'messageKey', 'confirmedSentByMe', 'getAccountEmail', 'findSenderEl', 'getBannerSenderEl', 'resolveSenderEl', 'getEmailFromView', 'getMessageId', 'realLinkUrl', 'httpOrigin', 'isRendered', 'hasLayoutBox', 'isTextShown', 'textNodesOf', 'shownTextOf', 'collectBodyLinks', 'extractEmailData', 'bannerKey']
+const fnSource = [(src.match(/const MESSAGE_CONTAINER_SEL = '[^']+';/) || (() => { throw new Error('MESSAGE_CONTAINER_SEL not found in src/content.js'); })())[0]].concat(['normEmail', 'senderAddr', 'isSentByMeHeaders', 'messageIdHex', 'messageKey', 'confirmedSentByMe', 'getAccountEmail', 'findSenderEl', 'getBannerSenderEl', 'resolveSenderEl', 'getEmailFromView', 'getMessageId', 'realLinkUrl', 'httpOrigin', 'isRendered', 'hasLayoutBox', 'isTextShown', 'textNodesOf', 'shownTextOf', 'selectVisibleSlots', 'collectBodyLinks', 'extractEmailData', 'aiScoringSender', 'bannerKey', 'addressDomain']
   .map(n => extractFunction(src, n))).join('\n');
 
 function load(html, hash = '', title = '') {
@@ -419,6 +419,45 @@ console.log('extractEmailData — hidden links and hidden bodies never reach the
   assert('concealed links carry no path, query or fragment', d.links.filter(l => l.text === '(hidden link)').every(l => /^https:\/\/f\d+\.example$/.test(l.href)), hrefs);
   assert('display:contents anchor with a visible child is kept', hrefs.includes('https://contents.example/'), hrefs);
   assert('visible links come first', d.links[0].text !== '(hidden link)', d.links[0]);
+  assert('hiddenLinksOmitted counts the 20 concealed origins past the cap', d.hiddenLinksOmitted === 20, d.hiddenLinksOmitted);
+  {
+    // The envelope sender (partner.example) drives which concealed origins are
+    // preferred: its own origins come first in the DOM but are pushed out.
+    let own = '<a class="o" href="https://partner.example/a">o</a><a class="o" href="https://mail.partner.example/b">o</a>';
+    for (let i = 0; i < 5; i++) own += `<a class="o" href="https://x${i}.example/">x</a>`;
+    const oHtml = thread(message({ legacy: '18c00000000000cb', decimal: '1785000000000000091', email: EXT, name: 'Alice' }).replace('Body from Alice', 'Body ' + own));
+    const ow = new JSDOM(`<!doctype html><html><body>${oHtml}</body></html>`, { url: 'https://mail.google.com/mail/u/0/' }).window;
+    Object.defineProperty(ow.HTMLElement.prototype, 'innerText', { configurable: true, get() { return this.textContent; } });
+    for (const a of ow.document.querySelectorAll('a.o')) a.checkVisibility = (o) => !(o && (o.opacityProperty || o.visibilityProperty));
+    const od = new Function('document', 'window', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(ow.document, ow, { results: new Map() })(EXT);
+    const oh = od.links.filter(l => l.concealed).map(l => l.href);
+    assert('envelope sender\'s own concealed origins are pushed out by foreign ones', oh.every(h => /^https:\/\/x\d\.example$/.test(h)) && oh.length === 5, oh);
+    assert('both own origins are counted as omitted', od.hiddenLinksOmitted === 2, od.hiddenLinksOmitted);
+    // Mailing-list mail: the AI scores the original sender (x0.example here),
+    // so link slots must rank against it, not the envelope (#84 review).
+    const ld = new Function('document', 'window', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(ow.document, ow, { results: new Map() })(EXT, 'orig@x0.example');
+    const lh = (ld && ld.links || []).filter(l => l.concealed).map(l => l.href);
+    assert('a link sender override makes its origin own (pushed out)', !lh.includes('https://x0.example') && lh.includes('https://partner.example'), lh);
+    assert('the envelope still selects the message', ld && ld.senderEmail === EXT, ld && ld.senderEmail);
+    const scoring = new Function(`${extractFunction(src, 'addressDomain')}\n${extractFunction(src, 'aiScoringSender')}\nreturn aiScoringSender;`)();
+    assert('aiScoringSender: a foreign X-Original-Sender is scored', scoring(EXT, { origSender: 'orig@x0.example' }) === 'orig@x0.example');
+    assert('aiScoringSender: same-domain original sender keeps the envelope', scoring('a@list.example', { origSender: 'b@list.example' }) === 'a@list.example');
+    assert('aiScoringSender: no checks keeps the envelope', scoring(EXT, null) === EXT && scoring(EXT, {}) === EXT);
+    assert('aiScoringSender: malformed original sender keeps the envelope', scoring(EXT, { origSender: 'no-at-sign' }) === EXT && scoring(EXT, { origSender: 42 }) === EXT);
+    // X-Original-Sender is sender-controlled: only a single-@ address with a
+    // valid multi-label hostname is used, compared case-insensitively (#84 review).
+    assert('aiScoringSender: a single-label domain (a@com) keeps the envelope', scoring(EXT, { origSender: 'a@com' }) === EXT, scoring(EXT, { origSender: 'a@com' }));
+    assert('aiScoringSender: two @ signs keep the envelope', scoring(EXT, { origSender: 'a@b@evil.com' }) === EXT, scoring(EXT, { origSender: 'a@b@evil.com' }));
+    assert('aiScoringSender: an invalid hostname keeps the envelope', scoring(EXT, { origSender: 'a@evil..com' }) === EXT && scoring(EXT, { origSender: 'a@-evil.com' }) === EXT && scoring(EXT, { origSender: 'a@' }) === EXT);
+    assert('aiScoringSender: same domain in another case keeps the envelope', scoring('a@list.example', { origSender: 'b@LIST.Example' }) === 'a@list.example', scoring('a@list.example', { origSender: 'b@LIST.Example' }));
+    assert('aiScoringSender: a valid foreign original sender in mixed case is still scored', scoring('a@list.example', { origSender: 'b@Orig.Example' }) === 'b@Orig.Example');
+    const sd = new Function('document', 'window', 'expandedMessageChecks', `${fnSource}\nreturn (env, checks) => extractEmailData(env, aiScoringSender(env, checks));`)(ow.document, ow, { results: new Map() })(EXT, { origSender: 'orig@x0.example' });
+    const sh = (sd && sd.links || []).filter(l => l.concealed).map(l => l.href);
+    assert('one extraction with the scored sender ranks links against it', !sh.includes('https://x0.example') && sh.includes('https://partner.example'), sh);
+    // The AI flow's ordering (await recipientChecks, then extract with the
+    // scored sender on the first call and the 500 ms retry) is checked by
+    // behavior in tests/review-prompt-flow.js ("mailing list: ...").
+  }
   {
     // Two concealed anchors on one origin: deduped to a single entry (#81 review)
     const dupHtml = thread(message({ legacy: '18c00000000000ca', decimal: '1785000000000000090', email: EXT, name: 'Alice' })
@@ -433,6 +472,8 @@ console.log('extractEmailData — hidden links and hidden bodies never reach the
   window.document.querySelector('.a3s').checkVisibility = () => false;
   const d2 = f(EXT);
   assert('a non-rendered body gives empty bodyText and no links', d2 && d2.bodyText === '' && d2.links.length === 0, d2);
+  assert('a non-rendered body gives hiddenLinksOmitted 0', d2 && d2.hiddenLinksOmitted === 0, d2);
+  assert('a non-rendered body gives visibleLinksOmitted 0', d2 && d2.visibleLinksOmitted === 0, d2);
 }
 
 console.log('extractEmailData — hidden text inside a rendered body never reaches the AI');
@@ -475,9 +516,11 @@ console.log('extractEmailData — only Google\'s own /url redirector is unwrappe
 console.log('extractEmailData — visible dedupe and cap, concealed redirect and scheme handling');
 {
   let links = '';
-  // 22 visible, 2 duplicates placed early so they would use up cap slots
-  links += '<a href="https://v0.example/">v0</a><a href="https://v0.example/">dup0</a>';
-  links += '<a href="https://v1.example/">v1</a><a href="https://v1.example/">dup1</a>';
+  // 22 visible, 2 exact (url, text) duplicates placed early so they would use
+  // up cap slots (#83: differing texts for one URL are kept, see
+  // tests/ai-link-hardening.js)
+  links += '<a href="https://v0.example/">v0</a><a href="https://v0.example/">v0</a>';
+  links += '<a href="https://v1.example/">v1</a><a href="https://v1.example/">v1</a>';
   for (let i = 2; i < 20; i++) links += `<a href="https://v${i}.example/">v${i}</a>`;
   links += '<a href="https://v20.example/">over cap</a>';
   links += '<a class="faint" href="https://www.google.com/url?q=https://evil.example/x?secret=1">r</a>';
@@ -489,9 +532,10 @@ console.log('extractEmailData — visible dedupe and cap, concealed redirect and
   const d = new Function('document', 'window', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(window.document, window, { results: new Map() })(EXT);
   const shown = d.links.filter(l => l.text !== '(hidden link)');
   const hidden = d.links.filter(l => l.text === '(hidden link)');
-  assert('visible links are deduped by href and capped at 20', shown.length === 20 && new Set(shown.map(l => l.href)).size === 20, shown.map(l => l.href));
-  assert('duplicate hrefs keep the first occurrence\'s text', shown.find(l => l.href === 'https://v0.example/').text === 'v0', shown[0]);
+  assert('visible links are deduped on (href, text) and capped at 20', shown.length === 20 && new Set(shown.map(l => l.href)).size === 20, shown.map(l => l.href));
+  assert('an exact (href, text) duplicate is kept once', shown.filter(l => l.href === 'https://v0.example/').length === 1, shown[0]);
   assert('a 21st distinct visible link is over the cap', !shown.some(l => l.href === 'https://v20.example/'), shown.length);
+  assert('visibleLinksOmitted counts the over-cap v20', d.visibleLinksOmitted === 1, d.visibleLinksOmitted);
   assert('a concealed www.google.com/url redirect sends the destination origin', hidden.some(l => l.href === 'https://evil.example') && !hidden.some(l => /google\.com/.test(l.href)), hidden);
   assert('concealed javascript: and data: links are dropped', hidden.length === 1 && !d.links.some(l => /^(javascript|data):/.test(l.href)), hidden);
 }

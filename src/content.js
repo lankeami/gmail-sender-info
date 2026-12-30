@@ -2456,16 +2456,35 @@
   // --- AI Spam/Phishing Analysis ---
 
   /**
-   * Gmail rewrites links through www.google.com/url?q= — return the actual
-   * URL. Exact host only: the href is sender-controlled, so a lookalike
-   * (evilgoogle.com, google.com.attacker.net) is returned as-is.
+   * Gmail rewrites links through https://www.google.com/url?q= — return the
+   * actual URL. The href is sender-controlled, so only https google.com /
+   * www.google.com unwrap (a lookalike such as evilgoogle.com, or plain http,
+   * is not unwrapped), and only when q= parses as an http(s) URL
+   * (javascript:, data: or free text in q= is never shown as the destination).
+   * Any http(s) result is returned in its WHATWG-serialized form (`.href`),
+   * so the AI sees the host the browser actually opens: tabs/newlines are
+   * stripped and `\` reads as `/` (e.g. `https://evil.example\@bank.com`
+   * becomes `https://evil.example/@bank.com`). Userinfo (`user:pass@`) is
+   * removed, so a long fake `bank.com…@` prefix can never push the real host
+   * past a length cap; pass keepUserinfo to see whether there was any.
+   * Other schemes are left as-is.
    */
-  function realLinkUrl(href) {
+  function realLinkUrl(href, keepUserinfo) {
+    const serialize = (u) => {
+      if (!keepUserinfo) { u.username = ''; u.password = ''; }
+      return u.href;
+    };
     try {
       const parsed = new URL(href);
-      if (/^(www\.)?google\.com$/i.test(parsed.hostname) && parsed.pathname === '/url') {
-        return parsed.searchParams.get('q') || href;
+      if (parsed.protocol === 'https:' && /^(www\.)?google\.com$/i.test(parsed.hostname) && parsed.pathname === '/url') {
+        const q = parsed.searchParams.get('q');
+        // A q= that is not an absolute URL falls through to the redirect
+        // href itself, still serialized and stripped of userinfo.
+        let target = null;
+        try { target = q ? new URL(q) : null; } catch { /* not a URL */ }
+        if (target && (target.protocol === 'http:' || target.protocol === 'https:')) return serialize(target);
       }
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return serialize(parsed);
     } catch { /* invalid URL, use as-is */ }
     return href;
   }
@@ -2533,17 +2552,78 @@
   }
 
   /**
-   * Links in a rendered email body, for the AI. Visible links (text a reader
-   * can see, or a rendered image) fill up to 20 slots first, deduped by full
-   * real URL. Concealed ones (laid out but transparent / visibility:hidden /
-   * tiny-font text) get a separate cap of 5 and are sent as their http(s)
-   * origin only with the fixed text "(hidden link)", deduped by origin and
-   * skipping any origin a visible link covers, so concealed wording, paths
-   * and queries never reach the AI and a hidden link can never suppress a
-   * visible one. A link counts as laid out when it or any descendant has a
-   * box (covers display:contents); mailto: and boxless links are dropped.
+   * Picks up to `max` visible link entries ({ href, hiddenText? }) for the AI
+   * and returns them as a Set. Slots go, in passes: one per distinct http(s)
+   * origin not owned by the sender (isOwn false), then one per distinct
+   * origin, then one per distinct URL, then up to `maxPerUrl` entries per
+   * URL, then anything left. Non-http(s) hrefs (tel:, sms:, javascript:,
+   * data:, ...) share one origin bucket, so they cannot take the
+   * one-per-origin slots. Within each pass, entries with hiddenText go first.
+   *
+   * Invariant: a dropped hidden-text entry never leaves a plain entry for
+   * the same URL kept, because hidden-text entries go first in every pass
+   * and eligibility depends only on the href. collectBodyLinks relies on
+   * this, so keep both properties when changing the passes.
    */
-  function collectBodyLinks(visibleBody, cache) {
+  function selectVisibleSlots(candidates, isOwn, max, maxPerUrl) {
+    const originKey = (l) => httpOrigin(l.href) || 'non-http';
+    const byPriority = candidates.filter(l => l.hiddenText).concat(candidates.filter(l => !l.hiddenText));
+    const chosen = new Set();
+    const perOrigin = new Map();
+    const perUrl = new Map();
+    const passes = [
+      (l) => !isOwn(l) && !perOrigin.has(originKey(l)),
+      (l) => !perOrigin.has(originKey(l)),
+      (l) => !perUrl.has(l.href),
+      (l) => (perUrl.get(l.href) || 0) < maxPerUrl,
+      () => true,
+    ];
+    for (const eligible of passes) {
+      for (const link of byPriority) {
+        if (chosen.size >= max) break;
+        if (chosen.has(link) || !eligible(link)) continue;
+        chosen.add(link);
+        perOrigin.set(originKey(link), (perOrigin.get(originKey(link)) || 0) + 1);
+        perUrl.set(link.href, (perUrl.get(link.href) || 0) + 1);
+      }
+    }
+    return chosen;
+  }
+
+  /**
+   * Links in a rendered email body, for the AI. Returns
+   * { links, hiddenLinksOmitted, visibleLinksOmitted }.
+   *
+   * Visible links (text a reader can see, or a rendered image) fill up to 20
+   * slots first, deduped on (real URL, shown text) so differing anchor texts
+   * for one destination reach the AI. Slots go, in passes: one per distinct
+   * http(s) origin (origins other than the sender's first; all non-http(s)
+   * hrefs share one bucket), then one per
+   * distinct URL, then up to 3 texts per URL, then anything left. Within each
+   * pass, entries with hiddenText go first, so repeating one origin or URL
+   * cannot push other destinations (or a hidden-text anchor) out.
+   * visibleLinksOmitted counts the visible entries left out. Userinfo is
+   * stripped from hrefs and flagged with userinfo: true. Their text is
+   * built from rendered text nodes only; a visible link that also contains
+   * concealed text gets hiddenText: true.
+   *
+   * Concealed ones (laid out but transparent / visibility:hidden / tiny-font
+   * text) get a separate cap of 5 and are sent as their http(s) origin only,
+   * with the fixed text "(hidden link)" and concealed: true, deduped by
+   * origin and skipping any origin a visible link covers, so concealed
+   * wording, paths and queries never reach the AI and a hidden link can never
+   * suppress a visible one. Origins that are not the sender's domain (or a
+   * subdomain of it) fill the 5 slots first; hiddenLinksOmitted counts the
+   * concealed origins left out. A link counts as laid out when it or any
+   * descendant has a box (covers display:contents); mailto: and boxless
+   * links are dropped.
+   */
+  function collectBodyLinks(visibleBody, cache, senderEmail) {
+    // Same caps as buildAiUserPrompt() in page-fetch.js (MAIN world, so the
+    // constants cannot be shared): keep the two in sync.
+    const MAX_VISIBLE_LINKS = 20;
+    const MAX_CONCEALED_LINKS = 5;
+    const MAX_TEXTS_PER_URL = 3;
     const isVisible = (a) => textNodesOf(a).some(n => isTextShown(n.parentElement, cache))
       || Array.from(a.querySelectorAll('img, svg, picture, video, canvas')).some(m => isRendered(m));
     const isLaidOut = (a) => hasLayoutBox(a) || Array.from(a.querySelectorAll('*')).some(hasLayoutBox);
@@ -2551,38 +2631,95 @@
       const href = a.getAttribute('href');
       return href && !href.startsWith('mailto:') && isLaidOut(a);
     });
-    const shown = [];
-    const seenShown = new Set();
-    const shownOrigins = new Set();
+    const senderDomain = addressDomain(senderEmail);
+    const isSenderHost = (host) => !!senderDomain
+      && (host === senderDomain || host.endsWith('.' + senderDomain));
+    const candidates = [];
+    const seenShown = new Map();
+    const concealedAnchors = [];
     for (const a of anchors) {
-      if (shown.length >= 20) break;
-      if (!isVisible(a)) continue;
-      const url = realLinkUrl(a.getAttribute('href'));
-      if (seenShown.has(url)) continue;
-      seenShown.add(url);
-      const origin = httpOrigin(url);
-      if (origin) shownOrigins.add(origin);
-      shown.push({ href: url, text: shownTextOf(a, cache).trim().substring(0, 100) });
+      if (!isVisible(a)) { concealedAnchors.push(a); continue; }
+      const rawHref = a.getAttribute('href');
+      const url = realLinkUrl(rawHref);
+      const userinfo = realLinkUrl(rawHref, true) !== url;
+      const text = shownTextOf(a, cache).trim().substring(0, 100);
+      const key = url + '\n' + text;
+      const hiddenText = textNodesOf(a).some(n => !isTextShown(n.parentElement, cache));
+      const seen = seenShown.get(key);
+      if (seen) {
+        // Shown text leaves out concealed nodes and userinfo is stripped from
+        // the URL, so a flagged anchor can share a key with a plain one: carry
+        // the flags onto the kept entry.
+        if (hiddenText) seen.hiddenText = true;
+        if (userinfo) seen.userinfo = true;
+        continue;
+      }
+      const link = { href: url, text };
+      if (hiddenText) link.hiddenText = true;
+      if (userinfo) link.userinfo = true;
+      seenShown.set(key, link);
+      candidates.push(link);
     }
-    const concealed = [];
+    const isOwn = (l) => { const o = httpOrigin(l.href); return !!o && isSenderHost(new URL(o).hostname.toLowerCase()); };
+    const chosen = selectVisibleSlots(candidates, isOwn, MAX_VISIBLE_LINKS, MAX_TEXTS_PER_URL);
+    // Output keeps document order.
+    const shown = candidates.filter(l => chosen.has(l));
+    // A dropped userinfo entry still marks the kept entries for its URL
+    // (see the invariant on selectVisibleSlots for hidden-text entries).
+    for (const l of candidates) {
+      if (chosen.has(l) || !l.userinfo) continue;
+      for (const k of shown) if (k.href === l.href) k.userinfo = true;
+    }
+    const visibleLinksOmitted = candidates.length - shown.length;
+    const shownOrigins = new Set(shown.map(l => httpOrigin(l.href)).filter(Boolean));
+    const foreign = [];
+    const own = [];
     const seenConcealed = new Set();
-    for (const a of anchors) {
-      if (concealed.length >= 5) break;
-      if (isVisible(a)) continue;
+    for (const a of concealedAnchors) {
       const origin = httpOrigin(realLinkUrl(a.getAttribute('href')));
       if (!origin || shownOrigins.has(origin) || seenConcealed.has(origin)) continue;
       seenConcealed.add(origin);
-      concealed.push({ href: origin, text: '(hidden link)' });
+      (isSenderHost(new URL(origin).hostname.toLowerCase()) ? own : foreign).push(origin);
     }
-    return shown.concat(concealed);
+    const origins = foreign.concat(own);
+    const concealed = origins.slice(0, MAX_CONCEALED_LINKS).map(href => ({ href, text: '(hidden link)', concealed: true }));
+    return { links: shown.concat(concealed), hiddenLinksOmitted: origins.length - concealed.length, visibleLinksOmitted };
+  }
+
+  /**
+   * Lowercased domain of `email` when it has exactly one '@', a non-empty
+   * local part and a domain that is a valid hostname with at least two
+   * labels; otherwise ''. Used for every sender domain that ranks AI link
+   * slots, since X-Original-Sender is sender-controlled (a broad `a@com`
+   * would make every *.com host "own").
+   */
+  function addressDomain(email) {
+    if (typeof email !== 'string') return '';
+    const parts = email.trim().split('@');
+    if (parts.length !== 2 || !parts[0]) return '';
+    const domain = parts[1].toLowerCase();
+    return /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(domain) ? domain : '';
+  }
+
+  /**
+   * The sender the AI scores: X-Original-Sender (recipientChecks.origSender)
+   * when addressDomain() accepts it and its domain differs (case-insensitive)
+   * from the envelope's (mailing lists, Google Groups), otherwise the envelope.
+   */
+  function aiScoringSender(envelopeEmail, recipientChecks) {
+    const orig = recipientChecks && recipientChecks.origSender;
+    const origDomain = addressDomain(orig);
+    return origDomain && origDomain !== addressDomain(envelopeEmail) ? orig : envelopeEmail;
   }
 
   /**
    * Extract structured email data from the DOM for AI analysis.
-   * Returns { displayName, senderEmail, subject, bodyText, links, isEmptyBody,
-   * bodyUnavailable }.
+   * envelopeEmail selects the message; linkSenderEmail (default: the
+   * envelope) is the sender the AI scores, used to rank link slots.
+   * Returns { displayName, senderEmail, subject, bodyText, links,
+   * hiddenLinksOmitted, visibleLinksOmitted, isEmptyBody, bodyUnavailable }.
    */
-  function extractEmailData(envelopeEmail) {
+  function extractEmailData(envelopeEmail, linkSenderEmail) {
     // Scope selectors to the specific message container (conversation view
     // safety). With an envelope that matches no sender, return null: the AI
     // must never analyze another sender's message.
@@ -2611,7 +2748,9 @@
     const visibleBody = bodyEl && isRendered(bodyEl) ? bodyEl : null;
     const shownCache = new Map();
     const bodyText = visibleBody ? shownTextOf(visibleBody, shownCache).substring(0, 2000) : '';
-    const links = visibleBody ? collectBodyLinks(visibleBody, shownCache) : [];
+    const { links, hiddenLinksOmitted, visibleLinksOmitted } = visibleBody
+      ? collectBodyLinks(visibleBody, shownCache, linkSenderEmail || envelopeEmail)
+      : { links: [], hiddenLinksOmitted: 0, visibleLinksOmitted: 0 };
 
     // Body withheld (no body in the resolved container, or not rendered):
     // bodyUnavailable, never reported as an empty email (no EMPTY pill, no AI
@@ -2622,7 +2761,7 @@
     const textEmpty = !bodyText || bodyText.trim().length < 10;
     const hasRichContent = !!visibleBody && (visibleBody.children.length > 2 || visibleBody.innerHTML.length > 200);
     const isEmptyBody = !bodyUnavailable && textEmpty && !hasRichContent;
-    return { displayName, senderEmail: envelopeEmail, subject, bodyText, links, isEmptyBody, bodyUnavailable };
+    return { displayName, senderEmail: envelopeEmail, subject, bodyText, links, hiddenLinksOmitted, visibleLinksOmitted, isEmptyBody, bodyUnavailable };
   }
 
   const AI_MIN_CHROME_VERSION = 138;
@@ -3716,13 +3855,21 @@
       geminiIcon.style.display = '';
       aiLine.style.display = '';
 
-      let emailData = extractEmailData(envelopeEmail);
+      // BCC / Reply-To pills are set by createSecuritySection(); the same
+      // results go to the AI. Resolve the sender the AI scores first
+      // (X-Original-Sender when it points to a different domain) so link
+      // slots are ranked against it in a single extraction.
+      const recipientChecks = await bannerState.recipientChecks;
+      if (!banner.isConnected) return;
+      const scoringSender = aiScoringSender(envelopeEmail, recipientChecks);
+
+      let emailData = extractEmailData(envelopeEmail, scoringSender);
 
       // Body may not be rendered yet — retry before committing to empty
       if (emailData && (emailData.isEmptyBody || emailData.bodyUnavailable)) {
         await new Promise(r => setTimeout(r, 500));
         if (!banner.isConnected) return;
-        emailData = extractEmailData(envelopeEmail);
+        emailData = extractEmailData(envelopeEmail, scoringSender);
       }
       // The strip's sender could not be matched to a message: skip analysis
       // rather than analyze another sender's mail. senderUnmatched keeps the
@@ -3751,19 +3898,8 @@
         emptyBodyPill.style.display = '';
       }
 
-      // BCC / Reply-To pills are set by createSecuritySection(); pass the same
-      // results to the AI. Use X-Original-Sender for AI scoring when it points
-      // to a different domain.
-      const recipientChecks = await bannerState.recipientChecks;
+      emailData.senderEmail = scoringSender;
       if (recipientChecks) {
-        const origSender = recipientChecks.origSender;
-        if (origSender && origSender !== envelopeEmail) {
-          const origDomain = origSender.split('@')[1];
-          const envDomain = envelopeEmail.split('@')[1];
-          if (origDomain && origDomain !== envDomain) {
-            emailData.senderEmail = origSender;
-          }
-        }
         if (recipientChecks.recipientStatus === 'bcc' || recipientChecks.recipientStatus === 'direct') {
           emailData.recipientStatus = recipientChecks.recipientStatus;
         }
