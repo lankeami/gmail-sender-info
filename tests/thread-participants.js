@@ -324,5 +324,15 @@ run('e2e', () => {
   assert('umbrella.org → domain-only', states['umbrella.org'] === 'domain-only', states);
 });
 
+console.log('unparsed print-view senders fail closed');
+run('unparsed', () => {
+  const pv = [...introPrintView, { from: null, unparsed: true, date: 'Mon, 28 Dec 2026 13:00:00 +0000', to: [{ name: 'Zed', email: 'zed@zeta.com' }], cc: [] }];
+  const r = buildThreadParticipants({ printView: pv, rawMessages: introRaw, userEmail: ME });
+  assert('unparsedCount counts messages with no readable sender', r.unparsedCount === 1, r.unparsedCount);
+  assert('their To/Cc still become participants', r.recipients.some(x => x.email === 'zed@zeta.com'), r.recipients);
+  const clean = buildThreadParticipants({ printView: introPrintView, rawMessages: introRaw, userEmail: ME });
+  assert('unparsedCount is 0 when every sender parsed', clean.unparsedCount === 0, clean.unparsedCount);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

@@ -62,31 +62,45 @@ function extractRawHeaderBlock(html) {
 
 /**
  * Split a rendered address list ("Name" <a@b.c>, d@e.f) into {name, email}.
- * A comma ends a token only once the token so far is a complete address: it
- * ends with `>` or is a bare address. So commas inside display names (quoted
- * or not, balanced quotes or not) never split. The address is the LAST
- * `<...>` in a token and must end the token; everything before it is the
- * display name, so a name like `Patrick <ceo@victim.com>` cannot stand in for
- * the real address. Emails are lowercased; tokens without a valid address are
- * dropped.
+ * A comma or semicolon ends a token only outside a quoted display name
+ * (backslash escapes honoured) and outside `<...>`, and only once the token so
+ * far is a complete address (ends with `>` or is a bare address). If a quote is
+ * left unbalanced, the list is re-split ignoring quotes. The address is the
+ * LAST `<...>` in a token and must end it; everything before it is the display
+ * name, so a name like `Patrick <ceo@victim.com>` cannot stand in for the real
+ * address. Emails are lowercased; tokens without a valid address are dropped.
  */
 function parsePrintViewAddresses(text) {
   const out = [];
   if (typeof text !== 'string') return out;
   const EMAIL_RE = /^[^\s@<>()",;:\\]+@[^\s@<>()",;:\\]+$/;
-  const tokens = [];
-  let buf = '';
-  let inAngle = false;
-  for (const ch of text) {
-    if (ch === '<') inAngle = true;
-    else if (ch === '>') inAngle = false;
-    if ((ch === ',' || ch === ';') && !inAngle) {
-      const t = buf.trim();
-      if (t.endsWith('>') || EMAIL_RE.test(t)) { tokens.push(buf); buf = ''; continue; }
+  const split = (useQuotes) => {
+    const tokens = [];
+    let buf = '';
+    let inQuote = false;
+    let inAngle = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (useQuotes && inQuote) {
+        buf += ch;
+        if (ch === '\\' && i + 1 < text.length) buf += text[++i];
+        else if (ch === '"') inQuote = false;
+        continue;
+      }
+      if (useQuotes && ch === '"') { inQuote = true; buf += ch; continue; }
+      if (ch === '<') inAngle = true;
+      else if (ch === '>') inAngle = false;
+      if ((ch === ',' || ch === ';') && !inAngle) {
+        const t = buf.trim();
+        if (t.endsWith('>') || EMAIL_RE.test(t)) { tokens.push(buf); buf = ''; continue; }
+      }
+      buf += ch;
     }
-    buf += ch;
-  }
-  tokens.push(buf);
+    tokens.push(buf);
+    return { tokens, balanced: !inQuote };
+  };
+  let { tokens, balanced } = split(true);
+  if (!balanced) tokens = split(false).tokens;
   for (const raw of tokens) {
     const token = raw.trim();
     if (!token) continue;
@@ -102,10 +116,11 @@ function parsePrintViewAddresses(text) {
 }
 
 /**
- * Sender {name, email} from a print-view sender cell. With a `<b>` the name is
- * the `<b>` text and the address is parsed only from the cell with every `<b>`
- * removed, which must hold exactly one `<address>`. Without a `<b>` the address
- * is the `<address>` anchored at the end of the cell. Returns null otherwise.
+ * Sender {name, email} from a print-view sender cell, or null when it cannot
+ * be read unambiguously. With a `<b>`: the name is the `<b>` text and the rest
+ * of the cell (every `<b>` removed) must be exactly one `<address>`, or empty
+ * when the `<b>` text is itself a bare address (nameless sender). Without a
+ * `<b>`: the cell is a bare address, or ends with one `<address>`.
  */
 function parsePrintViewSender(cell) {
   const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
@@ -114,11 +129,15 @@ function parsePrintViewSender(cell) {
   if (bold) {
     const copy = cell.cloneNode(true);
     copy.querySelectorAll('b').forEach(b => b.remove());
-    const m = clean(copy.textContent).match(/^<([^<>\s]+)>$/);
+    const rest = clean(copy.textContent);
+    const boldText = clean(bold.textContent);
+    if (!rest) return EMAIL_RE.test(boldText) ? { name: '', email: boldText.toLowerCase() } : null;
+    const m = rest.match(/^<([^<>\s]+)>$/);
     if (!m || !EMAIL_RE.test(m[1])) return null;
-    return { name: clean(bold.textContent), email: m[1].toLowerCase() };
+    return { name: boldText, email: m[1].toLowerCase() };
   }
   const text = clean(cell.textContent);
+  if (EMAIL_RE.test(text)) return { name: '', email: text.toLowerCase() };
   const m = text.match(/<([^<>\s]+)>$/);
   if (!m || !EMAIL_RE.test(m[1])) return null;
   const name = text.slice(0, m.index).trim().replace(/^"(.*)"$/, '$1').trim();
@@ -151,8 +170,9 @@ function parsePrintViewParticipants(html) {
     const cells = Array.from(senderRow.cells);
     if (!cells.length || senderRow.querySelector('table')) continue;
     const senderCell = cells[0];
+    // Fail closed: an unreadable sender keeps its record (and To/Cc), marked
+    // unparsed, so the banner can warn instead of silently dropping it.
     const from = parsePrintViewSender(senderCell);
-    if (!from) continue;
     const date = cells.length > 1 ? clean(cells[cells.length - 1].textContent) : '';
 
     const to = [];
@@ -167,7 +187,7 @@ function parsePrintViewParticipants(html) {
         (m[1].toLowerCase() === 'to' ? to : cc).push(...parsePrintViewAddresses(m[2]));
       }
     }
-    messages.push({ from, date, to, cc });
+    messages.push(from ? { from, date, to, cc } : { from: null, unparsed: true, date, to, cc });
   }
   return messages;
 }

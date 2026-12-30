@@ -905,11 +905,23 @@
     'com.tr', 'org.tr', 'net.tr',
   ]);
 
+  // Generic second-level labels used under many 2-letter country TLDs
+  // (com.my, com.co, gob.mx...). A `<generic>.<cc>` suffix missing from
+  // MULTI_PART_TLDS is still treated as a public suffix, so two different
+  // organizations under it never share a root domain.
+  const GENERIC_SLDS = new Set([
+    'com', 'co', 'net', 'org', 'gov', 'edu', 'ac', 'or', 'ne', 'go',
+    'mil', 'ltd', 'plc', 'gob', 'nic',
+  ]);
+
   function getRootDomain(domain) {
     const parts = domain.toLowerCase().split('.');
     if (parts.length <= 2) return domain.toLowerCase();
     const lastTwo = parts.slice(-2).join('.');
     if (MULTI_PART_TLDS.has(lastTwo)) return parts.slice(-3).join('.');
+    if (/^[a-z]{2}$/.test(parts[parts.length - 1]) && GENERIC_SLDS.has(parts[parts.length - 2])) {
+      return parts.slice(-3).join('.');
+    }
     return parts.slice(-2).join('.');
   }
 
@@ -1006,14 +1018,17 @@
     if (!cand || !Array.isArray(references)) return null;
     const refs = references.map(splitRegistrableDomain).filter(Boolean);
     if (refs.some(r => r.root === cand.root)) return null;
+    // Skeleton every label (ASCII 0/1 swaps, raw Unicode and punycode alike);
+    // punycodeDecodeLabel returns non-xn-- labels unchanged.
     const decoded = punycodeDecodeLabel(cand.label);
-    const candSkeleton = /^xn--/.test(cand.label) && decoded ? lookalikeSkeleton(decoded) : null;
+    const candSkeleton = decoded ? lookalikeSkeleton(decoded) : null;
     for (const ref of refs) {
       if (cand.label === ref.label) return { lookalikeOf: ref.root };
       if (cand.label.replace(/-/g, '') === ref.label.replace(/-/g, '')) return { lookalikeOf: ref.root };
       const maxEdits = Math.min(cand.label.length, ref.label.length) >= 5 ? 2 : 1;
       if (labelEditDistance(cand.label, ref.label) <= maxEdits) return { lookalikeOf: ref.root };
-      if (candSkeleton && candSkeleton === lookalikeSkeleton(ref.label)) return { lookalikeOf: ref.root };
+      const refDecoded = punycodeDecodeLabel(ref.label);
+      if (candSkeleton && refDecoded && candSkeleton === lookalikeSkeleton(refDecoded)) return { lookalikeOf: ref.root };
     }
     return null;
   }
@@ -1145,9 +1160,10 @@
 
     const senders = new Map();
     const sentMessages = []; // { email, minute, sender }
+    let unparsedCount = 0;
     for (const msg of printView) {
       const from = person(msg && msg.from);
-      if (!from.email) continue;
+      if (!from.email) { unparsedCount++; continue; }
       let sender = senders.get(from.email);
       if (!sender) {
         sender = { ...from, sentCount: 0, checks: [] };
@@ -1192,6 +1208,26 @@
       recipients: [...recipients.values()],
       uniqueCount: senders.size + recipients.size,
       olderCount: Math.max(0, rawMessages.length - RAW_CAP),
+      unparsedCount,
+    };
+  }
+
+  /**
+   * Warning row for print-view messages whose sender could not be read
+   * (fail closed), or null when every sender parsed. It counts as a problem
+   * row: the chip turns amber and the INTRO line is suppressed.
+   */
+  function unreadableSenderRow(participants) {
+    const n = (participants && participants.unparsedCount) || 0;
+    if (n <= 0) return null;
+    return {
+      domain: 'Unreadable sender',
+      isOwn: false,
+      senders: [],
+      recipients: [],
+      unreadable: true,
+      state: 'unverified-sender',
+      facts: [`${n} message${n === 1 ? '' : 's'} with a sender that could not be read`],
     };
   }
 
@@ -1389,7 +1425,7 @@
    */
   function introLineText(rows, openerDomain) {
     const list = rows || [];
-    if (list.some(r => r.state === 'failed')) return null;
+    if (list.some(r => r.state === 'failed' || r.unreadable)) return null;
     const senderOrgs = list.filter(r => (r.senders || []).length > 0);
     const allVerified = (r) => {
       const verdicts = r.senders.flatMap(s => s.checks || []);
@@ -1644,6 +1680,8 @@
       }));
 
       const rows = orgs.map(org => ({ ...org, ...classifyOrg(org, checksByDomain[org.domain]) }));
+      const unreadable = unreadableSenderRow(participants);
+      if (unreadable) rows.push(unreadable);
       const opener = printView[0] && printView[0].from && printView[0].from.email;
       const openerDomain = opener && opener.includes('@') ? getRootDomain(opener.split('@').pop().toLowerCase()) : '';
       setThreadRows(threadCache, getThreadMessageIds().ids, rows);

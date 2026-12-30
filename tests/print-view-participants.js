@@ -229,7 +229,40 @@ if (parse) {
   const twoAddr = '<html><body><table class="message"><tr>'
     + '<td><font size=-1><b>X</b> &lt;a@evil.com&gt; &lt;b@evil.com&gt;</font></td>'
     + '<td align=right>Tue, Dec 29, 2026</td></tr></table></body></html>';
-  assert('sender with two addresses outside <b> is skipped', Array.from(parse(twoAddr) || []).length === 0);
+  const ta = Array.from(parse(twoAddr) || []);
+  assert('sender with two addresses outside <b> fails closed: record kept, marked unparsed',
+    ta.length === 1 && ta[0].unparsed === true && ta[0].from === null, ta);
+
+  // Commas/semicolons inside a balanced quoted display name never split
+  const quoted = printViewPage([{
+    fromName: 'Real', fromEmail: 'real@evil.com', date: 'Tue, Dec 29, 2026 at 9:00 AM',
+    to: '"Pat &lt;cfo@victim.com&gt;, x" &lt;real-to@evil.com&gt;',
+    cc: '"Pat &lt;cfo@victim.com&gt;; x" &lt;real-cc@evil.com&gt;, "Esc \\" &lt;ceo@victim.com&gt;, y" &lt;esc@evil.com&gt;',
+    body: 'hi',
+  }]);
+  const [q] = Array.from(parse(quoted) || []);
+  assert('quoted name with comma and <addr> does not inject',
+    q && JSON.stringify(emails(q.to)) === JSON.stringify(['real-to@evil.com']), q && q.to);
+  assert('quoted name with semicolon, and escaped quote, do not inject',
+    q && JSON.stringify(emails(q.cc)) === JSON.stringify(['real-cc@evil.com', 'esc@evil.com']), q && q.cc);
+
+  // Nameless senders: a cell that is only an address, with or without <b>
+  const bareBold = '<html><body><table class="message"><tr>'
+    + '<td><font size=-1><b>solo@acme.com</b></font></td><td align=right>Tue</td></tr></table></body></html>';
+  const [bb] = Array.from(parse(bareBold) || []);
+  assert('nameless sender in <b> parsed', bb && bb.from && bb.from.email === 'solo@acme.com' && bb.from.name === '', bb && bb.from);
+  const bare = '<html><body><table class="message"><tr>'
+    + '<td><font size=-1>solo2@acme.com</font></td><td align=right>Tue</td></tr></table></body></html>';
+  const [b2] = Array.from(parse(bare) || []);
+  assert('nameless bare sender parsed', b2 && b2.from && b2.from.email === 'solo2@acme.com', b2 && b2.from);
+
+  // Unparseable sender (quoted local part) keeps its To/Cc and is marked unparsed
+  const qlocal = '<html><body><table class="message"><tr>'
+    + '<td><font size=-1><b>J</b> &lt;"john smith"@acme.com&gt;</font></td><td align=right>Tue</td></tr>'
+    + '<tr><td colspan=2><font class="recipient"><div>To: kept@acme.com</div></font></td></tr></table></body></html>';
+  const [ql] = Array.from(parse(qlocal) || []);
+  assert('unparseable sender: record kept with unparsed flag and its To',
+    ql && ql.unparsed === true && ql.from === null && JSON.stringify(emails(ql.to)) === JSON.stringify(['kept@acme.com']), ql);
 
   // Degenerate input
   const empty = Array.from(parse('<html><body><p>No messages</p></body></html>') || []);

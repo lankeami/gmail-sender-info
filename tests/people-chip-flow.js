@@ -89,6 +89,7 @@ function check(name, cond, detail) {
 const NAMES = [
   'getRootDomain', 'getVerdict', 'buildThreadParticipants', 'groupByOrg', 'classifyOrg',
   'createPeopleChip', 'createPeopleList', 'renderPeople', 'introLineText', 'renderIntroLine',
+  'unreadableSenderRow',
 ];
 
 function load() {
@@ -336,6 +337,26 @@ console.log('\n=== INTRO line ===');
   const failedThread = cleanThread();
   failedThread.rawMessages[2].authResults = DANGEROUS;
   check('intro: none when any sender failed', !t.introLineText(rowsFor(t, failedThread).rows, 'acme.com'));
+
+  // Fail closed: a print-view message whose sender could not be parsed
+  const unreadable = cleanThread();
+  unreadable.printView.push({ from: null, unparsed: true, date: 'Mon, 28 Dec 2026 13:00:00 +0000', to: [p('Me', ME)], cc: [] });
+  const ur = rowsFor(t, unreadable);
+  const extra = t.unreadableSenderRow(t.buildThreadParticipants({ printView: unreadable.printView, rawMessages: unreadable.rawMessages, userEmail: ME }));
+  check('unreadable sender: a warning row is produced', extra && extra.state === 'unverified-sender' && extra.unreadable === true, extra);
+  check('unreadable sender: no row when every sender parsed',
+    t.unreadableSenderRow(t.buildThreadParticipants({ printView: cleanThread().printView, rawMessages: [], userEmail: ME })) === null);
+  const urRows = [...ur.rows, extra].filter(Boolean);
+  check('intro: none when a sender is unreadable', !t.introLineText(urRows, 'acme.com'));
+  {
+    const chip = t.createPeopleChip();
+    const list = t.createPeopleList();
+    t.renderPeople(chip, list, { rows: urRows, uniqueCount: ur.uniqueCount });
+    check('unreadable sender: chip is warn, never "all checks pass"',
+      chip.classList.contains('gsi-people-chip-warn') && !/all checks pass/.test(chip.textContent), chip.textContent);
+    check('unreadable sender: its row shows without a click',
+      visibleRows(list).some(r => r.dataset.state === 'unverified-sender'), statesOf(visibleRows(list)));
+  }
 
   const makeAiLine = (resultText) => {
     const aiLine = t.document.createElement('div');

@@ -145,6 +145,19 @@ flags('xn--rnicrsft-rbhb.com', ['microsoft.com'], 'microsoft.com'); // rn→m + 
 flags('xn--g00gl-3we.com', ['google.com'], 'google.com');        // 0→o + Cyrillic е
 clean('xn--r8jz45g.com', ['apple.com']);                         // non-confusable IDN
 
+console.log('confusables skeleton on non-punycode labels');
+flags('g00g1e.com', ['google.com'], 'google.com');               // ASCII 0→o, 1→l (3 edits)
+flags('rnicr0s0ft.com', ['microsoft.com'], 'microsoft.com');     // rn→m + 0→o (4 edits)
+flags('аррlе.com', ['apple.com'], 'apple.com'); // raw-Unicode Cyrillic а р р е (4 edits)
+flags('g00g1e.com', ['xn--ggle-55da.com'], 'xn--ggle-55da.com');  // reference is punycode (Cyrillic оо)
+
+console.log('country second-level suffixes missing from MULTI_PART_TLDS');
+flags('maybannk.com.my', ['maybank.com.my'], 'maybank.com.my');  // must not collapse to com.my
+clean('maybank.com.my', ['maybank.com.my']);
+clean('online.maybank.com.my', ['maybank.com.my']);              // same org via subdomain
+flags('paypal.com.co', ['paypal.com'], 'paypal.com');            // TLD swap across a country SLD
+clean('acme.com.my', ['globex.com.my']);                         // unrelated orgs under com.my
+
 console.log('multiple references: returns the matching one');
 flags('examp1e.com', ['acme.org', 'example.com'], 'example.com');
 flags('acme.net', ['example.com', 'acme.org'], 'acme.org');
