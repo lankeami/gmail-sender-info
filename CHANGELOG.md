@@ -2,6 +2,7 @@
 
 ## 2026-12-30
 
+- [597dfcc](https://github.com/lankeami/gmail-sender-info/commit/597dfcc5e5d51899f5167b513c2e60129969c6c2) Docs: single scored-sender extraction; tests: negative omitted counts and combined link notes (#84 review round 2)
 - [585965d](https://github.com/lankeami/gmail-sender-info/commit/585965da715b0e62d752bae3a688a8b98538f5b7) Single AI extraction with the scored sender; slot-pass and cap-sync tests (#84 review round 2)
   - aiScoringSender() resolves X-Original-Sender vs envelope; the AI flow awaits recipient checks first and extracts once with that sender, so no second extraction can read a re-rendered body after the await.
   - Behavioral tests for aiScoringSender and single-extraction ranking replace the source regex in tests/banner-message-id.js.
