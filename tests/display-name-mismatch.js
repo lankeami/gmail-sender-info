@@ -99,6 +99,10 @@ clean('Mary-Kate Olsen', 'mk@evil.com');
 clean('St. Louis Office', 'office@evil.com');
 clean('José Álvarez', 'jose@evil.com');
 clean('Acme Inc.', 'hello@evil.com');
+clean('john.smith', 'john@acme.com');
+clean('jane.doe', 'jane@acme.com');
+clean('Jane.Doe (Finance)', 'jane@acme.com');
+clean('mary.ann.lee', 'mary@acme.com');
 
 console.log('missing input');
 clean('', 'x@evil.com');
