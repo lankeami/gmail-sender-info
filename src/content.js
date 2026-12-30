@@ -505,7 +505,8 @@
 
   /**
    * Message IDs in the open thread that view=om can authenticate.
-   * Sources: every expanded [data-legacy-message-id] (the latest message is
+   * Sources: every expanded [data-legacy-message-id] (a [data-message-id]-only
+   * message as its messageIdHex() hex id; the latest message is
    * the last in DOM order) and the thread's first message
    * (h2.hP[data-legacy-thread-id]). Never expands collapsed messages.
    * Returns { ids }: newest first, deduped, at most THREAD_MESSAGE_CAP.
@@ -518,8 +519,10 @@
     const room = threadId ? THREAD_MESSAGE_CAP - 1 : THREAD_MESSAGE_CAP;
     const seen = new Set();
     const ordered = [];
-    const expanded = Array.from(root.querySelectorAll('[data-legacy-message-id]'))
-      .map(el => el.getAttribute('data-legacy-message-id'));
+    // A message with only data-message-id is emitted as its hex id
+    // (messageIdHex), the same key getBannerSenderEl looks up.
+    const expanded = Array.from(root.querySelectorAll('[data-legacy-message-id], [data-message-id]'))
+      .map(el => el.getAttribute('data-legacy-message-id') || messageIdHex(el));
     for (let i = expanded.length - 1; i >= 0 && ordered.length < room; i--) {
       const v = String(expanded[i] || '').trim();
       if (!v || v === threadId || seen.has(v)) continue;
