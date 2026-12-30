@@ -57,7 +57,7 @@ function assert(name, cond, detail) {
 // No CSS stub: the extracted functions never build selectors from addresses,
 // so any CSS.escape call here would throw (CSS is undefined in Node).
 
-const fnSource = [(src.match(/const MESSAGE_CONTAINER_SEL = '[^']+';/) || [''])[0]].concat(['normEmail', 'senderAddr', 'isSentByMeHeaders', 'messageIdHex', 'messageKey', 'confirmedSentByMe', 'getAccountEmail', 'findSenderEl', 'getBannerSenderEl', 'resolveSenderEl', 'getEmailFromView', 'getMessageId', 'realLinkUrl', 'httpOrigin', 'isRendered', 'hasLayoutBox', 'isTextShown', 'textNodesOf', 'shownTextOf', 'collectBodyLinks', 'extractEmailData', 'bannerKey']
+const fnSource = [(src.match(/const MESSAGE_CONTAINER_SEL = '[^']+';/) || (() => { throw new Error('MESSAGE_CONTAINER_SEL not found in src/content.js'); })())[0]].concat(['normEmail', 'senderAddr', 'isSentByMeHeaders', 'messageIdHex', 'messageKey', 'confirmedSentByMe', 'getAccountEmail', 'findSenderEl', 'getBannerSenderEl', 'resolveSenderEl', 'getEmailFromView', 'getMessageId', 'realLinkUrl', 'httpOrigin', 'isRendered', 'hasLayoutBox', 'isTextShown', 'textNodesOf', 'shownTextOf', 'collectBodyLinks', 'extractEmailData', 'bannerKey']
   .map(n => extractFunction(src, n))).join('\n');
 
 function load(html, hash = '', title = '') {
