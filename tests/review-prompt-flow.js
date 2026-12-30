@@ -693,6 +693,30 @@ async function openThread(session, { messages, to, cc, ai, noMail, participantsE
     check('no reply: review prompt is unaffected', r.prompt === true);
   }
 
+  console.log('thread participants: Gmail display timezone differs from the browser timezone');
+  {
+    // Print view shows Gmail-account local time, raw Date is the sender's
+    // clock. Shift the print view 5h: no minute join is possible, and a
+    // sender with two messages cannot fall back to the address-only match.
+    const shifted = (d) => printViewDate(new Date(d.getTime() + 5 * 3600000));
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const bob1 = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    const bob2 = { id: 'b3b3b3', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 14, 10), ar: PASS_AR };
+    const store = eligibleStore();
+    delete store.gsi_warned_at;
+    const r = await openThread(boot(store), {
+      messages: [opener, bob1, bob2], to: [{ name: 'Me', email: 'me@mine.test' }], ai: 'Ok', pvDate: shifted,
+    });
+    check('tz shift: thread settles', r.settled);
+    check('tz shift: two-message sender is sender-unchecked (not verified, not failed)',
+      r.rowByDomain['beta.test'] === 'sender-unchecked', r.rowByDomain);
+    const chip = r.banner && r.banner.querySelector('.gsi-people-chip');
+    check('tz shift: chip reads "not checked"', !!chip && /not checked/.test(chip.textContent), chip && chip.textContent);
+    check('tz shift: no INTRO line (not every sender verified)', !!r.banner && !r.banner.querySelector('.gsi-intro-tag'));
+    check('tz shift: unchecked is not a warning, review prompt still shows', r.prompt === true);
+    check('tz shift: gsi_warned_at is not set', store.gsi_warned_at == null);
+  }
+
   console.log('thread participants: own identity comes from the Gmail account, not Delivered-To');
   {
     const opener = {
