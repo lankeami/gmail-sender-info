@@ -359,6 +359,19 @@ if (sanitizeSrc && buildSrc) {
   const endAt = empty.search(/<<END-[0-9a-f]{16}>>/);
   assert(endAt > -1 && empty.indexOf('Body: (empty)') > endAt, 'Body: (empty) appears after the closing marker');
 
+  // A body the extension withheld (not rendered / no own container) is
+  // labeled as unavailable, never left indistinguishable from an empty email
+  const withheld = build({ ...base, bodyText: '', isEmptyBody: false, bodyUnavailable: true });
+  const wEnd = withheld.search(/<<END-[0-9a-f]{16}>>/);
+  const wLine = withheld.split('\n').find(l => /^Body: not available/.test(l)) || '';
+  assert(wLine && withheld.indexOf(wLine) > wEnd, 'bodyUnavailable adds a "Body: not available" note after the closing marker');
+  assert(/do not treat (it )?as empty/i.test(wLine), 'the withheld-body note tells the model not to treat it as empty');
+  assert(!/Body: \(empty\)/.test(withheld), 'a withheld body never reads as Body: (empty)');
+  assert(!/Body \(excerpt\)/.test(withheld), 'a withheld body sends no body excerpt');
+  const leaked = build({ ...base, bodyText: 'sender text', isEmptyBody: false, bodyUnavailable: true });
+  assert(!/sender text/.test(leaked), 'bodyText is ignored when bodyUnavailable is set');
+  assert(!/^Body: not available/m.test(build({ ...base })), 'no withheld-body note for a normal body');
+
   const again = build({ ...base });
   const n1 = (forged.match(/<<UNTRUSTED-([0-9a-f]{16})>>/) || [])[1];
   const n2 = (again.match(/<<UNTRUSTED-([0-9a-f]{16})>>/) || [])[1];

@@ -39,6 +39,10 @@ check(/\.gD\[email\]/.test(midSection) && /exactly one/i.test(midSection) && /ca
   'CLAUDE.md documents getMessageId(): case-insensitive .gD[email] container, fallback only with exactly one message, else Caution');
 check(/data-legacy-message-id/.test(midSection), 'CLAUDE.md getMessageId docs name data-legacy-message-id');
 
+// gsi-analyze-email protocol names the withheld-body flag
+const analyzeLine = claude.split('\n').find(l => l.includes("type: 'gsi-analyze-email'")) || '';
+check(/isEmptyBody, bodyUnavailable/.test(analyzeLine), 'CLAUDE.md gsi-analyze-email protocol lists bodyUnavailable');
+
 // People chip shrink/ellipsis/title
 check(/gsi-people-chip[^\n]*text-overflow: ellipsis[^\n]*title/.test(claude), 'CLAUDE.md documents chip ellipsis and title');
 
