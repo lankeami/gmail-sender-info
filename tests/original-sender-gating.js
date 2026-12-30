@@ -317,6 +317,16 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
     assert('body Reply-To (LF): no mismatch', !bodyReply.replyToMismatch, bodyReply.replyToMismatch);
   }
 
+  console.log('17. Envelope domain follows addressDomain(); the relay domain is a named constant (#86 review)');
+  {
+    assert('GOOGLE_GROUPS_RELAY_DOMAIN is a named constant', /const GOOGLE_GROUPS_RELAY_DOMAIN = 'googlegroups\.com';/.test(contentSrc));
+    const lines = [arFor('googlegroups.com', 'pass'), 'From: team@googlegroups.com', 'X-Google-Group-Id: 1', 'X-Original-Sender: alice@orig.example'];
+    for (const env of ['a@b@googlegroups.com', '@googlegroups.com', 'team@googlegroups..com']) {
+      const checks = fns.computeRecipientChecks(raw(lines), env);
+      assert(`malformed envelope ${env}: listForwarded is false`, checks.listForwarded === false, checks.listForwarded);
+    }
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 })();
