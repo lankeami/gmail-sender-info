@@ -368,14 +368,19 @@
    * Extract the message ID for the currently viewed email.
    * Gmail's view=om endpoint needs a hex message ID.
    *
-   * Strategies:
-   * 1. data-legacy-message-id of the message container that owns the strip's
-   *    sender (.gD[email] matching envelopeEmail, else the first .gD[email]).
-   *    In a thread the first expanded message may be the user's own sent
-   *    mail, so a broad first match would describe the wrong message.
-   * 1b. Last expanded [data-legacy-message-id] (the latest), never the first
-   * 2. data-message-id — may be #msg-f:DECIMAL, convert to hex via BigInt
-   * 3. URL hash — thread ID, may not work with view=om
+   * Strategies (fail closed: never another sender's message):
+   * 1. resolveSenderEl(envelopeEmail) — the banner's own sender element when
+   *    it has that address and sits in an expanded message, else the
+   *    case-insensitive findSenderEl() match — then the data-legacy-message-id
+   *    of its closest container.
+   * 2. Walk up from that sender for data-message-id (#msg-f:DECIMAL, converted
+   *    to hex via BigInt; see messageIdHex()).
+   * 3. The single expanded message (one data-legacy-message-id, or one
+   *    data-message-id) only when contradicts() is false — the matched sender
+   *    is inside it and it holds no other sender's .gD[email]. With several
+   *    expanded messages, or a contradicted one, return null (verdict Caution).
+   * 4. URL hash — only when no message element exists; a thread token that
+   *    may not work with view=om.
    */
   function getMessageId(envelopeEmail) {
     // The message the strip describes: its sender, matched case-insensitively
