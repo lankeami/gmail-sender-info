@@ -2,6 +2,7 @@
 
 ## 2026-12-30
 
+- [62e8644](https://github.com/lankeami/gmail-sender-info/commit/62e8644389f63496538a254dbed514fe6ab180cf) Resolve banner message id from the strip sender's container, fall back to last expanded (#81)
 - [3245d4a](https://github.com/lankeami/gmail-sender-info/commit/3245d4a1c57459a780b952cf07c06a7e9d1772ca) Add banner message id test for thread with own sent mail first (red)
 - [aec4dae](https://github.com/lankeami/gmail-sender-info/commit/aec4dae78b3caa8669d9720b42059f33c6c83c7d) Localized Gmail: neutral grey chip and no INTRO line when recipients were not checked (#79)
 - [9e0ff74](https://github.com/lankeami/gmail-sender-info/commit/9e0ff74735a74c4940d9f067e5177b4962559831) Address review round 2 (seventh run): review prompt waits for the people pass; neutral state for localized Gmail; prompt hardening and test fixes (#79)
