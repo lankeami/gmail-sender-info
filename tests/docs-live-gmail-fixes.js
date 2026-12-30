@@ -46,5 +46,11 @@ check(/gsi-people-chip[^\n]*text-overflow: ellipsis[^\n]*title/.test(claude), 'C
 check(/Trusted Types/.test(readme) && readme.includes('gsi-print-view'), 'README explains the gsi-print-view Trusted Types policy for the print view');
 check(/latest expanded/i.test(readme) && /Use Caution/.test(readme), 'README says which message the verdict is read from (latest expanded sender, else Use Caution)');
 
+// CHANGELOG keeps its history: the changelog hook prepends, never rewrites
+const changelog = read('CHANGELOG.md');
+check(changelog.startsWith('# Changelog\n'), 'CHANGELOG.md starts with the # Changelog heading');
+check(changelog.includes('(#79)') && changelog.includes('(#77)'), 'CHANGELOG.md still holds entries older than #81 (#79, #77)');
+check(changelog.includes('(#81)'), 'CHANGELOG.md records the #81 commits');
+
 console.log(`\n${passes} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);
