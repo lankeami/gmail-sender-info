@@ -614,6 +614,8 @@
 
 .gsi-people-chip-loading { color: #5f6368; background: #f1f3f4; cursor: default; font-style: italic; }
 .gsi-people-chip-ok { color: #174ea6; background: #e8f0fe; }
+.gsi-people-chip-neutral { color: #5f6368; background: #f1f3f4; }
+.gsi-people-chip-neutral:hover { border-color: #dadce0; }
 .gsi-people-chip-warn { color: #e65100; background: #fff3e0; }
 .gsi-people-chip-fail { color: #c62828; background: #ffebee; }
 .gsi-people-chip-ok:hover { border-color: #aecbfa; }

@@ -394,6 +394,9 @@ console.log('\n=== INTRO line ===');
     t.renderPeople(chip, list, { rows: locRows, uniqueCount: locParts.uniqueCount });
     check('unrecognized labels: chip is not amber', !chip.classList.contains('gsi-people-chip-warn') && !chip.classList.contains('gsi-people-chip-fail'), chip.className);
     check('unrecognized labels: chip never says all checks pass', !/all checks pass/.test(chip.textContent) && /not checked/.test(chip.textContent), chip.textContent);
+    check('unrecognized labels: chip is neutral grey, not the blue ok class',
+      chip.classList.contains('gsi-people-chip-neutral') && !chip.classList.contains('gsi-people-chip-ok'), chip.className);
+    check('unrecognized labels: no INTRO line', t.introLineText(locRows, 'acme.com') === null);
   }
   const urRows = [...ur.rows, extra].filter(Boolean);
   check('intro: none when a sender is unreadable', !t.introLineText(urRows, 'acme.com'));

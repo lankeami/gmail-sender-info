@@ -1531,7 +1531,7 @@
     const warnN = countOf(['flagged', 'unverified-sender']);
     const uncheckedN = countOf(['sender-unchecked', 'recipients-unchecked']);
 
-    chip.classList.remove('gsi-people-chip-loading', 'gsi-people-chip-ok', 'gsi-people-chip-warn', 'gsi-people-chip-fail');
+    chip.classList.remove('gsi-people-chip-loading', 'gsi-people-chip-ok', 'gsi-people-chip-neutral', 'gsi-people-chip-warn', 'gsi-people-chip-fail');
     let label;
     if (failedN > 0) {
       chip.classList.add('gsi-people-chip-fail');
@@ -1540,7 +1540,8 @@
       chip.classList.add('gsi-people-chip-warn');
       label = `${plural(count, 'person', 'people')} · ${warnN} to check`;
     } else {
-      chip.classList.add('gsi-people-chip-ok');
+      // Recipients not checked (localized Gmail): neutral grey, never the blue ok.
+      chip.classList.add(countOf(['recipients-unchecked']) > 0 ? 'gsi-people-chip-neutral' : 'gsi-people-chip-ok');
       label = `${plural(count, 'person', 'people')} · ${plural(rows.length, 'org', 'orgs')} · `
         + (uncheckedN > 0 ? `${uncheckedN} not checked` : 'all checks pass');
     }
@@ -1617,7 +1618,9 @@
    */
   function introLineText(rows, openerDomain) {
     const list = rows || [];
-    if (peopleRowsWarning(list) || list.some(r => r.unreadable)) return null;
+    // Recipients not checked (localized Gmail) also suppresses INTRO: the
+    // thread was not fully checked, so it must not read as all clear.
+    if (peopleRowsWarning(list) || list.some(r => r.unreadable || r.state === 'recipients-unchecked')) return null;
     const senderOrgs = list.filter(r => (r.senders || []).length > 0);
     const allVerified = (r) => {
       // Your own sent messages cannot be authenticated and are not a risk:
