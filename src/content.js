@@ -1411,8 +1411,9 @@
   /**
    * Thread context for the AI request (`gsi-analyze-email` data.thread):
    * verified rows → verifiedSenders [{ domain, count }] (count = messages
-   * sent), flagged rows → flagged [{ domain, reason }] (facts joined).
-   * Returns null when neither list has entries.
+   * sent; other orgs only, and only when 2+ orgs sent messages), flagged rows
+   * → flagged [{ domain, lookalikeOf, noMail, nameMismatch }] (structured
+   * flags, never free text). Returns null when neither list has entries.
    */
   function buildAiThreadContext(rows, ownSenderDomains = []) {
     if (!Array.isArray(rows)) return null;
