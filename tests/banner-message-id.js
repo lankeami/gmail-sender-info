@@ -585,5 +585,28 @@ console.log('shared helpers: one email normalization and one message-container s
   }
 }
 
+console.log('messageKey — one key for expandedMessageChecks, shared by getBannerSenderEl and getThreadMessageIds (#81 review)');
+{
+  let messageKey = null;
+  try {
+    messageKey = new Function(`${extractFunction(src, 'messageIdHex')}\n${extractFunction(src, 'messageKey')}\nreturn messageKey;`)();
+  } catch (err) {
+    console.log('  (extract failed: ' + err.message + ')');
+  }
+  const { window } = new JSDOM(`<!doctype html><html><body>
+    <div id="l" data-legacy-message-id="18c00000000000aa" data-message-id="#msg-f:1785000000000000003"></div>
+    <div id="m" data-message-id="#msg-f:1785000000000000003"></div>
+    <div id="n"></div></body></html>`);
+  const $ = (id) => window.document.getElementById(id);
+  assert('messageKey prefers data-legacy-message-id', !!messageKey && messageKey($('l')) === '18c00000000000aa');
+  assert('messageKey falls back to messageIdHex', !!messageKey && messageKey($('m')) === BigInt('1785000000000000003').toString(16));
+  assert('messageKey with no id is null', !!messageKey && messageKey($('n')) === null);
+  const expr = /getAttribute\('data-legacy-message-id'\)\s*\|\|\s*messageIdHex\(/g;
+  assert('the legacy-or-hex key expression is written once (in messageKey)', (src.match(expr) || []).length === 1, (src.match(expr) || []).length);
+  for (const n of ['getBannerSenderEl', 'getThreadMessageIds']) {
+    assert(`${n} keys messages via messageKey()`, /messageKey\(/.test(extractFunction(src, n)));
+  }
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
