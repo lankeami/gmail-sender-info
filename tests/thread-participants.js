@@ -254,10 +254,13 @@ run('verified', () => {
   assert('every checked message trusted → verified', res.state === 'verified', res);
   assert('verified facts mention DMARC pass', /DMARC pass/.test(facts(res)), res);
   const partial = classifyOrg(org('globex.com', [sender('bob@globex.com', ['trusted', 'trusted', 'trusted'], 5)]), {});
-  assert('some unchecked messages still verified', partial.state === 'verified', partial);
+  // A collapsed, never-checked message could be a spoof from the same address:
+  // a partly checked org is not plain green 'verified'.
+  assert('some unchecked messages → sender-unchecked, not verified', partial.state === 'sender-unchecked', partial);
   assert('facts say "3 of 5 checked"', /3 of 5 checked/.test(facts(partial)), partial);
   const two = classifyOrg(org('globex.com', [sender('bob@globex.com', ['trusted']), sender('eve@globex.com', [], 2)]), {});
-  assert('one checked sender verifies the org even if another is unchecked', two.state === 'verified', two);
+  assert('an unchecked sender keeps the org out of verified', two.state === 'sender-unchecked', two);
+  assert('partial org facts say "1 of 3 checked"', /1 of 3 checked/.test(facts(two)), two);
 });
 
 run('failed', () => {

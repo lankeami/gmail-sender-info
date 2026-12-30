@@ -334,6 +334,15 @@ console.log('\n=== INTRO line ===');
   });
   check('intro: none for a single-org thread', !t.introLineText(single.rows, 'acme.com'));
 
+  // Every sent message must be checked: a collapsed second message from a
+  // verified address could be a spoof that was never authenticated.
+  const partialThread = cleanThread();
+  partialThread.printView.push(msg('Carol', 'carol@initech.com', 'Mon, 28 Dec 2026 13:45:00 +0000', [p('Bob', 'bob@globex.com')]));
+  const partialRows = rowsFor(t, partialThread).rows;
+  check('intro: none when a sender has unchecked messages', !t.introLineText(partialRows, 'acme.com'), t.introLineText(partialRows, 'acme.com'));
+  check('partly checked org is not plain verified',
+    (partialRows.find(r => r.domain === 'initech.com') || {}).state !== 'verified', partialRows.find(r => r.domain === 'initech.com'));
+
   const failedThread = cleanThread();
   failedThread.rawMessages[2].authResults = DANGEROUS;
   check('intro: none when any sender failed', !t.introLineText(rowsFor(t, failedThread).rows, 'acme.com'));
