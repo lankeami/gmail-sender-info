@@ -31,9 +31,24 @@
     return null;
   }
 
+  /** Hex id from a data-message-id ("#msg-f:<decimal>") element, or null. */
+  function messageIdHex(el) {
+    const v = el && el.getAttribute('data-message-id');
+    const m = v && v.match(/(\d{10,})/);
+    if (!m) return null;
+    try { return BigInt(m[1]).toString(16); } catch { return null; }
+  }
+
   /**
-   * Extract sender email from the currently open email view.
+   * True only when this message's fetched raw headers (expandedMessageChecks)
+   * show it was sent by you (isSentByMeHeaders). Missing, failed or inbound
+   * results are false.
    */
+  function confirmedSentByMe(id) {
+    const result = id && expandedMessageChecks.results.get(id);
+    return !!result && isSentByMeHeaders(result) === true;
+  }
+
   /**
    * The .gD[email] the banner describes: the sender of the latest expanded
    * message ([data-legacy-message-id], last in DOM order), not the first .gD
@@ -47,24 +62,6 @@
    * one is used. Falls back to the
    * first .gD[email] only when no expanded message has one.
    */
-  /**
-   * True only when this message's fetched raw headers (expandedMessageChecks)
-   * show it was sent by you (isSentByMeHeaders). Missing, failed or inbound
-   * results are false.
-   */
-  /** Hex id from a data-message-id ("#msg-f:<decimal>") element, or null. */
-  function messageIdHex(el) {
-    const v = el && el.getAttribute('data-message-id');
-    const m = v && v.match(/(\d{10,})/);
-    if (!m) return null;
-    try { return BigInt(m[1]).toString(16); } catch { return null; }
-  }
-
-  function confirmedSentByMe(id) {
-    const result = id && expandedMessageChecks.results.get(id);
-    return !!result && isSentByMeHeaders(result) === true;
-  }
-
   function getBannerSenderEl() {
     const me = getAccountEmail();
     const expanded = document.querySelectorAll('[data-legacy-message-id], [data-message-id]');
@@ -114,6 +111,9 @@
     return findSenderEl(want);
   }
 
+  /**
+   * Extract sender email from the currently open email view.
+   */
   function getEmailFromView() {
     const el = getBannerSenderEl();
     if (el) {
