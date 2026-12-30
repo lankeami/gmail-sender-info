@@ -71,6 +71,8 @@ const ans = (...records) => ({ Status: 0, Answer: records.map(([type, data]) => 
   check('queries dns.google over https with type=MX', r.calls.some((u) => u.startsWith('https://dns.google/resolve?') && /[?&]type=MX\b/.test(u)));
   check('query name is the domain', r.calls.some((u) => new URL(u).searchParams.get('name') === 'example.com'));
   check('only dns.google is contacted', r.calls.every((u) => new URL(u).host === 'dns.google'));
+  check('MX/A queries disable EDNS Client Subnet (no client IP prefix to the sender\'s nameserver)',
+    r.calls.length > 0 && r.calls.every((u) => new URL(u).searchParams.get('edns_client_subnet') === '0.0.0.0/0'));
 
   // Null MX (RFC 7505)
   r = await mx({ MX: ans([MX, '0 .']), A: ans([A, '93.184.216.34']) });
