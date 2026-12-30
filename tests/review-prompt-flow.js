@@ -65,7 +65,7 @@ const PASS_AR = 'Authentication-Results: mx.google.com; spf=pass; dkim=pass; dma
 // Gmail's tab title carries the signed-in account (the subject comes first).
 const ACCOUNT_TITLE = 'Thread subject - me@mine.test - Gmail';
 
-function boot(store, { title = ACCOUNT_TITLE } = {}) {
+function boot(store, { title = ACCOUNT_TITLE, source = contentSource } = {}) {
   const dom = new JSDOM('<!doctype html><html><head><title></title></head><body></body></html>', {
     url: 'https://mail.google.com/mail/u/0/',
     pretendToBeVisual: true,
@@ -103,6 +103,7 @@ function boot(store, { title = ACCOUNT_TITLE } = {}) {
         authData: (scripted.authById && scripted.authById[data.messageId]) || scripted.auth,
       });
     } else if (data.type === 'gsi-fetch-thread-participants') {
+      if (scripted.participantsNoReply) return; // page-fetch never answers: content-side timeout fires
       reply(scripted.participantsError
         ? { type: 'gsi-thread-participants-result', requestId: data.requestId, participants: null, error: scripted.participantsError }
         : {
@@ -204,7 +205,7 @@ function boot(store, { title = ACCOUNT_TITLE } = {}) {
     },
   };
   vm.runInContext(cacheSource, context);
-  vm.runInContext(contentSource, context);
+  vm.runInContext(source, context);
   return { window, skips, scripted };
 }
 
@@ -274,11 +275,12 @@ function printViewDate(d) {
  * messages: [{ id, email, name, date: Date, ar: 'Authentication-Results: ...' }]
  * pvDate: formats a message Date as the print view shows it (default printViewDate).
  */
-async function openThread(session, { messages, to, cc, ai, noMail, participantsError = null, noPermId = false, expectRows = true, pvDate = printViewDate }) {
+async function openThread(session, { messages, to, cc, ai, noMail, participantsError = null, participantsNoReply = false, noPermId = false, expectRows = true, pvDate = printViewDate }) {
   const { window, skips, scripted } = session;
   const before = skips.length;
   scripted.ai = ai;
   scripted.participantsError = participantsError;
+  scripted.participantsNoReply = participantsNoReply;
   scripted.noMail = noMail || [];
   scripted.authById = {};
   for (const m of messages) {
@@ -666,6 +668,29 @@ async function openThread(session, { messages, to, cc, ai, noMail, participantsE
       check('checkDomain ' + mode + ': CC-only org is domain-only, not flagged', r.rowByDomain['gamma.test'] === 'domain-only', r.rowByDomain);
       check('checkDomain ' + mode + ': review prompt is not blocked', r.prompt === true);
     }
+  }
+
+  console.log('thread participants: print-view fetch that never replies times out');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const replyMsg = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    const TIMEOUT_RE = /const THREAD_FETCH_TIMEOUT_MS = \d+;/;
+    check('content.js names the print-view timeout THREAD_FETCH_TIMEOUT_MS', TIMEOUT_RE.test(contentSource));
+    const fast = contentSource.replace(TIMEOUT_RE, 'const THREAD_FETCH_TIMEOUT_MS = 150;');
+    const session = boot(eligibleStore(), { source: fast });
+    const r = await openThread(session, {
+      messages: [opener, replyMsg], to: [{ name: 'Me', email: 'me@mine.test' }], ai: 'Ok',
+      participantsNoReply: true, expectRows: false,
+    });
+    const chip = r.banner && r.banner.querySelector('.gsi-people-chip');
+    await waitFor(() => chip && chip.style.display === 'none', 2000);
+    check('no reply: chip is hidden after the timeout', !!chip && chip.style.display === 'none');
+    check('no reply: no people rows', !!r.banner && r.banner.querySelectorAll('.gsi-people-row').length === 0);
+    // peopleSettled resolved, so the AI request was not held back.
+    const sent = await waitFor(() => session.scripted.analyzed.length > 0, 2000);
+    check('no reply: the AI request is still sent', !!sent);
+    check('no reply: AI request carries no thread context', !!sent && !session.scripted.analyzed[0].thread);
+    check('no reply: review prompt is unaffected', r.prompt === true);
   }
 
   console.log('thread participants: own identity comes from the Gmail account, not Delivered-To');
