@@ -1321,7 +1321,10 @@
 
   /**
    * Group buildThreadParticipants() output by root domain.
-   * Returns [{ domain, isOwn, senders, recipients }].
+   * Returns [{ domain, isOwn, senders, recipients }]. isOwn marks the signed-in
+   * account's root domain, except a consumer mail provider (gmail.com,
+   * outlook.com, ...): other people there are strangers, not your org, so that
+   * row is classified and checked like any other org.
    */
   function groupByOrg(participants, userEmail) {
     const domainOf = (email) => {
@@ -1329,11 +1332,12 @@
       return at === -1 ? '' : getRootDomain(email.slice(at + 1));
     };
     const ownDomain = domainOf(String(userEmail || '').trim().toLowerCase());
+    const ownIsOrg = !!ownDomain && !CONSUMER_MAIL_DOMAINS.has(ownDomain);
     const orgs = new Map();
     const orgFor = (email) => {
       const domain = domainOf(email);
       if (!domain) return null;
-      if (!orgs.has(domain)) orgs.set(domain, { domain, isOwn: domain === ownDomain, senders: [], recipients: [] });
+      if (!orgs.has(domain)) orgs.set(domain, { domain, isOwn: ownIsOrg && domain === ownDomain, senders: [], recipients: [] });
       return orgs.get(domain);
     };
     for (const s of (participants && participants.senders) || []) {
@@ -1345,6 +1349,17 @@
       if (org) org.recipients.push(r);
     }
     return [...orgs.values()];
+  }
+
+  /**
+   * True when an org row gets the To/Cc-only domain checks (MX, lookalike,
+   * display-name): not your own org, and nobody but you sent from it. On a
+   * consumer-provider account your provider's row qualifies, so a stranger
+   * CC'd there is still name-checked.
+   */
+  function orgNeedsDomainChecks(org) {
+    if (!org || org.isOwn) return false;
+    return !(org.senders || []).some(s => !s.isYou);
   }
 
   /**
@@ -1378,15 +1393,24 @@
       }
       return { state: 'own', facts: ['your org'] };
     }
-    if (verdicts.length > 0) {
+    // Your confirmed-sent messages (consumer-provider account, where your
+    // domain is not isOwn) count as checked, like in the own-org branch.
+    const confirmed = senders.reduce((n, s) => n + (s.isYou ? (s.confirmedSent || 0) : 0), 0);
+    const checkedTotal = verdicts.length + confirmed;
+    const onlyYou = senders.length > 0 && senders.every(s => s.isYou);
+    if (onlyYou) {
+      if (checkedTotal < sentTotal) {
+        return { state: 'sender-unchecked', facts: [`${checkedTotal} of ${sentTotal} checked`] };
+      }
+      // Fully accounted for: judge the row by its To/Cc people below.
+    } else if (verdicts.length > 0) {
       // Partly checked: an unchecked (collapsed) message from the same address
       // could be a spoof, so the row is not green 'verified'.
-      if (verdicts.length < sentTotal) {
-        return { state: 'sender-unchecked', facts: ['DMARC pass', `${verdicts.length} of ${sentTotal} checked`] };
+      if (checkedTotal < sentTotal) {
+        return { state: 'sender-unchecked', facts: ['DMARC pass', `${checkedTotal} of ${sentTotal} checked`] };
       }
       return { state: 'verified', facts: ['DMARC pass'] };
-    }
-    if (senders.length > 0) {
+    } else if (senders.length > 0) {
       return { state: 'sender-unchecked', facts: [`sent ${sentTotal} · open a message to verify`] };
     }
 
@@ -1395,6 +1419,7 @@
     if (c.acceptsMail === false) flags.push("doesn't accept mail");
     if (Array.isArray(c.nameMismatches) && c.nameMismatches.length > 0) flags.push("name doesn't match address");
     if (flags.length > 0) return { state: 'flagged', facts: flags };
+    if (onlyYou && !((org && org.recipients) || []).length) return { state: 'own', facts: ['you'] };
     return { state: 'domain-only', facts: ['CC only'] };
   }
 
@@ -1574,7 +1599,9 @@
       const verdicts = r.senders.flatMap(s => s.checks || []);
       if (!verdicts.every(v => v === 'trusted')) return false;
       const others = r.senders.filter(s => !s.isYou);
-      if (!others.length) return !!r.isOwn;
+      // Only you sent from this domain (your own org, or your consumer
+      // provider's row): every message is covered and trusted.
+      if (!others.length) return true;
       return others.every(s => (s.checks || []).length > 0);
     };
     if (senderOrgs.length < 2 || !senderOrgs.every(allVerified)) return null;
@@ -1880,11 +1907,12 @@
 
       const checksByDomain = {};
       await Promise.all(orgs.map(async (org) => {
-        if (org.isOwn || org.senders.length > 0) return;
+        if (!orgNeedsDomainChecks(org)) return;
         // Unknown identity: any CC domain could be your own, so no MX lookups.
+        // Your own (consumer-provider) domain is never looked up.
         // At most MX_LOOKUP_CAP domains per thread; the rest stay unknown
         // (null), which is never flagged.
-        if (ownDomain && !domainChecks.has(org.domain) && domainChecks.size < MX_LOOKUP_CAP) {
+        if (ownDomain && org.domain !== ownDomain && !domainChecks.has(org.domain) && domainChecks.size < MX_LOOKUP_CAP) {
           domainChecks.set(org.domain, requestDomainCheck(org.domain, ownDomain));
         }
         const lookalike = findLookalike(org.domain, references.filter(d => d !== org.domain));

@@ -186,7 +186,7 @@ The banner also shows and checks everyone on the open thread, not just the first
 | Unverified sender (⚠ amber) | A checked message had incomplete authentication |
 | Domain only (○ grey) | On To/Cc only, and all domain checks are clean |
 | Flagged (⚠ amber) | On To/Cc only, and the domain looks like a lookalike, does not accept mail, or the display name names a different address |
-| Your org (✓ grey) | Your own root domain (from the signed-in Gmail account, never from message headers). If a message from your domain, including one from your own address that could not be confirmed as sent by you, was not checked, the row shows as Not checked instead |
+| Your org (✓ grey) | Your own root domain (from the signed-in Gmail account, never from message headers). If a message from your domain, including one from your own address that could not be confirmed as sent by you, was not checked, the row shows as Not checked instead. A consumer mail provider (`gmail.com`, `outlook.com`, `icloud.com`...) is never "your org": other people on it are checked like any other org, so a stranger CC'd at your provider still gets the display-name and lookalike checks (your provider's domain is not MX-looked-up) |
 
 People who are only on To/Cc cannot be identity-checked, since anyone can type any address. For them, only the domain is checked:
 

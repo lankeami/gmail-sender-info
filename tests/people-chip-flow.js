@@ -97,9 +97,11 @@ function load() {
   const { document } = dom.window;
   const tldMatch = src.match(/const MULTI_PART_TLDS = new Set\(\[[\s\S]*?\]\);/);
   if (!tldMatch) throw new Error('MULTI_PART_TLDS not found in src/content.js');
+  const consumerMatch = src.match(/const CONSUMER_MAIL_DOMAINS = new Set\(\[[\s\S]*?\]\);/);
+  if (!consumerMatch) throw new Error('CONSUMER_MAIL_DOMAINS not found in src/content.js');
   // eval is safe here: input is this repo's own committed source.
   const fns = new Function('document', 'window',
-    tldMatch[0] + '\n' + NAMES.map(n => extractFunction(src, n)).join('\n') +
+    tldMatch[0] + '\n' + consumerMatch[0] + '\n' + NAMES.map(n => extractFunction(src, n)).join('\n') +
     `\nreturn { ${NAMES.join(', ')} };`)(document, dom.window);
   return { dom, document, ...fns };
 }
@@ -333,6 +335,19 @@ console.log('\n=== INTRO line ===');
     rawMessages: [{ id: 'a', fromEmail: 'alice@acme.com', date: 'Mon, 28 Dec 2026 10:15:00 +0000', authResults: TRUSTED }],
   });
   check('intro: none for a single-org thread', !t.introLineText(single.rows, 'acme.com'));
+
+  // Consumer-provider account (gmail.com is never "your org"): your confirmed
+  // sent reply does not block INTRO, and the gmail.com row is not isOwn.
+  const GME = 'jay@gmail.com';
+  const gThread = cleanThread();
+  gThread.printView.push(msg('Jay', GME, 'Mon, 28 Dec 2026 13:00:00 +0000', [p('Bob', 'bob@globex.com')]));
+  gThread.rawMessages.push({ id: 'g', fromEmail: GME, date: 'Mon, 28 Dec 2026 13:00:00 +0000', authResults: null, sentByMe: true });
+  const gParts = t.buildThreadParticipants({ printView: gThread.printView, rawMessages: gThread.rawMessages, userEmail: GME });
+  const gRows = t.groupByOrg(gParts, GME).map(org => ({ ...org, ...t.classifyOrg(org, {}) }));
+  const gRow = gRows.find(r => r.domain === 'gmail.com');
+  check('consumer account: gmail.com row is not isOwn and not a problem row',
+    gRow && gRow.isOwn === false && !t.peopleRowsWarning([gRow]), gRow);
+  check('consumer account: your confirmed reply does not block INTRO', !!t.introLineText(gRows, 'acme.com'), t.introLineText(gRows, 'acme.com'));
 
   // Every sent message must be checked: a collapsed second message from a
   // verified address could be a spoof that was never authenticated.
