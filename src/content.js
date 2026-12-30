@@ -46,18 +46,21 @@
 
   /**
    * Hex id from an element's data-message-id, or null. The only parser of
-   * that attribute: "#msg-f:<decimal>" / "#msg-a:r<decimal>" (10+ digits) is
-   * converted to hex; a value that already looks like hex (10+ chars) is
-   * returned as-is. Shared by getMessageId, getThreadMessageIds and
+   * that attribute: "#msg-f:<decimal>" / "#msg-a:r<decimal>" (10+ digits) and
+   * a bare decimal are converted to hex; a hex value with a letter (10+
+   * chars, e.g. "18c0000000000003") is returned as-is, never read as its
+   * digit run. Shared by getMessageId, getThreadMessageIds and
    * getBannerSenderEl so every caller keys a message the same way.
    */
   function messageIdHex(el) {
     const v = el && el.getAttribute('data-message-id');
     if (!v) return null;
-    const m = v.match(/(\d{10,})/);
-    if (m) {
-      try { return BigInt(m[1]).toString(16); } catch { /* fall through */ }
+    const toHex = (digits) => { try { return BigInt(digits).toString(16); } catch { return null; } };
+    if (/msg-[a-z]:/i.test(v)) {
+      const m = v.match(/(\d{10,})/);
+      return m ? toHex(m[1]) : null;
     }
+    if (/^\d{10,}$/.test(v)) return toHex(v);
     return /^[0-9a-f]{10,}$/i.test(v) ? v : null;
   }
 
