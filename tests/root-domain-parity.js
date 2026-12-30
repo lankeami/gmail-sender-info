@@ -45,16 +45,26 @@ const cases = {
   'a.b.example.com': 'example.com',
   'example.io': 'example.io',
   'sub.example.ai': 'example.ai',
-  // Edge and negative cases: a change to GENERIC_SLDS or the 2-letter rule must be deliberate.
+  // Edge and negative cases: a change to the public-suffix list must be deliberate.
   'com.my': 'com.my',                 // bare two-label input is returned as is
   'mail.co.com': 'co.com',            // generic label under a non-2-letter TLD is a normal root
   'x.go.com': 'go.com',
   'www.example.org.uk': 'example.org.uk',
-  // Accepted trade-off: a domain registered directly at a generic label under a
-  // 2-letter ccTLD (co.de is not a public suffix) is treated as a suffix, so
-  // mail.co.de is its own root. Fail-safe: two orgs never share a root.
-  'mail.co.de': 'mail.co.de',
-  'a.mail.co.de': 'mail.co.de',
+  // Review round 1 (security): only known public second-level suffixes get a
+  // 3-label root. A registrable pair such as go.tv, co.io, co.nu or co.de must
+  // collapse to 2 labels, or its owner could mint one "root" per recipient
+  // (victim42.go.tv) and get a per-recipient MX query on their nameserver.
+  'mail.co.de': 'co.de',
+  'a.mail.co.de': 'co.de',
+  'victim42.go.tv': 'go.tv',
+  'victim43.go.tv': 'go.tv',
+  'x.co.io': 'co.io',
+  'y.co.nu': 'co.nu',
+  'z.ne.tv': 'ne.tv',
+  // Known public suffixes still get a 3-label root.
+  'shop.example.com.co': 'example.com.co',
+  'mail.bank.co.id': 'bank.co.id',
+  'portal.example.gov.in': 'example.gov.in',
 };
 for (const [domain, expected] of Object.entries(cases)) {
   const c = contentRoot(domain);
