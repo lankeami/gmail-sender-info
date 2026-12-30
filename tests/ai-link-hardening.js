@@ -47,7 +47,8 @@ function assert(name, cond, detail) {
   else { console.log(`  FAIL: ${name}${detail !== undefined ? ' — ' + JSON.stringify(detail) : ''}`); failed++; }
 }
 
-const NAMES = ['realLinkUrl', 'httpOrigin', 'isRendered', 'hasLayoutBox', 'isTextShown', 'textNodesOf', 'shownTextOf', 'collectBodyLinks'];
+const OPTIONAL = ['addressDomain', 'selectVisibleSlots'].filter(n => contentSrc.indexOf(`function ${n}(`) !== -1);
+const NAMES = ['realLinkUrl', 'httpOrigin', 'isRendered', 'hasLayoutBox', 'isTextShown', 'textNodesOf', 'shownTextOf', 'collectBodyLinks'].concat(OPTIONAL);
 
 function load(html) {
   const { window } = new JSDOM(`<!doctype html><html><body><div class="a3s">${html}</div></body></html>`);
@@ -429,6 +430,28 @@ console.log('18. Visible-slot own/foreign preference for edge senders');
     const nh = r ? r.links.map(l => l.href) : [];
     assert(`sender ${JSON.stringify(sender)}: DOM order kept, last origin dropped`, JSON.stringify(nh) === JSON.stringify([...Array(20).keys()].map(i => `https://n${i}.example/`)) && r.visibleLinksOmitted === 1, nh);
   }
+}
+
+console.log('18b. Sender domain must be a valid multi-label hostname; case-insensitive');
+{
+  // A broad or malformed sender (e.g. a forged X-Original-Sender) must not
+  // turn every *.com origin into "own" and push those links out (#84 review).
+  let html = '';
+  for (let i = 0; i < 6; i++) html += `<a class="faint" href="https://c${i}.com/">c</a>`;
+  for (let i = 0; i < 6; i++) html += `<a class="faint" href="https://p${i}.example/">p</a>`;
+  const { window, fns, body } = load(html);
+  conceal(window, 'a.faint');
+  for (const sender of ['a@com', 'a@b@evil.com', 'a@.com', 'a@com.']) {
+    const c = collect(fns, body, sender);
+    const hidden = c.links.filter(l => l.concealed).map(l => l.href);
+    assert(`sender ${JSON.stringify(sender)}: no origin is own (DOM order kept)`, JSON.stringify(hidden) === JSON.stringify([0, 1, 2, 3, 4].map(i => `https://c${i}.com`)), hidden);
+  }
+  // Mixed-case sender: its own origins are still recognized.
+  const own = load('<a class="faint" href="https://mail.sender.example/">o</a>' + [0, 1, 2, 3, 4].map(i => `<a class="faint" href="https://z${i}.example/">z</a>`).join(''));
+  conceal(own.window, 'a.faint');
+  const m = collect(own.fns, own.body, 'x@Sender.Example');
+  const mh = m.links.filter(l => l.concealed).map(l => l.href);
+  assert('mixed-case sender: own subdomain origin is pushed out', !mh.includes('https://mail.sender.example') && m.hiddenLinksOmitted === 1, mh);
 }
 
 console.log('19. Distinct-URL pass runs before extra texts for a kept URL');

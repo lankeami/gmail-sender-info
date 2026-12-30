@@ -57,7 +57,7 @@ function assert(name, cond, detail) {
 // No CSS stub: the extracted functions never build selectors from addresses,
 // so any CSS.escape call here would throw (CSS is undefined in Node).
 
-const fnSource = [(src.match(/const MESSAGE_CONTAINER_SEL = '[^']+';/) || (() => { throw new Error('MESSAGE_CONTAINER_SEL not found in src/content.js'); })())[0]].concat(['normEmail', 'senderAddr', 'isSentByMeHeaders', 'messageIdHex', 'messageKey', 'confirmedSentByMe', 'getAccountEmail', 'findSenderEl', 'getBannerSenderEl', 'resolveSenderEl', 'getEmailFromView', 'getMessageId', 'realLinkUrl', 'httpOrigin', 'isRendered', 'hasLayoutBox', 'isTextShown', 'textNodesOf', 'shownTextOf', 'collectBodyLinks', 'extractEmailData', 'aiScoringSender', 'bannerKey']
+const fnSource = [(src.match(/const MESSAGE_CONTAINER_SEL = '[^']+';/) || (() => { throw new Error('MESSAGE_CONTAINER_SEL not found in src/content.js'); })())[0]].concat(['normEmail', 'senderAddr', 'isSentByMeHeaders', 'messageIdHex', 'messageKey', 'confirmedSentByMe', 'getAccountEmail', 'findSenderEl', 'getBannerSenderEl', 'resolveSenderEl', 'getEmailFromView', 'getMessageId', 'realLinkUrl', 'httpOrigin', 'isRendered', 'hasLayoutBox', 'isTextShown', 'textNodesOf', 'shownTextOf', 'collectBodyLinks', 'extractEmailData', 'aiScoringSender', 'bannerKey'].concat(src.indexOf('function addressDomain(') !== -1 ? ['addressDomain'] : [])
   .map(n => extractFunction(src, n))).join('\n');
 
 function load(html, hash = '', title = '') {
@@ -441,11 +441,18 @@ console.log('extractEmailData — hidden links and hidden bodies never reach the
     assert('the envelope still selects the message', ld && ld.senderEmail === EXT, ld && ld.senderEmail);
     // The AI flow resolves the scored sender first and extracts once with it
     // (no second extraction after an await that could read a re-rendered body).
-    const scoring = new Function(`${extractFunction(src, 'aiScoringSender')}\nreturn aiScoringSender;`)();
+    const scoring = new Function(`${src.indexOf('function addressDomain(') !== -1 ? extractFunction(src, 'addressDomain') : ''}\n${extractFunction(src, 'aiScoringSender')}\nreturn aiScoringSender;`)();
     assert('aiScoringSender: a foreign X-Original-Sender is scored', scoring(EXT, { origSender: 'orig@x0.example' }) === 'orig@x0.example');
     assert('aiScoringSender: same-domain original sender keeps the envelope', scoring('a@list.example', { origSender: 'b@list.example' }) === 'a@list.example');
     assert('aiScoringSender: no checks keeps the envelope', scoring(EXT, null) === EXT && scoring(EXT, {}) === EXT);
     assert('aiScoringSender: malformed original sender keeps the envelope', scoring(EXT, { origSender: 'no-at-sign' }) === EXT && scoring(EXT, { origSender: 42 }) === EXT);
+    // X-Original-Sender is sender-controlled: only a single-@ address with a
+    // valid multi-label hostname is used, compared case-insensitively (#84 review).
+    assert('aiScoringSender: a single-label domain (a@com) keeps the envelope', scoring(EXT, { origSender: 'a@com' }) === EXT, scoring(EXT, { origSender: 'a@com' }));
+    assert('aiScoringSender: two @ signs keep the envelope', scoring(EXT, { origSender: 'a@b@evil.com' }) === EXT, scoring(EXT, { origSender: 'a@b@evil.com' }));
+    assert('aiScoringSender: an invalid hostname keeps the envelope', scoring(EXT, { origSender: 'a@evil..com' }) === EXT && scoring(EXT, { origSender: 'a@-evil.com' }) === EXT && scoring(EXT, { origSender: 'a@' }) === EXT);
+    assert('aiScoringSender: same domain in another case keeps the envelope', scoring('a@list.example', { origSender: 'b@LIST.Example' }) === 'a@list.example', scoring('a@list.example', { origSender: 'b@LIST.Example' }));
+    assert('aiScoringSender: a valid foreign original sender in mixed case is still scored', scoring('a@list.example', { origSender: 'b@Orig.Example' }) === 'b@Orig.Example');
     const sd = new Function('document', 'window', 'expandedMessageChecks', `${fnSource}\nreturn (env, checks) => extractEmailData(env, aiScoringSender(env, checks));`)(ow.document, ow, { results: new Map() })(EXT, { origSender: 'orig@x0.example' });
     const sh = (sd && sd.links || []).filter(l => l.concealed).map(l => l.href);
     assert('one extraction with the scored sender ranks links against it', !sh.includes('https://x0.example') && sh.includes('https://partner.example'), sh);
