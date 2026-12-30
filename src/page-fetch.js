@@ -596,7 +596,12 @@ function buildAiUserPrompt(data) {
   const envelope = typeof data.envelopeEmail === 'string' && data.envelopeEmail ? data.envelopeEmail : null;
   const claim = typeof data.claimedOriginalSender === 'string' && data.claimedOriginalSender ? data.claimedOriginalSender : null;
   if (envelope && !sameAddr(envelope, data.senderEmail)) {
-    lines.push(`Sender Email: ${strictEmail(data.senderEmail)} (original sender from the X-Original-Sender header of a Google Groups message: unverified claim, not covered by Authentication)`);
+    // content.js sets scoredOriginalSender only when aiScoringSender() picked
+    // X-Original-Sender; without it the label names no header.
+    const source = data.scoredOriginalSender === true
+      ? 'original sender from the X-Original-Sender header of a list-forwarded message'
+      : 'not the From address';
+    lines.push(`Sender Email: ${strictEmail(data.senderEmail)} (${source}: unverified claim, not covered by Authentication)`);
     lines.push(`Envelope Sender: ${strictEmail(envelope)} (the From address; Authentication applies to this domain)`);
   } else {
     lines.push(`Sender Email: ${strictEmail(data.senderEmail)}`);

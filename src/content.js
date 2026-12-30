@@ -3944,6 +3944,7 @@
       // and any X-Original-Sender claim as separate fields; the claim is
       // always labelled unverified (#85).
       emailData.envelopeEmail = envelopeEmail;
+      if (scoringSender !== envelopeEmail) emailData.scoredOriginalSender = true;
       const claimed = claimedOriginalSender(envelopeEmail, recipientChecks);
       if (claimed) emailData.claimedOriginalSender = claimed;
       if (recipientChecks) {
