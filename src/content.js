@@ -1816,6 +1816,7 @@
 
     let printView = null;
     const domainChecks = new Map(); // root domain → Promise<boolean|null>
+    const MX_LOOKUP_CAP = 20; // same cap as the UI and AI lists
 
     const recompute = async () => {
       if (!printView || !chip.isConnected) return;
@@ -1834,12 +1835,14 @@
       await Promise.all(orgs.map(async (org) => {
         if (org.isOwn || org.senders.length > 0) return;
         // Unknown identity: any CC domain could be your own, so no MX lookups.
-        if (ownDomain && !domainChecks.has(org.domain)) {
+        // At most MX_LOOKUP_CAP domains per thread; the rest stay unknown
+        // (null), which is never flagged.
+        if (ownDomain && !domainChecks.has(org.domain) && domainChecks.size < MX_LOOKUP_CAP) {
           domainChecks.set(org.domain, requestDomainCheck(org.domain, ownDomain));
         }
         const lookalike = findLookalike(org.domain, references.filter(d => d !== org.domain));
         checksByDomain[org.domain] = {
-          acceptsMail: ownDomain ? await domainChecks.get(org.domain) : null,
+          acceptsMail: ownDomain && domainChecks.has(org.domain) ? await domainChecks.get(org.domain) : null,
           lookalikeOf: lookalike ? lookalike.lookalikeOf : null,
           nameMismatches: org.recipients.filter(r => displayNameMismatch(r.name, r.email)).map(r => r.email),
         };
