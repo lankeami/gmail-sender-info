@@ -686,6 +686,58 @@ async function openThread(session, {
     check('AI unavailable: expand pass logged no pipeline error', later.pipelineErrors.length === 0);
   }
 
+  console.log('thread participants: a pipeline error is logged and never leaves the chip loading');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const replyMsg = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    const catMsg = { id: 'c3c3c3', email: 'cat@gamma.test', name: 'Cat Gamma', date: new Date(2026, 11, 28, 13, 15), ar: PASS_AR };
+    const to = [{ name: 'Me', email: 'me@mine.test' }];
+    const GROUP = 'const orgs = groupByOrg(participants, userEmail);';
+    check('content.js recompute calls groupByOrg (injection point)', contentSource.indexOf(GROUP) !== -1);
+    const throwing = contentSource.replace(GROUP,
+      "if (typeof window.__gsiTestThrow === 'function' && window.__gsiTestThrow()) throw new Error('injected pipeline failure');\n      " + GROUP);
+    const unhandled = [];
+    const onUnhandled = (reason) => { unhandled.push(String(reason && reason.message || reason)); };
+    process.on('unhandledRejection', onUnhandled);
+
+    // First pass throws with no cached rows: the chip must not keep saying
+    // "Checking people…".
+    const failing = boot(eligibleStore(), { source: throwing });
+    failing.window.__gsiTestThrow = () => true;
+    const r = await openThread(failing, {
+      messages: [opener, replyMsg], to, ai: 'Ok', expectRows: false, expectPipelineError: true, settleMs: 1500,
+    });
+    const chip = r.banner && r.banner.querySelector('.gsi-people-chip');
+    await waitFor(() => chip && chip.style.display === 'none', 2000);
+    check('pipeline error: chip is hidden, not stuck on "Checking people…"', !!chip && chip.style.display === 'none',
+      chip && chip.textContent);
+    check('pipeline error: the error is logged as [GSI people]',
+      failing.pipelineErrors.some((line) => /injected pipeline failure/.test(line)), failing.pipelineErrors);
+    check('pipeline error: review prompt is unaffected', r.prompt === true);
+
+    // First pass works; the pass run by expanding a message (onChecked) throws.
+    const later = boot(eligibleStore(), { source: throwing });
+    let throwNow = false;
+    later.window.__gsiTestThrow = () => throwNow;
+    const first = await openThread(later, {
+      messages: [opener, replyMsg, catMsg], to, ai: 'Ok', collapsed: ['c3c3c3'], settleMs: 1500,
+    });
+    const rowsBefore = first.rowStates.length;
+    throwNow = true;
+    const expanded = later.window.document.createElement('div');
+    expanded.setAttribute('data-legacy-message-id', 'c3c3c3');
+    later.window.document.body.appendChild(expanded);
+    const logged = await waitFor(() => later.pipelineErrors.some((line) => /injected pipeline failure/.test(line)), 2000);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    check('onChecked error: the error is logged as [GSI people]', !!logged, later.pipelineErrors);
+    check('onChecked error: no unhandled rejection', unhandled.length === 0, unhandled);
+    const laterChip = first.banner && first.banner.querySelector('.gsi-people-chip');
+    check('onChecked error: rows from the earlier pass stay visible',
+      rowsBefore > 0 && first.banner.querySelectorAll('.gsi-people-row').length === rowsBefore
+      && !!laterChip && laterChip.style.display !== 'none');
+    process.removeListener('unhandledRejection', onUnhandled);
+  }
+
   console.log('thread participants: print-view failure paths');
   {
     const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
