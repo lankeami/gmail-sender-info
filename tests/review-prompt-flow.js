@@ -139,8 +139,23 @@ function boot(store, { title = ACCOUNT_TITLE } = {}) {
       sendMessage: (msg, cb) => {
         if (msg && msg.action === 'checkDomain') {
           scripted.domainChecks.push(msg.domain);
+          // checkDomainMode scripts the transport failures requestDomainCheck maps to null.
+          const mode = scripted.checkDomainMode;
+          if (mode === 'throw') throw new Error('Extension context invalidated.');
+          if (mode === 'lastError') {
+            setTimeout(() => {
+              window.chrome.runtime.lastError = { message: 'Could not establish connection.' };
+              try { if (cb) cb(undefined); } finally { window.chrome.runtime.lastError = undefined; }
+            }, 0);
+            return;
+          }
           const acceptsMail = scripted.noMail.indexOf(msg.domain) === -1;
-          setTimeout(() => { if (cb) cb({ acceptsMail }); }, 0);
+          const answer = mode === 'undefined' ? undefined
+            : mode === 'error' ? { error: 'Invalid domain' }
+            : mode === 'null' ? { acceptsMail: null }
+            : mode === 'string' ? { acceptsMail: 'false' }
+            : { acceptsMail };
+          setTimeout(() => { if (cb) cb(answer); }, 0);
           return;
         }
         if (!msg || msg.action !== 'getSenderInfo') {
@@ -632,6 +647,25 @@ async function openThread(session, { messages, to, cc, ai, noMail, participantsE
     check('no domain is looked up twice', new Set(looked).size === looked.length);
     check('domains past the cap are not flagged (acceptsMail stays unknown)',
       !r.rowStates.some((s) => s === 'flagged'), r.rowStates);
+  }
+
+  console.log('thread participants: checkDomain transport failures map to unknown, never flagged');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const replyMsg = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    for (const mode of ['undefined', 'error', 'null', 'string', 'lastError', 'throw']) {
+      const session = boot(eligibleStore());
+      session.scripted.checkDomainMode = mode;
+      // noMail would flag gamma.test if a failure were read as "no MX".
+      const r = await openThread(session, {
+        messages: [opener, replyMsg], to: [{ name: 'Me', email: 'me@mine.test' }],
+        cc: [{ name: 'Cat Gamma', email: 'cat@gamma.test' }], noMail: ['gamma.test'], ai: 'Ok',
+      });
+      check('checkDomain ' + mode + ': thread settles', r.settled);
+      check('checkDomain ' + mode + ': lookup was attempted', session.scripted.domainChecks.indexOf('gamma.test') !== -1);
+      check('checkDomain ' + mode + ': CC-only org is domain-only, not flagged', r.rowByDomain['gamma.test'] === 'domain-only', r.rowByDomain);
+      check('checkDomain ' + mode + ': review prompt is not blocked', r.prompt === true);
+    }
   }
 
   console.log('thread participants: own identity comes from the Gmail account, not Delivered-To');
