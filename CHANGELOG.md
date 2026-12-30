@@ -4,6 +4,7 @@
 
 - [a1b85b6](https://github.com/lankeami/gmail-sender-info/commit/a1b85b6ecf1968dc530c1fcd0f0b7ea5609c8a97) Audit page-fetch.js HTML sinks: only the policy-routed print-view parse remains (#81)
   Step 3 (track A): grep for innerHTML/outerHTML/insertAdjacentHTML/document.write/DOMParser in src/page-fetch.js finds only the DOMParser parse already routed through toPrintViewHTML() (gsi-print-view policy). No source change needed. Extend tests/print-view-trusted-types.js with a static sink audit over comment-stripped source, self-checked against planted sinks.
+- [ff217ed](https://github.com/lankeami/gmail-sender-info/commit/ff217ed516bbbd91f142c90cc4f46045de60bf7c) Let the people chip shrink with ellipsis so the strip fits the reading pane (#81)
 - [8990572](https://github.com/lankeami/gmail-sender-info/commit/89905727f604db36753cb55774dff8ebec103f61) Add print-view Trusted Types test for issue #81 (red)
 - [854601e](https://github.com/lankeami/gmail-sender-info/commit/854601e9c4f5c352a60999d08ab77cfbb940597a) Add banner message id resolution test for issue #81 (red)
 - [c72b1e4](https://github.com/lankeami/gmail-sender-info/commit/c72b1e478f899ff31a2e72d134b1c7a3a3a39a01) Add people chip strip-overflow style test for #81 (red)

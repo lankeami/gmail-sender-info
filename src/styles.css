@@ -113,6 +113,10 @@
   align-items: center;
   gap: 10px;
   padding: 8px 14px;
+  /* Never wider than the banner: the people chip shrinks instead (#81). */
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .gsi-strip-domain {
@@ -603,7 +607,12 @@
   white-space: nowrap;
   cursor: pointer;
   user-select: none;
-  flex-shrink: 0;
+  /* Shrinks first and truncates with an ellipsis so the strip fits the
+     reading pane; the full text is in the chip's title (#81). */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   border: 1px solid transparent;
 }
 

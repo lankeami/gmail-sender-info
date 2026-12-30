@@ -56,6 +56,7 @@ gmail-sender-info/
 │   ├── docs-thread-participants.js # Structural doc checks only: spec/sketch present, CLAUDE.md lists the thread-participant classes, states, functions and every test file, README and privacy policy disclose dns.google MX and the print view (node tests/docs-thread-participants.js)
 │   ├── print-view-trusted-types.js # Print-view DOMParser parse goes through one cached gsi-print-view Trusted Types policy, so it works under enforced Trusted Types (node tests/print-view-trusted-types.js)
 │   ├── banner-message-id.js      # getMessageId() resolves the id of the message owning the strip's .gD[email], else the last expanded message, never the first (node tests/banner-message-id.js)
+│   ├── people-chip-style.js      # .gsi-people-chip shrinks with ellipsis (min-width 0, overflow hidden), .gsi-strip-row is capped to the banner, .gsi-strip-expand never shrinks, chip title carries the full label (node tests/people-chip-style.js)
 │   └── ws-version.js             # Lockfile ws (jsdom test dep) is >= 8.23.0 and dev-only; enforced by the `overrides` entry in package.json (node tests/ws-version.js)
 └── CLAUDE.md
 ```
@@ -146,7 +147,7 @@ The banner (`#gsi-banner`) is a compact horizontal strip with three sections sta
 | Empty pill | `.gsi-pill .gsi-pill-warn` | Orange warning, shown when email body is empty/near-empty (hidden by default) |
 | Reply-To pill | `.gsi-pill .gsi-pill-fail` | Red warning, shown when Reply-To domain differs from sender domain (hidden by default) |
 | Delayed pill | `.gsi-pill .gsi-pill-warn` | Orange `DELAYED <n>h/<n>d`, shown when the topmost `Received` timestamp is >24h after the `Date` header (hidden by default) |
-| People chip | `.gsi-people-chip` | Thread participants summary at the right end of the strip (before the sparkle). See **Thread Participants** below |
+| People chip | `.gsi-people-chip` | Thread participants summary at the right end of the strip (before the sparkle). Shrinks first in a narrow reading pane (`flex: 0 1 auto`, `min-width: 0`, `overflow: hidden`, `text-overflow: ellipsis`); `renderPeople()` sets `title` to the full label so truncated text stays readable. `.gsi-strip-row` is capped to the banner (`box-sizing: border-box`, `min-width: 0`, `max-width: 100%`) and `.gsi-strip-expand` keeps `flex-shrink: 0`, so the expand arrow stays visible. Tested by `tests/people-chip-style.js`. See **Thread Participants** below |
 | Gemini sparkle | `.gsi-gemini-icon` | 24×24 circle, color matches verdict |
 | Expand arrow | `.gsi-strip-expand` | `▼`/`▲` toggles details panel |
 
