@@ -123,6 +123,8 @@ When an email arrives via a Google Groups address or mailing list, Gmail's DOM s
 
 The security verdict (SPF/DKIM/DMARC) continues to reflect the **delivery path** through the group relay, which is the correct behavior -- those checks verify what actually delivered the email.
 
+**AI scoring of the original sender:** `X-Original-Sender` (like `List-Id` and `X-Google-Group-Id`) can be set by any sender, so the AI analysis scores it only when the message is really list-forwarded: a Google Groups message (`X-Google-Group-Id` in the raw header block) whose envelope passes DMARC in the topmost `Authentication-Results`. Otherwise the AI scores the envelope sender. The AI prompt always sends the envelope address and the original-sender claim as separate fields and labels the claim as unverified and not covered by the authentication results, so a forged `X-Original-Sender: ceo@bank.com` is never shown next to another domain's passing SPF/DKIM/DMARC as if it were authenticated.
+
 For inbox row tooltips, if Gmail displays "via GroupName" text in the row, the tooltip includes a matching "via" indicator.
 
 ### 4. AI Spam/Phishing Analysis

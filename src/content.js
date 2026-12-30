@@ -755,7 +755,7 @@
 
   /**
    * Parse To, Cc, Bcc, Delivered-To, and mailing list headers from raw email headers.
-   * Returns { to, cc, bcc, deliveredTo, isMailingList } with raw header values.
+   * Returns { to, cc, bcc, deliveredTo, isMailingList, googleGroup } with raw header values.
    */
   function parseRecipientHeaders(headerText) {
     const unfolded = headerText.replace(/\r?\n[ \t]+/g, ' ');
@@ -777,6 +777,7 @@
         result.replyTo = line.substring('reply-to:'.length).trim();
       } else if (lower.startsWith('list-id:') || lower.startsWith('x-google-group-id:') || lower.startsWith('mailing-list:')) {
         result.isMailingList = true;
+        if (lower.startsWith('x-google-group-id:')) result.googleGroup = true;
       }
     }
     return Object.keys(result).length > 0 ? result : null;
@@ -1324,7 +1325,11 @@
    * BCC and Reply-To checks from a fetchEmailHeaders() result. Header parsing
    * only (not AI), so the pills work when Gemini Nano is unavailable.
    * Returns computed values only, never raw header text, so it is safe to cache:
-   * { origSender, recipientStatus: 'bcc'|'direct'|null, replyToMismatch }.
+   * { origSender, isMailingList, listForwarded, recipientStatus: 'bcc'|'direct'|null, replyToMismatch }.
+   * origSender (X-Original-Sender) is sender-controlled, and so are List-Id and
+   * X-Google-Group-Id. listForwarded is true only for a Google Groups message
+   * (X-Google-Group-Id in the raw header block) whose envelope passes DMARC in
+   * the topmost Authentication-Results: only then does the AI score origSender.
    */
   function computeRecipientChecks(headerResult, envelopeEmail) {
     let origSender = null;
@@ -1343,15 +1348,24 @@
         bcc: headerResult.authData.bccHeader || '',
         deliveredTo: headerResult.authData.deliveredTo || '',
         isMailingList: headerResult.authData.isMailingList || false,
+        googleGroup: headerResult.authData.googleGroup === true,
         replyTo: headerResult.authData.replyTo || '',
       };
     } else if (headerResult.headers) {
       recipientHeaders = parseRecipientHeaders(headerResult.headers);
     }
 
+    const isMailingList = !!(recipientHeaders && recipientHeaders.isMailingList);
+    const auth = origSender && recipientHeaders && recipientHeaders.googleGroup === true
+      ? resolveAuthResults(headerResult)
+      : null;
+    const listForwarded = !!(auth && auth.dmarc === 'pass');
+
     // Reply-To mismatch is suppressed for mailing-list forwarding (origSender)
     return {
       origSender,
+      isMailingList,
+      listForwarded,
       recipientStatus: detectBccStatus(recipientHeaders),
       replyToMismatch: detectReplyToMismatch(recipientHeaders?.replyTo, envelopeEmail, origSender),
     };
@@ -2703,11 +2717,14 @@
 
   /**
    * The sender the AI scores: X-Original-Sender (recipientChecks.origSender)
-   * when addressDomain() accepts it and its domain differs (case-insensitive)
-   * from the envelope's (mailing lists, Google Groups), otherwise the envelope.
+   * only when the message is really list-forwarded (recipientChecks.listForwarded
+   * === true: Google Groups with DMARC pass, see computeRecipientChecks()),
+   * addressDomain() accepts it and its domain differs (case-insensitive) from
+   * the envelope's; otherwise the envelope. A forged header alone never wins.
    */
   function aiScoringSender(envelopeEmail, recipientChecks) {
-    const orig = recipientChecks && recipientChecks.origSender;
+    if (!recipientChecks || recipientChecks.listForwarded !== true) return envelopeEmail;
+    const orig = recipientChecks.origSender;
     const origDomain = addressDomain(orig);
     return origDomain && origDomain !== addressDomain(envelopeEmail) ? orig : envelopeEmail;
   }
@@ -3857,7 +3874,7 @@
 
       // BCC / Reply-To pills are set by createSecuritySection(); the same
       // results go to the AI. Resolve the sender the AI scores first
-      // (X-Original-Sender when it points to a different domain) so link
+      // (X-Original-Sender only for list-forwarded mail, see aiScoringSender) so link
       // slots are ranked against it in a single extraction.
       const recipientChecks = await bannerState.recipientChecks;
       if (!banner.isConnected) return;
@@ -3899,6 +3916,14 @@
       }
 
       emailData.senderEmail = scoringSender;
+      // The prompt shows the envelope (whose domain the auth results cover)
+      // and any X-Original-Sender claim as separate fields; the claim is
+      // always labelled unverified (#85).
+      emailData.envelopeEmail = envelopeEmail;
+      const claimed = recipientChecks && recipientChecks.origSender;
+      if (addressDomain(claimed) && addressDomain(claimed) !== addressDomain(envelopeEmail)) {
+        emailData.claimedOriginalSender = claimed.trim().toLowerCase();
+      }
       if (recipientChecks) {
         if (recipientChecks.recipientStatus === 'bcc' || recipientChecks.recipientStatus === 'direct') {
           emailData.recipientStatus = recipientChecks.recipientStatus;
