@@ -12,8 +12,7 @@
  *     - every expanded [data-legacy-message-id] (the latest message is the
  *       last one in DOM order)
  *     - the thread's first message: h2.hP[data-legacy-thread-id]
- *   Returns { ids, olderCount }. `ids` is newest first, deduped, at most 20.
- *   `olderCount` is how many unique IDs were dropped by the cap.
+ *   Returns { ids }. `ids` is newest first, deduped, at most 20.
  *   Never clicks or expands anything.
  *
  * fetchThreadMessageHeaders(ids, fetcher = fetchEmailHeaders, concurrency = 3)
@@ -81,7 +80,7 @@ function dom(html) {
       <div data-legacy-message-id="bbb0002"></div>`);
     const r = getThreadMessageIds(doc);
     assert('latest DOM message first, then first message', JSON.stringify(r.ids) === JSON.stringify(['bbb0002', 'aaa0001']), r);
-    assert('olderCount 0 when under cap', r.olderCount === 0, r);
+    assert('returns only ids (no olderCount)', JSON.stringify(Object.keys(r)) === '["ids"]', r);
   }
 
   {
@@ -111,7 +110,7 @@ function dom(html) {
   {
     const doc = dom('<p>nothing</p>');
     const r = getThreadMessageIds(doc);
-    assert('no ids at all', Array.isArray(r.ids) && r.ids.length === 0 && r.olderCount === 0, r);
+    assert('no ids at all', Array.isArray(r.ids) && r.ids.length === 0, r);
   }
 
   {
@@ -120,7 +119,7 @@ function dom(html) {
     const r = getThreadMessageIds(dom(html));
     assert('capped at 20', r.ids.length === 20, r.ids.length);
     assert('keeps the latest 20 (m25..m6)', r.ids[0] === 'm25' && r.ids[19] === 'm6', r.ids);
-    assert('olderCount counts dropped unique ids (m5..m1 + first = 6)', r.olderCount === 6, r.olderCount);
+    assert('capped result has no olderCount field', !('olderCount' in r), r.olderCount);
   }
 
   {

@@ -13,15 +13,14 @@
  *                Date or a Date-parsable string.
  *   rawMessages: [{ id, fromEmail, date, authResults: { spf, dkim, dmarc } | null }]
  *                One entry per message fetched via view=om. `date` is the raw
- *                Date header. Only the latest 20 (by date) are used; the rest
- *                are reported as `olderCount`.
+ *                Date header. Only the latest 20 (by date) are used; messages
+ *                left unchecked show per row as "k of n checked" (no count field).
  *   userEmail:   your address (Delivered-To).
  *   Returns {
  *     senders:    [{ email, name, label, isYou, sentCount, checks: [verdict] }],
  *     recipients: [{ email, name, label, isYou }],   // To/Cc only, never sent
  *     uniqueCount,                                   // unique addresses incl. you
- *     olderCount,                                    // raw messages beyond the latest 20
- *   }
+ * *   }
  *   Emails are lowercased. `label` is "You" for userEmail, else name || email.
  *   A raw message counts toward a sender's `checks` (getVerdict() result) only
  *   when it matches one of that sender's print-view messages by address
@@ -252,12 +251,12 @@ run('cap', () => {
   raw.reverse();
   const r = buildThreadParticipants({ printView: pv, rawMessages: raw, userEmail: ME });
   const bob = r.senders.find(s => s.email === 'bob@globex.com');
-  assert('older count reports raw messages beyond the latest 20', r.olderCount === 5, r.olderCount);
+  assert('no olderCount field (unchecked messages show per row instead)', !('olderCount' in r), r.olderCount);
   assert('only the latest 20 raw messages are checked', bob && bob.checks.length === 20, bob && bob.checks.length);
   assert('the dropped messages are the oldest ones', bob && bob.checks.every(c => c === 'trusted'), bob && bob.checks);
   assert('sentCount still covers every print-view message', bob && bob.sentCount === 25, bob && bob.sentCount);
   const small = buildThreadParticipants({ printView: introPrintView, rawMessages: introRaw, userEmail: ME });
-  assert('olderCount is 0 under the cap', small.olderCount === 0, small.olderCount);
+  assert('no olderCount field under the cap', !('olderCount' in small), small.olderCount);
 });
 
 console.log('groupByOrg: grouping by root domain');
@@ -530,7 +529,8 @@ run('undated-ambiguous', () => {
   const rc = buildThreadParticipants({ printView: pvCap, rawMessages: rawCap, userEmail: ME });
   const bobCap = rc.senders.find(s => s.email === 'bob@globex.com');
   assert('undated record past THREAD_MESSAGE_CAP adds no check', bobCap && bobCap.checks.length === 0, bobCap);
-  assert('undated record past THREAD_MESSAGE_CAP counts toward olderCount', rc.olderCount === 1, rc.olderCount);
+  const globexCap = classifyOrg(groupByOrg(rc, ME).find(o => o.domain === 'globex.com'), {});
+  assert('undated record past THREAD_MESSAGE_CAP leaves its org sender-unchecked', globexCap.state === 'sender-unchecked', globexCap);
   const alice = rc.senders.find(s => s.email === 'alice@acme.com');
   assert('the 20 dated records are all credited', alice && alice.checks.length === 20, alice && alice.checks.length);
 });
