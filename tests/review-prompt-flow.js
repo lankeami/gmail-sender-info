@@ -738,6 +738,45 @@ async function openThread(session, {
     process.removeListener('unhandledRejection', onUnhandled);
   }
 
+  console.log('thread participants: navigating away while MX lookups are pending');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const replyMsg = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    const otherA = { id: 'd4d4d4', email: 'dan@delta.test', name: 'Dan Delta', date: new Date(2026, 11, 28, 9, 30), ar: PASS_AR };
+    const otherB = { id: 'e5e5e5', email: 'eve@epsilon.test', name: 'Eve Epsilon', date: new Date(2026, 11, 28, 12, 0), ar: PASS_AR };
+    const to = [{ name: 'Me', email: 'me@mine.test' }];
+    const session = boot(eligibleStore());
+    session.scripted.holdDomainChecks = true;
+    // Thread A: gamma.test is CC-only, so its MX lookup is held open.
+    const a = await openThread(session, {
+      messages: [opener, replyMsg], to, cc: [{ name: 'Cat Gamma', email: 'cat@gamma.test' }], ai: 'Ok',
+      expectRows: false, settleMs: 800,
+    });
+    check('race: thread A has a pending MX lookup', session.scripted.heldDomainChecks.length > 0, session.scripted.domainChecks);
+    const chipA = a.banner && a.banner.querySelector('.gsi-people-chip');
+    check('race: thread A chip is still loading', !!chipA && chipA.classList.contains('gsi-people-chip-loading'));
+    // Open thread B (different message ids). Its print view fails, so B
+    // writes no rows of its own.
+    const b = await openThread(session, {
+      messages: [otherA, otherB], to, ai: 'Ok', participantsError: 'HTTP 500', expectRows: false, settleMs: 800,
+    });
+    check('race: thread A banner is detached', !!a.banner && !a.banner.isConnected);
+    // Release thread A's MX lookup now that thread B is open.
+    for (const deliver of session.scripted.heldDomainChecks.splice(0)) deliver();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    check('race: detached thread A chip was not updated', !!chipA && chipA.classList.contains('gsi-people-chip-loading')
+      && chipA.parentNode && chipA.parentNode.querySelectorAll('.gsi-people-row').length === 0);
+    const bRows = b.banner ? Array.from(b.banner.querySelectorAll('.gsi-people-domain')).map((d) => d.textContent) : [];
+    check('race: thread B banner shows no rows from thread A', bRows.length === 0, bRows);
+    // Reopen thread B (print view still failing): only cached rows could show.
+    const again = await openThread(session, {
+      messages: [otherA, otherB], to, ai: 'Ok', participantsError: 'HTTP 500', expectRows: false, settleMs: 800,
+    });
+    const againDomains = again.banner ? Array.from(again.banner.querySelectorAll('.gsi-people-domain')).map((d) => d.textContent) : [];
+    check('race: thread A rows were not cached under thread B',
+      !againDomains.some((d) => d === 'alpha.test' || d === 'beta.test' || d === 'gamma.test'), againDomains);
+  }
+
   console.log('thread participants: print-view failure paths');
   {
     const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
