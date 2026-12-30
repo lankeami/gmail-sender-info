@@ -334,14 +334,10 @@ console.log('shipped copy');
     /bannerState\.delayed = true;\s*noteReviewWarning\(\);/.test(content));
   check('every review verdict object carries delayed', (content.match(/delayed: !!bannerState\.delayed/g) || []).length >= 1
     && !/\{ auth: bannerState\.authVerdict, ai: bannerState\.aiVerdict, aiDone: bannerState\.aiDone \}/.test(content));
-  check('people warning marks bannerState.peopleWarning and notes a warning',
-    /bannerState\.peopleWarning = true;\s*noteReviewWarning\(\);/.test(content));
-  check('banner state starts with peopleWarning false',
-    /const bannerState = \{[^}]*peopleWarning: false[^}]*\}/.test(content));
-  check('reviewVerdicts carries peopleWarning from bannerState',
-    content.includes('peopleWarning: !!bannerState.peopleWarning'));
-  check('thread rows feed the warning through peopleRowsWarning(rows)',
-    /peopleRowsWarning\(rows\)/.test(content));
+  // People-row warnings (bannerState.peopleWarning -> noteReviewWarning) are
+  // checked by behavior in tests/review-prompt-flow.js ("row blocks the
+  // review prompt", "row sets gsi_warned_at", "clean thread does not set
+  // gsi_warned_at"), not by matching source text.
   check('AI result uses settlement', content.includes('reviewAiResultSettlement('));
   check('unavailable AI uses settlement', content.includes('reviewAiAvailabilitySettlement('));
   check('one review debug line', (content.match(/console\.debug\('\[GSI review\] '/g) || []).length === 1);

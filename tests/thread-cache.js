@@ -79,12 +79,12 @@ console.log('SecurityCache options');
   assert('ttlMs 0 falls back to the default 5 min (value expires at 5 min)', zeroTtl.get('a') === undefined);
 }
 
-console.log('threadCache declaration');
-{
-  assert('content.js declares threadCache with maxSize 10',
-    /const\s+threadCache\s*=\s*new\s+SecurityCache\(\{\s*maxSize:\s*10\s*\}\)/.test(src));
-  assert('securityCache is still the default 20-entry cache',
-    /const\s+securityCache\s*=\s*new\s+SecurityCache\(\)/.test(src));
+// The shipped threadCache / securityCache declarations, built with the real
+// SecurityCache so the checks below test capacity by behavior, not formatting.
+function shippedCache(name) {
+  const m = src.match(new RegExp(`const\\s+${name}\\s*=\\s*(new\\s+SecurityCache\\([^;]*\\));`));
+  if (!m) throw new Error(`${name} declaration not found in src/content.js`);
+  return new Function('SecurityCache', `return ${m[1]};`)(SecurityCache);
 }
 
 const helpers = new Function(`
@@ -95,6 +95,21 @@ const helpers = new Function(`
   return { threadCacheKey, setThreadRows, getThreadRows, buildAiThreadContext };
 `)();
 const { threadCacheKey, setThreadRows, getThreadRows, buildAiThreadContext } = helpers;
+
+console.log('threadCache capacity (behavior)');
+{
+  const cache = shippedCache('threadCache');
+  const idSets = Array.from({ length: 11 }, (_, i) => ['t' + i + 'a', 't' + i + 'b']);
+  idSets.forEach((ids, i) => setThreadRows(cache, ids, [{ domain: 'org' + i + '.test', isOwn: false, senders: [], recipients: [], state: 'verified' }]));
+  assert('threadCache: 11th thread evicts the first', getThreadRows(cache, idSets[0]) === undefined);
+  assert('threadCache: second thread still cached', Array.isArray(getThreadRows(cache, idSets[1])));
+  assert('threadCache: latest thread cached', Array.isArray(getThreadRows(cache, idSets[10])));
+  assert('threadCache holds 10 entries', cache.size() === 10, cache.size());
+
+  const sec = shippedCache('securityCache');
+  for (let i = 0; i < 25; i++) sec.set('k' + i, i);
+  assert('securityCache is still the default 20-entry cache', sec.size() === 20, sec.size());
+}
 
 console.log('threadCacheKey');
 {
