@@ -32,10 +32,13 @@ Chrome extension that displays sender domain information and email authenticatio
 
 | Service | URL | Purpose |
 |---------|-----|---------|
-| Google DNS-over-HTTPS | `https://dns.google/resolve` | BIMI TXT record lookups to find verified brand logos |
+| Google DNS-over-HTTPS | `https://dns.google/resolve` | BIMI TXT record lookups to find verified brand logos; MX (and A fallback) lookups for the recipient root domains of To/Cc-only thread participants |
 | Google Favicon Service | `https://www.google.com/s2/favicons` | Fetches website favicons for sender domains |
 | gstatic Favicon V2 | `https://t0.gstatic.com/faviconV2` | Detects generic globe icons (no real favicon exists) |
-| Gmail `view=om` endpoint | `https://mail.google.com/mail/u/{n}/?view=om` | Fetches raw email headers for authentication checks |
+| Gmail `view=om` endpoint | `https://mail.google.com/mail/u/{n}/?view=om` | Fetches raw email headers for authentication checks (the open message, plus up to the latest 20 thread messages) |
+| Gmail print view | `https://mail.google.com/mail/u/{n}/?view=pt&search=all&permthid=...` | One same-origin fetch per thread to list who sent each message and who was on To/Cc |
+
+Only root domains are sent to `dns.google`: the sender's domain (BIMI) and, for thread participants, the recipient root domains of people who are only on To/Cc (MX lookups, never your own domain). Email addresses are never sent. Both Gmail endpoints are same-origin requests made with your existing session.
 
 No data is sent to any analytics, advertising, or tracking service. Apart from these, your browser may load a sender's BIMI logo or `https://<sender-domain>/favicon.ico` directly from the sender's host when displaying the logo, which reveals to that host that the image was requested. The optional AI check (see section 4) reads the open email's subject, up to 2000 characters of body, and up to 20 links, and processes them on-device only.
 
@@ -46,7 +49,7 @@ No data is sent to any analytics, advertising, or tracking service. Apart from t
 The extension requests only two permissions:
 
 - **`storage`** -- Caches BIMI/favicon results locally with a 24-hour TTL. Cache is cleared on extension install/update.
-- **`host_permissions`** for `dns.google` and `*.gstatic.com` -- Required for BIMI DNS lookups and globe-icon detection. No broad host access.
+- **`host_permissions`** for `dns.google` and `*.gstatic.com` -- Required for BIMI DNS lookups, MX lookups for To/Cc-only recipient domains, and globe-icon detection. No broad host access. Thread participants needed no new permissions.
 
 ### Header Fetching and Caching
 
@@ -68,6 +71,8 @@ Email headers are fetched using a MAIN-world content script (`page-fetch.js`) th
 
 - **Sender info** (BIMI/favicon results) is stored in `chrome.storage.local` keyed by sender domain (`gsi_cache:<domain>`) with a 24-hour TTL. Stale entries are evicted on read. All cache is cleared on extension install or update.
 - **Auth results** are held in a bounded in-memory cache with a 5-minute TTL and a 20-entry cap (see **Header Fetching and Caching** above). Nothing is written to `chrome.storage`.
+- **Thread participant rows** are held in a separate in-memory `threadCache` (5-minute TTL, 10 entries) keyed by a hash of the thread's sorted message IDs. It stores computed rows only, never raw headers, and per-message results never go into the auth-results cache, so a long thread cannot evict the open message's entry.
+- **MX results** for recipient root domains are stored in `chrome.storage.local` under `gsi_mx:<root domain>` with the same 24-hour TTL as sender info. Failed lookups are not cached.
 - In-memory request deduplication prevents redundant concurrent lookups for the same email.
 
 ## How Sender Safety Is Determined
@@ -132,6 +137,9 @@ The extension extracts key data points from the email DOM and sends them to the 
 | **Urgency/Threat Language** | Does the subject or body contain urgent threats, scare tactics, or pressure to act immediately? |
 | **Link Discrepancies** | Do links in the email point to domains different from the sender? Link shorteners and subdomains are treated as acceptable. |
 | **Gateway SPF** | When only a gateway relay SPF result is present (no direct SPF), the AI is told to treat SPF as unknown for trust evaluation. |
+| **Thread context** | Verified sender domains in the thread are listed; a different organization in that list is not a sender mismatch (intro and vendor threads). Flagged To/Cc participants (see section 6) are a medium signal that escalates with urgency or suspicious links. |
+
+BCC and Reply-To detection run from the fetched headers whether or not the AI is available; their results are also passed to the AI as signals.
 
 The AI returns one of three verdicts:
 - **Ok** -- No significant phishing indicators found.
@@ -158,15 +166,43 @@ The verdict appears in two places: an **inline badge** in the banner top row (be
 
 If headers cannot be fetched (timeout, missing message ID, etc.), the verdict defaults to **Use Caution**.
 
+### 6. Thread Participants
+
+The banner also shows and checks everyone on the open thread, not just the first sender. A chip at the right end of the strip summarizes the result (`N people · M orgs · all checks pass`, `N people · K to check`, or `N people · K failed`) and opens a list with one row per root domain.
+
+**Who is on the thread:** one same-origin request to Gmail's print view (`view=pt`) returns every message's sender, To and Cc. Only each message's header rows are parsed; the message body is never read, so quoted `From:`/`To:`/`Cc:` lines in a body cannot add people.
+
+**Who is verified:** senders can be authenticated, because each message has its own `Authentication-Results`. The extension fetches raw headers (`view=om`) for the latest message, the first message, and any message you expand, up to the latest 20 messages. It never expands messages for you; a sender row upgrades from "not checked" to verified or failed when you open one of their messages. Values come only from each message's raw header block, as in section 2.
+
+**Row states:**
+
+| State | Meaning |
+|-------|---------|
+| Verified (✓ green) | Every checked message from this domain passed authentication |
+| Failed (✗ red) | A checked message from this domain failed authentication |
+| Not checked (○ grey) | Sent messages, but none were open to check |
+| Unverified sender (⚠ amber) | A checked message had incomplete authentication |
+| Domain only (○ grey) | On To/Cc only, and all domain checks are clean |
+| Flagged (⚠ amber) | On To/Cc only, and the domain looks like a lookalike, does not accept mail, or the display name names a different address |
+| Your org (✓ grey) | Your own root domain |
+
+People who are only on To/Cc cannot be identity-checked, since anyone can type any address. For them, only the domain is checked:
+
+- **Accepts mail:** an MX lookup for the recipient root domain at `dns.google` (an A record counts when there is no MX; a null MX or NXDOMAIN means it does not accept mail; a failed lookup is never flagged). Your own domain is never looked up.
+- **Lookalike:** compared with your domain and every sender domain in the thread: small spelling differences, hyphens removed (`guidepoint-security` vs `guidepointsecurity`), the same name with a different TLD (`.co` vs `.com`), and punycode that resolves to a known name. Exact matches are never flagged.
+- **Display name:** a display name that contains an email address or a domain from a different organization than the actual address (for example `"ceo@company.com" <x@evil.com>`). Plain personal names are never flagged.
+
+The list stays collapsed unless a row is failed, unverified or flagged; then only those rows show. When senders from more than one organization are all verified, the AI line shows an `INTRO` note ("Replies come from N other orgs … All senders verified.") while the AI verdict is Ok or AI is unavailable. A failed, unverified or flagged row counts as a warning for the review prompt. Domain age, "new to you" history, and SMTP mailbox probing are not used.
+
 ## Architecture
 
 ```
 gmail-sender-info/
 ├── manifest.json           # Manifest V3 config
 ├── src/
-│   ├── background.js       # Service worker: BIMI DNS, favicon resolution, caching, AI analysis
-│   ├── content.js          # Isolated world: tooltip, banner, auth header parsing
-│   ├── page-fetch.js       # MAIN world: fetches raw headers using Gmail's session
+│   ├── background.js       # Service worker: BIMI DNS, MX checks for recipient domains, favicon resolution, caching
+│   ├── content.js          # Isolated world: tooltip, banner, auth header parsing, thread participants
+│   ├── page-fetch.js       # MAIN world: fetches raw headers and the thread print view using Gmail's session, AI analysis
 │   └── styles.css          # Tooltip, banner, accordion, verdict styles
 ├── images/
 │   ├── icon.svg            # Source SVG for icon (512×512)
@@ -188,6 +224,7 @@ gmail-sender-info/
    content.js ──sendMessage──▶ background.js
         │                          │
         │                     BIMI DNS lookup (dns.google)
+        │                     MX lookup for To/Cc-only recipient root domains (dns.google)
         │                     Favicon resolution (gstatic)
         │                          │
         │◀──── sender info ────────┘
@@ -195,6 +232,7 @@ gmail-sender-info/
    content.js ──postMessage──▶ page-fetch.js (MAIN world)
         │                          │
         │                     fetch(view=om) with session cookies
+        │                     fetch(view=pt) thread print view (participants)
         │                     Parse Authentication-Results header
         │                          │
         │◀── auth results ─────────┘

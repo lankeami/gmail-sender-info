@@ -8,10 +8,10 @@ Chrome extension that displays sender domain information in Gmail.
 gmail-sender-info/
 ├── manifest.json           # Manifest V3
 ├── src/
-│   ├── content.js          # MutationObserver, tooltip, banner, logo fallback chain
-│   ├── background.js       # Service worker: BIMI DNS lookup, caching
-│   ├── page-fetch.js       # MAIN world: fetches raw headers, AI analysis (Gemini Nano)
-│   ├── security-cache.js   # Bounded in-memory cache (5 min TTL, 20 entries max) for auth results
+│   ├── content.js          # MutationObserver, tooltip, banner, logo fallback chain, thread participants (people chip, org rows, INTRO line)
+│   ├── background.js       # Service worker: BIMI DNS lookup, MX check for To/Cc-only domains (checkDomain), caching
+│   ├── page-fetch.js       # MAIN world: fetches raw headers (view=om) and the thread print view (view=pt), AI analysis (Gemini Nano)
+│   ├── security-cache.js   # Bounded in-memory cache (5 min TTL, 20 entries max) for auth results; a second instance is threadCache (10 entries)
 │   └── styles.css          # Styles for tooltip (#gsi-tooltip) and banner (#gsi-banner)
 ├── images/
 │   ├── icon.svg            # Source SVG for icon (512×512)
@@ -19,6 +19,7 @@ gmail-sender-info/
 │   ├── promo-small.png     # Chrome Web Store small promo tile (440×280)
 │   ├── promo-large.png     # Chrome Web Store large/marquee promo tile (1400×560)
 │   └── caution.svg         # Amber warning triangle fallback
+├── docs/superpowers/specs/  # Design specs, incl. 2026-12-29-thread-participants-design.md and its UI sketch (-sketch.png)
 ├── tests/
 │   ├── parse-auth-results.js    # Auth-results parser assertions (node tests/parse-auth-results.js); extracts the parsers from src/ at runtime
 │   ├── timestamp-anomaly.js     # Date vs Received delay detection assertions (node tests/timestamp-anomaly.js)
@@ -29,6 +30,27 @@ gmail-sender-info/
 │   ├── profile-fallback-style.js # .gsi-profile-fallback is 20x20, round, grey glyph, hover matches .gsi-profile-link (node tests/profile-fallback-style.js)
 │   ├── profile-fallback-flow.js  # jsdom: fallback inserted once, replaced by a photo, swapped back on onerror; Groups slot not overwritten by envelope retries (node tests/profile-fallback-flow.js)
 │   ├── thread-message-ids.js     # getThreadMessageIds (latest 20 newest-first, dedupe, older count, no auto-expand) and fetchThreadMessageHeaders (concurrency 3, dedupe) (node tests/thread-message-ids.js)
+│   ├── address-list.js           # parseAddressList: quoted names with commas, encoded words, group syntax, bare addresses, duplicates (node tests/address-list.js)
+│   ├── print-view-participants.js # Print-view parser reads only each table.message header rows; body-injected From/To/Cc ignored (node tests/print-view-participants.js)
+│   ├── fetch-thread-participants.js # fetchThreadParticipants: one same-origin view=pt GET, malformed perm id rejected (node tests/fetch-thread-participants.js)
+│   ├── thread-participants.js    # buildThreadParticipants / groupByOrg / classifyOrg: sender vs To/Cc split, "You", latest-20 cap, row states (node tests/thread-participants.js)
+│   ├── expanded-message-checks.js # jsdom: checkExpandedMessages checks newly expanded messages from the MutationObserver, never expands (node tests/expanded-message-checks.js)
+│   ├── thread-cache.js           # threadCache: sorted-ID key, 5 min TTL, 10 entries, rows only (node tests/thread-cache.js)
+│   ├── check-domain-mx.js        # checkDomainMx + checkDomain message: MX / null MX / NXDOMAIN / A fallback / error -> null, 24h cache (node tests/check-domain-mx.js)
+│   ├── lookalike.js              # findLookalike: hyphen, TLD swap, edit distance, punycode skeleton, exact match not flagged (node tests/lookalike.js)
+│   ├── display-name-mismatch.js  # displayNameMismatch: address or domain in name flagged, plain names untouched (node tests/display-name-mismatch.js)
+│   ├── people-chip-flow.js       # jsdom: chip states, auto-expand shows only problem rows, INTRO line, body-injected From/Cc ignored (node tests/people-chip-flow.js)
+│   ├── bcc-replyto-no-ai.js      # jsdom: BCC and Reply-To pills render from createSecuritySection() with AI unavailable (node tests/bcc-replyto-no-ai.js)
+│   ├── ai-prompt-mismatch.js     # AI prompt: SENDER MISMATCH checks body/subject; verifiedSenders exemption and flagged medium signal (node tests/ai-prompt-mismatch.js)
+│   ├── review-prompt.js          # shouldShowReviewPrompt eligibility, including peopleWarning (node tests/review-prompt.js)
+│   ├── review-prompt-flow.js     # jsdom: once-per-tab review prompt, warnings (DELAYED, people rows) remove the row (node tests/review-prompt-flow.js)
+│   ├── domain-search-link.js     # gmailFromSearchHref root vs subdomain search links and profile fallback link (node tests/domain-search-link.js)
+│   ├── profile-image-extraction.js # extractProfileImageUrl strategies and placeholder detection (node tests/profile-image-extraction.js)
+│   ├── extract-email-data-selector.js # extractEmailData escapes the envelope email with CSS.escape() (node tests/extract-email-data-selector.js)
+│   ├── postmessage-origin.js     # Every content <-> MAIN world postMessage targets window.location.origin and has a listener (node tests/postmessage-origin.js)
+│   ├── bimi-https.js             # lookupBimi returns only https .svg logo URLs (node tests/bimi-https.js)
+│   ├── cache-key-domain.js       # Background cache keyed by sender domain with 24h TTL, cleared on install (node tests/cache-key-domain.js)
+│   ├── docs-thread-participants.js # Spec/sketch present; CLAUDE.md, README and privacy policy document thread participants (node tests/docs-thread-participants.js)
 │   └── ws-version.js             # Lockfile ws (jsdom test dep) is >= 8.23.0 and dev-only; enforced by the `overrides` entry in package.json (node tests/ws-version.js)
 └── CLAUDE.md
 ```
@@ -50,7 +72,13 @@ gmail-sender-info/
 
 **MAIN world → Content:** `{ type: 'gsi-ai-available-result', requestId, available, hasApi, status }`
 
-**Content → MAIN world (postMessage):** `{ type: 'gsi-analyze-email', requestId, data: { displayName, senderEmail, subject, bodyText, links, isEmptyBody, recipientStatus, replyToMismatch, auth: { spf, dkim, dmarc, gatewaySpf } }, skipCache }` (`auth` present only when the security cache is populated; `gatewaySpf` triggers an AI prompt note to treat SPF as unknown)
+**Content → MAIN world (postMessage):** `{ type: 'gsi-analyze-email', requestId, data: { displayName, senderEmail, subject, bodyText, links, isEmptyBody, recipientStatus, replyToMismatch, auth: { spf, dkim, dmarc, gatewaySpf }, thread: { verifiedSenders: [{ domain, count }], flagged: [{ domain, reason }] } }, skipCache }` (`auth` present only when the security cache is populated; `gatewaySpf` triggers an AI prompt note to treat SPF as unknown; `thread` is optional: page-fetch.js adds "Verified senders in thread" / "Flagged participants" lines to the prompt when it is present)
+
+**Content → Background:** `{ action: 'checkDomain', domain, ownDomain }` → `{ domain, acceptsMail: true|false|null }` (`domain` is the root domain; `{ ..., skipped: 'own' }` when it is your own root domain, `{ error }` for an invalid domain). Sent only for To/Cc-only participant domains by `requestDomainCheck()`. `checkDomainMx()` in background.js queries `dns.google/resolve?type=MX`: an MX answer → `true`; NXDOMAIN or a null MX (`0 .`) only → `false`; no MX but an A record → `true` (RFC 5321 implicit MX); errors/timeouts → `null` (never flagged). Booleans are cached in `chrome.storage.local` for 24h under `gsi_mx:<root domain>`; `null` is not cached. Tested by `tests/check-domain-mx.js`.
+
+**Content → MAIN world (postMessage):** `{ type: 'gsi-fetch-thread-participants', threadPermId, requestId }` (`threadPermId` = `h2.hP[data-thread-perm-id]`, e.g. `thread-f:<dec>`)
+
+**MAIN world → Content:** `{ type: 'gsi-thread-participants-result', requestId, participants: [{ from: { name, email }, to: [...], cc: [...], date }] }` or `{ ..., error }`. `fetchThreadParticipants()` in page-fetch.js makes one same-origin GET to the Gmail print view (`?view=pt&search=all&permthid=<threadPermId>`) and parses only the header rows of each `table.message` (sender cell, then `To:`/`Cc:` rows before the body cell); the body cell is never read, so quoted `From:`/`To:`/`Cc:` text in a body cannot add people. Content side times out after 10s (`fetchThreadParticipantsViaPage()`). Tested by `tests/print-view-participants.js` and `tests/fetch-thread-participants.js`.
 
 **MAIN world → Content:** `{ type: 'gsi-ai-analysis-result', requestId, verdict: 'Ok'|'Caution'|'Reject', reasons: [...] }` or `{ ..., unavailable: true }`
 
@@ -65,7 +93,7 @@ gmail-sender-info/
 ## Permissions
 
 - `storage` — Cache BIMI/favicon results (24h TTL)
-- `https://dns.google/*` — BIMI DNS-over-HTTPS lookups
+- `https://dns.google/*` — BIMI DNS-over-HTTPS lookups, and MX lookups for To/Cc-only recipient root domains (thread participants; no new permission)
 - `https://*.gstatic.com/*` — Fetch Google's faviconV2 image to detect the generic globe icon
 
 ## Documentation
@@ -113,6 +141,7 @@ The banner (`#gsi-banner`) is a compact horizontal strip with three sections sta
 | Empty pill | `.gsi-pill .gsi-pill-warn` | Orange warning, shown when email body is empty/near-empty (hidden by default) |
 | Reply-To pill | `.gsi-pill .gsi-pill-fail` | Red warning, shown when Reply-To domain differs from sender domain (hidden by default) |
 | Delayed pill | `.gsi-pill .gsi-pill-warn` | Orange `DELAYED <n>h/<n>d`, shown when the topmost `Received` timestamp is >24h after the `Date` header (hidden by default) |
+| People chip | `.gsi-people-chip` | Thread participants summary at the right end of the strip (before the sparkle). See **Thread Participants** below |
 | Gemini sparkle | `.gsi-gemini-icon` | 24×24 circle, color matches verdict |
 | Expand arrow | `.gsi-strip-expand` | `▼`/`▲` toggles details panel |
 
@@ -124,6 +153,8 @@ The banner (`#gsi-banner`) is a compact horizontal strip with three sections sta
 
 **Warning pill states:** `.gsi-pill-warn` (orange). Shown conditionally for BCC recipient and empty body detection. `.gsi-pill-fail` (red) used for Reply-To mismatch.
 
+**BCC and Reply-To run without AI:** Both are computed in `createSecuritySection()` from the fetched headers (not gated on Gemini Nano), so their pills show when AI is unavailable; the results are still passed to the AI request (`recipientStatus`, `replyToMismatch`). Tested by `tests/bcc-replyto-no-ai.js`.
+
 **BCC detection:** Compares user's email (from `Delivered-To` header) against `To` and `Cc` headers. If absent from both, user was BCC'd. On the HTML path, `To`, `Cc`, `Bcc`, and `Delivered-To` are extracted from the raw header block only (`rawHeaderBlock` in `authData`, built by `extractRawHeaderBlock()` in page-fetch.js), not from the full page text, so sender-controlled content (summary-table Subject, message body) cannot inject fake values. The block is unfolded and header names match only at line start (first occurrence wins), mirroring `parseRecipientHeaders()`; with no block these fields stay unset. Tested by `tests/html-recipient-headers.js`. Detected via `parseRecipientHeaders()` / `detectBccStatus()` in content.js.
 
 **Empty body detection:** Flagged when `bodyText.trim().length < 10` in `extractEmailData()`.
@@ -134,6 +165,58 @@ The banner (`#gsi-banner`) is a compact horizontal strip with three sections sta
 
 **Logo-source override:** If the logo chain falls through to caution.svg (source = unknown), the verdict is capped at caution even if SPF/DKIM/DMARC all pass. Coordinated via a shared `bannerState` object.
 
+#### 1b. Thread Participants (`.gsi-people-chip`, `.gsi-people-list`)
+
+Shows and checks everyone on the open thread, not just the first sender. Spec: `docs/superpowers/specs/2026-12-29-thread-participants-design.md` (sketch `2026-12-29-thread-participants-sketch.png`). Started by `checkThreadParticipants(people, bannerState)` from `createSecuritySection()` (not gated on AI). No new permissions, no domain age (RDAP) and no "new to you" history.
+
+**Chip states** (`.gsi-people-chip`, `role=button`, click or keyboard toggles the list):
+
+| State | Class | Text |
+|-------|-------|------|
+| Loading | `.gsi-people-chip-loading` (grey, italic) | `Checking people…` |
+| All clean | `.gsi-people-chip-ok` (blue `#174ea6` on `#e8f0fe`) | `N people · M orgs · all checks pass ▼`, or `… · K not checked ▼` when K rows are `sender-unchecked` |
+| A row is `flagged` / `unverified-sender` | `.gsi-people-chip-warn` (amber `#e65100` on `#fff3e0`) | `N people · K to check ▼` |
+| A row is `failed` | `.gsi-people-chip-fail` (red `#c62828` on `#ffebee`) | `N people · K failed ▼` |
+
+`N` counts unique addresses including you; `M` counts rows (unique root domains). The chip is hidden when there is no `h2.hP[data-thread-perm-id]` or the print-view fetch fails with nothing cached.
+
+**Org list** (`.gsi-people-list` > `.gsi-people-row`, sits directly under the strip, one row per root domain, `data-state` = row state):
+
+| Column | Class | Content |
+|--------|-------|---------|
+| Status icon | `.gsi-people-status` | ✓ / ✗ / ○ / ⚠, colored by `data-state` |
+| Domain | `.gsi-people-domain` | Root domain, bold |
+| People | `.gsi-people-names` | Senders first with `· sent N`, then To/Cc-only names. You show as "You". Each name's `title` is the full address |
+| Facts | `.gsi-people-facts` | Right-aligned grey: `DMARC pass`, `3 of 5 checked`, `your org`, `CC only`, `looks like X`, `doesn't accept mail`, `name doesn't match address`, `sent N · open a message to verify`, `auth failed`, `auth incomplete` |
+
+**Row states** (`classifyOrg(org, checks)`):
+
+| State | Icon | When |
+|-------|------|------|
+| `verified` | ✓ green | Every checked message from this domain is trusted (`getVerdict()`), at least one checked |
+| `failed` | ✗ red | Any checked message from this domain is dangerous (outranks `own`, so a spoofed own-domain message still shows) |
+| `sender-unchecked` | ○ grey | Sent messages, but none could be checked (all collapsed) |
+| `unverified-sender` | ⚠ amber | A checked message had caution-level auth |
+| `domain-only` | ○ grey | To/Cc only, all domain checks clean |
+| `flagged` | ⚠ amber | To/Cc only with a lookalike match, no MX (`acceptsMail === false`), or a display-name mismatch |
+| `own` | ✓ grey | Your root domain (from `Delivered-To`). Facts say `your org` |
+
+**Expansion rule** (`renderPeople(chip, list, { rows, uniqueCount })`): collapsed by default. If any row is `failed`, `unverified-sender` or `flagged`, only those rows show without a click. Clicking the chip shows all rows (`▲`) and back (`▼`). Re-rendering does not stack click handlers. DOM is built with `createElement`/`textContent` only.
+
+**INTRO line** (`.gsi-intro-tag` in the AI line slot): `introLineText(rows, openerDomain)` returns "Replies come from N other orgs (a.com, b.com). All senders verified." only when no row failed, every org that sent a message is fully verified, and verified senders come from 2+ orgs. `renderIntroLine(aiLine, text, aiVerdict)` shows it only while the AI verdict is `Ok` or AI is unavailable; a Caution/Reject AI result keeps the slot.
+
+**Data flow:**
+1. **Who is on the thread:** print view (`fetchThreadParticipants()` in page-fetch.js, `view=pt`, header rows only). Complete list; the latest-20 cap does not apply.
+2. **Who is verified:** raw headers (`view=om`) via `getThreadMessageIds()` → latest 20 IDs newest first (every expanded `[data-legacy-message-id]` plus the first message `h2.hP[data-legacy-thread-id]`), deduped, with `olderCount` for the rest. `fetchThreadMessageHeaders()` fetches them with concurrency 3 (and `fetchEmailHeaders()` dedupe + 10s timeout). Messages are never auto-expanded.
+3. **Expanded messages:** the MutationObserver `scan()` calls `checkExpandedMessages(expandedMessageChecks)`, so a message the user opens is checked once it gains `data-legacy-message-id` and its row upgrades from "not checked" to ✓/✗. State resets when the thread ID changes.
+4. `threadRawMessage()` reads From/Date/Delivered-To only from the raw header block (`parseRecipientHeaders()` `from`, or `authData.fromHeader` on the HTML path) plus `resolveAuthResults()`.
+5. `buildThreadParticipants({ printView, rawMessages, userEmail })` splits senders from To/Cc-only people, matches raw messages to print-view messages by address and `Date` to the minute (latest 20 raw messages), and labels you "You". `groupByOrg()` groups by root domain.
+6. To/Cc-only domains (never your own) get `requestDomainCheck()` (MX), `findLookalike(domain, references)` (references: your root domain and every sender root domain; label edit distance ≤2 for 5+ chars else 1, hyphen-stripped equality, same label with a different TLD, punycode confusables skeleton; exact match never flagged) and `displayNameMismatch(name, email)` (a name containing an address or `something.tld` whose root domain differs; plain names never flagged).
+7. `classifyOrg()` → `renderPeople()`; computed rows are stored in `threadCache` (a second `SecurityCache`, 10 entries, 5 min TTL, key `threadCacheKey(ids)` = FNV-1a of the sorted ID list; rows only, never raw headers; per-message results are not written to `securityCache`).
+8. A `failed`, `unverified-sender` or `flagged` row (`peopleRowsWarning()`) sets `bannerState.peopleWarning` and calls `noteReviewWarning()`; `reviewVerdicts()` passes `peopleWarning` to `reviewPromptSkipReason` / `reviewPromptWarningEffect`, like `delayed`.
+
+Tested by `tests/address-list.js`, `tests/print-view-participants.js`, `tests/fetch-thread-participants.js`, `tests/thread-message-ids.js`, `tests/expanded-message-checks.js`, `tests/thread-participants.js`, `tests/thread-cache.js`, `tests/check-domain-mx.js`, `tests/lookalike.js`, `tests/display-name-mismatch.js`, `tests/people-chip-flow.js`, `tests/review-prompt.js`, `tests/review-prompt-flow.js`.
+
 #### 2. AI Summary Line (`.gsi-ai-line`)
 
 Always visible below the main strip (not inside the expandable details). Uses Chrome's built-in Prompt API (Gemini Nano, Chrome 138+).
@@ -143,17 +226,19 @@ Always visible below the main strip (not inside the expandable details). Uses Ch
 | Loading | Grey sparkle + "Analyzing..." italic |
 | Result | Colored sparkle + verdict pill (`.gsi-ai-verdict`) + one-line reason text |
 | Error | Grey sparkle + "Analysis unavailable" + retry button (`.gsi-ai-refresh-btn`) |
-| Unavailable | Line removed entirely |
+| Unavailable | Line removed entirely (the INTRO line can still take the slot) |
+| Intro | `.gsi-intro-tag` `INTRO` + "Replies come from N other orgs (…). All senders verified." (only while AI is `Ok` or unavailable) |
 
 **Data flow:** On banner insert → check AI availability → show loading → extract email data → send to background → Gemini Nano scores → update AI line with verdict + first reason. Full reasons list shown in details panel.
 
 **Criteria evaluated:**
-1. Sender display name vs email address mismatch (brand impersonation)
+1. Sender display name vs email address mismatch (brand impersonation). A different organization in the thread is not a mismatch when its domain is in `thread.verifiedSenders` (intro and vendor threads)
 2. Urgency/threat language in subject and body
 3. Link domain discrepancies (excluding link shorteners and subdomains)
 4. BCC recipient status (escalates when combined with other signals)
 5. Empty body detection (suspicious from unknown senders)
 6. Reply-To domain mismatch (replies routed to different domain than sender)
+7. Flagged thread participants (`thread.flagged`: lookalike, no MX, display-name mismatch): medium signal, escalates with urgency or links. Tested by `tests/ai-prompt-mismatch.js`
 
 #### 2b. Review Prompt (`.gsi-review-prompt`)
 
@@ -164,6 +249,7 @@ Conditionally visible below the AI line, above the details panel. One calm ask p
 **Show conditions (all must be true):**
 - Final auth verdict for this email is `trusted` (not `caution` / `dangerous`, and not while the pill still says Checking)
 - No DELAYED (timestamp anomaly) warning on this email (`bannerState.delayed`). A DELAYED email counts as a warning: it removes a visible row and sets `gsi_warned_at`
+- No people-row warning (`bannerState.peopleWarning`: a `failed`, `unverified-sender` or `flagged` thread participant row). Handled the same way as DELAYED
 - On-device AI is finished (`aiDone`): a result of `Ok`, a failed run, or AI unavailable/disabled. Not while analysis or a model download is still in progress. `Caution` or `Reject` blocks the row
 - No `gsi_review_clicked_at` (already rated — never again)
 - `gsi_review_dismiss_count` < 2 (a pre-counter `gsi_review_snoozed_at` counts as 1)

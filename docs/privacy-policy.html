@@ -29,7 +29,7 @@
   </header>
   <main>
     <h1>Privacy Policy</h1>
-    <p class="subtitle">Effective date: October 28, 2026</p>
+    <p class="subtitle">Effective date: December 29, 2026</p>
 
     <p>Gmail Sender Info ("the Extension") is a Chrome browser extension that displays sender domain information, brand logos, and email authentication results in Gmail. This policy describes what data the Extension accesses, how it is used, and your rights.</p>
 
@@ -39,6 +39,8 @@
       <li><strong>Sender email addresses and display names</strong> — read from the Gmail page to look up domain and logo information.</li>
       <li><strong>Email headers</strong> — fetched from Gmail's own servers using your existing session to check SPF, DKIM, and DMARC authentication results. The Extension also reads the To, Cc, Bcc, Reply-To, and Delivered-To headers from the same response, to detect when you were BCC'd and when replies would go to a different domain than the sender.</li>
       <li><strong>Sender domain names</strong> — derived from email addresses to perform BIMI DNS lookups and favicon resolution.</li>
+      <li><strong>Thread participants</strong> — the names and email addresses of the senders and To/Cc recipients of the thread you have open, read from Gmail's print view of that thread using your existing session (only the header rows of each message, never the message bodies), and the raw headers of up to the 20 latest messages in that thread that are open on your screen, to check each sender's SPF, DKIM, and DMARC results.</li>
+      <li><strong>Recipient domain names</strong> — the root domain (for example, <code>example.com</code>) of people who are only on the To or Cc line, derived from their addresses to check whether the domain accepts mail (an MX lookup). Your own domain is never looked up.</li>
       <li><strong>Email content for the optional AI check</strong> — the subject, up to the first 2,000 characters of the body text of the email you have open, and up to 20 links from the body (link address and the first 100 characters of link text). See Section 2 for details.</li>
     </ul>
     <p>The Extension does <strong>not</strong> read attachments or your contacts, and it does not read emails you have not opened. It does not read the body of an email except for the AI check described in Section 2.</p>
@@ -75,6 +77,11 @@
           <td>Look up BIMI TXT records to find verified brand logos</td>
         </tr>
         <tr>
+          <td>Google DNS-over-HTTPS (<code>dns.google</code>)</td>
+          <td>Recipient root domain name (as an MX lookup, with an A lookup if there is no MX record) for people who are only on To/Cc in the thread you have open</td>
+          <td>Check whether a recipient's domain accepts mail. Full email addresses are never sent; only the root domain is</td>
+        </tr>
+        <tr>
           <td>Google Favicon Service (<code>www.google.com/s2/favicons</code>)</td>
           <td>Sender domain name</td>
           <td>Retrieve website favicons for sender domains</td>
@@ -89,6 +96,11 @@
           <td>Message ID</td>
           <td>Fetch raw email headers for authentication checks using your existing session</td>
         </tr>
+        <tr>
+          <td>Gmail print view (<code>mail.google.com</code>)</td>
+          <td>Thread ID</td>
+          <td>List who sent each message in the open thread and who was on To/Cc, using your existing session</td>
+        </tr>
       </tbody>
     </table>
     <p>Sender domains can also lead your browser to load images directly from the sender's side. These requests are made by your browser when the image is displayed, the same way any image on a web page is loaded:</p>
@@ -101,6 +113,7 @@
 
     <h2>4. Data Storage</h2>
     <p>Lookup results (domain names, logo URLs, favicon URLs, and the country name derived from the domain's ending) are cached locally in your browser using Chrome's <code>storage.local</code> API. Each cache entry is stored under the sender's domain (for example, <code>example.com</code>), not the full email address, so no email address is kept in the cache. Cache entries expire after <strong>24 hours</strong> and are cleared when the Extension is installed or updated.</p>
+    <p>Mail-acceptance results for recipient domains are cached the same way, under the root domain only (for example, <code>gsi_mx:example.com</code>), for <strong>24 hours</strong>. Thread participant results are kept only in memory for up to 5 minutes and are never written to <code>storage.local</code>.</p>
     <p>The Extension also stores a few small values that are kept across updates so it can decide when to show an occasional request for a Chrome Web Store review: the time of first use, a count of emails viewed, and whether you dismissed or clicked the request.</p>
     <p>No data is stored outside your browser.</p>
 
@@ -126,7 +139,7 @@
         </tr>
         <tr>
           <td><code>https://dns.google/*</code></td>
-          <td>BIMI DNS-over-HTTPS lookups for verified brand logos</td>
+          <td>BIMI DNS-over-HTTPS lookups for verified brand logos, and MX lookups for recipient root domains</td>
         </tr>
         <tr>
           <td><code>https://*.gstatic.com/*</code></td>
@@ -137,7 +150,7 @@
     <p>The Extension does not request access to browsing history, cookies, bookmarks, or any broad host permissions.</p>
 
     <h2>7. Data Sharing</h2>
-    <p>The Extension does not sell, trade, or transfer any user data to third parties. The only data that leaves your browser is what is described in Section 3: sender domain names sent to Google services, and image requests that your browser makes to sender-hosted logo and favicon addresses. Email body text and the other AI check inputs stay on your device.</p>
+    <p>The Extension does not sell, trade, or transfer any user data to third parties. The only data that leaves your browser is what is described in Section 3: sender domain names and recipient root domain names sent to Google services (email addresses are never sent), and image requests that your browser makes to sender-hosted logo and favicon addresses. Email body text and the other AI check inputs stay on your device.</p>
 
     <h2>8. Security</h2>
     <ul>
