@@ -549,5 +549,31 @@ console.log('22. selectVisibleSlots is a module-level helper with the pass invar
   }
 }
 
+console.log('23. buildAiUserPrompt ignores negative omitted counts');
+{
+  const links = [];
+  for (let i = 0; i < 25; i++) links.push({ href: `https://v${i}.example/`, text: `v${i}` });
+  for (let i = 0; i < 7; i++) links.push({ href: `https://h${i}.example`, text: '(hidden link)', concealed: true });
+  const p = buildAiUserPrompt({
+    displayName: 'Sender', senderEmail: 'a@sender.example', subject: 'Hi', bodyText: 'Body text here',
+    links, visibleLinksOmitted: -5, hiddenLinksOmitted: -2,
+  }) || '';
+  const linkLines = p.split('\n').filter(l => /^  - /.test(l));
+  assert('self-counted "+5 more visible links" is kept', linkLines.includes('  - (+5 more visible links)'), linkLines.slice(-3));
+  assert('self-counted "+2 more hidden links" is kept', linkLines.includes('  - (+2 more hidden links)'), linkLines.slice(-3));
+  assert('negative counts are not subtracted or printed', !/\(\+-|\+0 more|\+3 more/.test(p), linkLines.slice(-3));
+}
+
+console.log('24. buildAiUserPrompt shows both hidden-text and user@ notes on one link');
+{
+  const p = buildAiUserPrompt({
+    displayName: 'Sender', senderEmail: 'a@sender.example', subject: 'Hi', bodyText: 'Body text here',
+    links: [{ href: 'https://evil.example/login', text: 'Sign in', hiddenText: true, userinfo: true }],
+  }) || '';
+  const line = p.split('\n').find(l => l.includes('https://evil.example/login')) || '';
+  assert('line has "(contains hidden text)"', line.includes('(contains hidden text)'), line);
+  assert('line has the user@ prefix note', /user@ prefix before the host, removed/.test(line), line);
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
