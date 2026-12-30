@@ -1361,13 +1361,15 @@
       : null;
     const listForwarded = !!(auth && auth.dmarc === 'pass');
 
-    // Reply-To mismatch is suppressed for mailing-list forwarding (origSender)
+    // Reply-To mismatch is suppressed for mailing-list forwarding (origSender),
+    // but only when listForwarded: a forged X-Original-Sender on the Reply-To
+    // domain must not hide the mismatch.
     return {
       origSender,
       isMailingList,
       listForwarded,
       recipientStatus: detectBccStatus(recipientHeaders),
-      replyToMismatch: detectReplyToMismatch(recipientHeaders?.replyTo, envelopeEmail, origSender),
+      replyToMismatch: detectReplyToMismatch(recipientHeaders?.replyTo, envelopeEmail, listForwarded ? origSender : null),
     };
   }
 
@@ -4166,7 +4168,8 @@
         replyToHeader = result.authData.replyTo || null;
         debugOrigSender = result.authData.originalSender || null;
       }
-      const replyToMismatch = detectReplyToMismatch(replyToHeader, envelopeEmail, debugOrigSender);
+      // Same rule as the pill: X-Original-Sender counts only when list-forwarded.
+      const replyToMismatch = computeRecipientChecks(result, envelopeEmail).replyToMismatch;
       debugLines.push('--- Reply-To ---');
       debugLines.push(`From: ${envelopeEmail || '(none)'}`);
       debugLines.push(`Reply-To: ${replyToHeader || '(not set)'}`);
