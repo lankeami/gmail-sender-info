@@ -54,8 +54,8 @@ function assert(name, cond, detail) {
   else { console.log(`  FAIL: ${name}${detail !== undefined ? ' — ' + JSON.stringify(detail) : ''}`); failed++; }
 }
 
-// jsdom has no CSS.escape; a minimal stand-in is enough for email addresses.
-const CSSStub = { escape: (s) => String(s).replace(/["\\]/g, '\\$&') };
+// No CSS stub: the extracted functions never build selectors from addresses,
+// so any CSS.escape call here would throw (CSS is undefined in Node).
 
 const fnSource = [(src.match(/const MESSAGE_CONTAINER_SEL = '[^']+';/) || [''])[0]].concat(['normEmail', 'senderAddr', 'isSentByMeHeaders', 'messageIdHex', 'confirmedSentByMe', 'getAccountEmail', 'findSenderEl', 'getBannerSenderEl', 'resolveSenderEl', 'getEmailFromView', 'getMessageId', 'extractEmailData', 'bannerKey']
   .map(n => extractFunction(src, n))).join('\n');
@@ -69,9 +69,9 @@ function load(html, hash = '', title = '') {
     configurable: true, get() { return this.textContent; },
   });
   const expandedMessageChecks = { results: new Map() };
-  const factory = new Function('document', 'window', 'CSS', 'expandedMessageChecks',
+  const factory = new Function('document', 'window', 'expandedMessageChecks',
     `${fnSource}\nreturn { getMessageId, getEmailFromView, extractEmailData, bannerKey };`);
-  const fns = factory(window.document, window, CSSStub, expandedMessageChecks);
+  const fns = factory(window.document, window, expandedMessageChecks);
   const getMessageId = (...a) => fns.getMessageId(...a);
   getMessageId.getEmailFromView = fns.getEmailFromView;
   getMessageId.extractEmailData = fns.extractEmailData;
@@ -258,7 +258,7 @@ console.log('getEmailFromView — your own reply is the latest expanded message'
   const body = window.document.querySelector('.a3s');
   Object.defineProperty(body, 'innerText', { get() { return ''; } }); // rendered text empty, hidden text present
   const expandedMessageChecks = { results: new Map() };
-  const f = new Function('document', 'window', 'CSS', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(window.document, window, CSSStub, expandedMessageChecks);
+  const f = new Function('document', 'window', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(window.document, window, expandedMessageChecks);
   const d = f(EXT);
   assert('empty rendered text stays empty (no textContent fallback for hidden text)', d && d.bodyText === '', d && d.bodyText);
 }
@@ -314,7 +314,7 @@ console.log('extractEmailData — hidden links and hidden bodies never reach the
   Object.defineProperty(window.HTMLElement.prototype, 'innerText', { configurable: true, get() { return this.textContent; } });
   let seenOpts = null;
   window.document.getElementById('hid').checkVisibility = (opts) => { seenOpts = opts; return false; };
-  const f = new Function('document', 'window', 'CSS', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(window.document, window, CSSStub, { results: new Map() });
+  const f = new Function('document', 'window', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(window.document, window, { results: new Map() });
   const d = f(EXT);
   const hrefs = (d && d.links || []).map(l => l.href);
   assert('rendered link is kept', hrefs.includes('https://shown.example/'), hrefs);
@@ -331,7 +331,7 @@ console.log('extractEmailData — hidden links and hidden bodies never reach the
   const strictFalse = (opts) => !(opts && (opts.opacityProperty || opts.visibilityProperty));
   window.document.getElementById('faint').checkVisibility = strictFalse;   // opacity:0
   window.document.getElementById('parent').checkVisibility = strictFalse;  // visibility:hidden, child visible
-  const f = new Function('document', 'window', 'CSS', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(window.document, window, CSSStub, { results: new Map() });
+  const f = new Function('document', 'window', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(window.document, window, { results: new Map() });
   const d = f(EXT);
   const byHref = Object.fromEntries((d && d.links || []).map(l => [l.href, l.text]));
   assert('opacity:0 anchor is sent as its origin only (no path, query or wording)', 'https://faint.example' in byHref && !('https://faint.example/' in byHref), d && d.links);
@@ -350,7 +350,7 @@ console.log('extractEmailData — hidden links and hidden bodies never reach the
   Object.defineProperty(window.HTMLElement.prototype, 'innerText', { configurable: true, get() { return this.textContent; } });
   for (const a of window.document.querySelectorAll('a.faint')) a.checkVisibility = (o) => !(o && (o.opacityProperty || o.visibilityProperty));
   window.document.getElementById('contents').checkVisibility = () => false; // display:contents: no own box
-  const f = new Function('document', 'window', 'CSS', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(window.document, window, CSSStub, { results: new Map() });
+  const f = new Function('document', 'window', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(window.document, window, { results: new Map() });
   const d = f(EXT);
   const hrefs = d.links.map(l => l.href);
   assert('the visible link is included despite 25 concealed anchors before it', hrefs.includes('https://visible.example/page'), hrefs);
