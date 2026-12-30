@@ -74,16 +74,28 @@ function boot(store, { title = ACCOUNT_TITLE, source = contentSource } = {}) {
   const window = dom.window;
   window.document.title = title;
   const skips = [];
+  // Errors the participants pipeline logs ('[GSI people] ...'). openThread
+  // fails any flow that logs one unless it expects it, so negative checks
+  // (no INTRO, chip hidden, prompt not shown) cannot pass because the
+  // pipeline threw partway through.
+  const pipelineErrors = [];
   window.console.debug = (...args) => {
     const line = args.map(String).join(' ');
     if (line.indexOf('[GSI review]') === 0) skips.push(line);
+    if (line.indexOf('[GSI people]') === 0) pipelineErrors.push(line);
   };
 
   // authById: per-message authData (thread cases); participants: print-view
   // reply for gsi-fetch-thread-participants; noMail: root domains whose
   // checkDomain MX lookup answers acceptsMail false.
   // domainChecks: every root domain sent to the background checkDomain (MX) lookup.
-  const scripted = { auth: null, ai: 'Ok', authById: null, participants: null, noMail: [], domainChecks: [], analyzed: [] };
+  // aiUnavailable: gsi-check-ai answers available:false, hasApi:false (the
+  // AI line is hidden). holdDomainChecks: checkDomain replies queue in
+  // heldDomainChecks until the test calls them.
+  const scripted = {
+    auth: null, ai: 'Ok', authById: null, participants: null, noMail: [], domainChecks: [], analyzed: [],
+    aiUnavailable: false, holdDomainChecks: false, heldDomainChecks: [],
+  };
   function reply(data) {
     // jsdom's postMessage does not set event.source, and the content script
     // ignores messages whose source is not this window.
@@ -116,13 +128,15 @@ function boot(store, { title = ACCOUNT_TITLE, source = contentSource } = {}) {
           participants: scripted.participants || [],
         });
     } else if (data.type === 'gsi-check-ai') {
-      reply({
-        type: 'gsi-ai-available-result',
-        requestId: data.requestId,
-        available: true,
-        hasApi: true,
-        status: 'available',
-      });
+      reply(scripted.aiUnavailable
+        ? { type: 'gsi-ai-available-result', requestId: data.requestId, available: false, hasApi: false, status: 'unavailable' }
+        : {
+          type: 'gsi-ai-available-result',
+          requestId: data.requestId,
+          available: true,
+          hasApi: true,
+          status: 'available',
+        });
     } else if (data.type === 'gsi-analyze-email') {
       scripted.analyzed.push(data.data);
       reply({
@@ -160,6 +174,10 @@ function boot(store, { title = ACCOUNT_TITLE, source = contentSource } = {}) {
             : mode === 'null' ? { acceptsMail: null }
             : mode === 'string' ? { acceptsMail: 'false' }
             : { acceptsMail };
+          if (scripted.holdDomainChecks) {
+            scripted.heldDomainChecks.push(() => { if (cb) cb(answer); });
+            return;
+          }
           setTimeout(() => { if (cb) cb(answer); }, 0);
           return;
         }
@@ -210,7 +228,7 @@ function boot(store, { title = ACCOUNT_TITLE, source = contentSource } = {}) {
   };
   vm.runInContext(cacheSource, context);
   vm.runInContext(source, context);
-  return { window, skips, scripted };
+  return { window, skips, scripted, pipelineErrors };
 }
 
 function waitFor(fn, ms) {
@@ -282,9 +300,13 @@ function printViewDate(d) {
  * messages: [{ id, email, name, date: Date, ar: 'Authentication-Results: ...' }]
  * pvDate: formats a message Date as the print view shows it (default printViewDate).
  */
-async function openThread(session, { messages, to, cc, ai, noMail, participantsError = null, participantsNoReply = false, noPermId = false, expectRows = true, pvDate = printViewDate }) {
-  const { window, skips, scripted } = session;
+async function openThread(session, {
+  messages, to, cc, ai, noMail, participantsError = null, participantsNoReply = false, noPermId = false,
+  expectRows = true, pvDate = printViewDate, collapsed = [], expectPipelineError = false, settleMs = 4000,
+}) {
+  const { window, skips, scripted, pipelineErrors } = session;
   const before = skips.length;
+  const errorsBefore = pipelineErrors.length;
   scripted.ai = ai;
   scripted.participantsError = participantsError;
   scripted.participantsNoReply = participantsNoReply;
@@ -315,7 +337,9 @@ async function openThread(session, { messages, to, cc, ai, noMail, participantsE
   sender.className = 'gD';
   sender.setAttribute('email', messages[0].email);
   doc.body.append(subject, sender);
+  // collapsed: message ids left out of the DOM (not expanded, so not fetched).
   for (const m of messages) {
+    if (collapsed.indexOf(m.id) !== -1) continue;
     const el = doc.createElement('div');
     el.setAttribute('data-legacy-message-id', m.id);
     doc.body.appendChild(el);
@@ -334,9 +358,11 @@ async function openThread(session, { messages, to, cc, ai, noMail, participantsE
     if (!chip || chip.classList.contains('gsi-people-chip-loading')) return false;
     if (!banner.querySelector('.gsi-people-row')) return false;
     return banner;
-  }, 4000);
+  }, settleMs);
   // Let any warning raised by the people rows reach the review prompt.
   await new Promise((resolve) => setTimeout(resolve, 300));
+  const newErrors = pipelineErrors.slice(errorsBefore);
+  if (!expectPipelineError) check('openThread: participants pipeline logged no error', newErrors.length === 0);
   const banner = settled || doc.getElementById('gsi-banner');
   const rowEls = banner ? Array.from(banner.querySelectorAll('.gsi-people-row')) : [];
   const rowStates = rowEls.map((r) => r.getAttribute('data-state'));
@@ -352,6 +378,7 @@ async function openThread(session, { messages, to, cc, ai, noMail, participantsE
     rowByDomain,
     skips: skips.slice(before),
     banner,
+    pipelineErrors: newErrors,
   };
 }
 
@@ -610,6 +637,53 @@ async function openThread(session, { messages, to, cc, ai, noMail, participantsE
     check('AI Caution keeps the slot: no INTRO tag', !!r.banner && !r.banner.querySelector('.gsi-intro-tag'));
     const verdict = r.banner && r.banner.querySelector('.gsi-ai-line .gsi-ai-verdict');
     check('AI Caution verdict stays in the AI line', !!verdict);
+  }
+
+  console.log('thread participants: INTRO with AI unavailable (hidden AI line) follows people updates');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const replyMsg = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    const catMsg = { id: 'c3c3c3', email: 'cat@gamma.test', name: 'Cat Gamma', date: new Date(2026, 11, 28, 13, 15), ar: PASS_AR };
+    const to = [{ name: 'Me', email: 'me@mine.test' }];
+    const introOf = (banner) => banner && banner.querySelector('.gsi-ai-line .gsi-intro-tag');
+
+    const clean = boot(eligibleStore());
+    clean.scripted.aiUnavailable = true;
+    const r = await openThread(clean, { messages: [opener, replyMsg], to, ai: 'Ok' });
+    check('AI unavailable: clean two-org thread settles', r.settled);
+    const tag = introOf(r.banner);
+    check('AI unavailable: INTRO tag renders in the (previously hidden) AI line', !!tag && tag.textContent === 'INTRO');
+    check('AI unavailable: INTRO text names the other org',
+      !!tag && /Replies come from 1 other org \(beta\.test\)\. All senders verified\./.test(tag.parentNode.textContent));
+    check('AI unavailable: the AI line is shown for INTRO',
+      !!r.banner && r.banner.querySelector('.gsi-ai-line').style.display !== 'none');
+    check('AI unavailable: no AI request was sent', clean.scripted.analyzed.length === 0);
+
+    // gamma.test's only message is collapsed: its row is sender-unchecked, so
+    // the first pass has no INTRO. Expanding it re-runs the pass (onChecked)
+    // and the INTRO line must follow the new rows.
+    const later = boot(eligibleStore());
+    later.scripted.aiUnavailable = true;
+    const first = await openThread(later, {
+      messages: [opener, replyMsg, catMsg], to, ai: 'Ok', collapsed: ['c3c3c3'], settleMs: 1500,
+    });
+    check('AI unavailable: collapsed gamma message leaves its row sender-unchecked', first.rowByDomain['gamma.test'] === 'sender-unchecked', first.rowByDomain);
+    check('AI unavailable: no INTRO while a sender is unchecked', !!first.banner && !introOf(first.banner));
+    const expanded = later.window.document.createElement('div');
+    expanded.setAttribute('data-legacy-message-id', 'c3c3c3');
+    later.window.document.body.appendChild(expanded);
+    const updated = await waitFor(() => {
+      const t = introOf(first.banner);
+      return t && /2 other orgs/.test(t.parentNode.textContent) ? t : false;
+    }, 3000);
+    check('AI unavailable: expanding the message updates INTRO to the new rows',
+      !!updated && /Replies come from 2 other orgs \(beta\.test, gamma\.test\)\. All senders verified\./.test(updated.parentNode.textContent),
+      updated && updated.parentNode.textContent);
+    check('AI unavailable: gamma row is verified after the expand',
+      !!first.banner && Array.from(first.banner.querySelectorAll('.gsi-people-row'))
+        .some((row) => row.querySelector('.gsi-people-domain').textContent === 'gamma.test' && row.getAttribute('data-state') === 'verified'));
+    check('AI unavailable: still exactly one INTRO tag', !!first.banner && first.banner.querySelectorAll('.gsi-intro-tag').length === 1);
+    check('AI unavailable: expand pass logged no pipeline error', later.pipelineErrors.length === 0);
   }
 
   console.log('thread participants: print-view failure paths');

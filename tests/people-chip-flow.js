@@ -419,8 +419,8 @@ console.log('\n=== INTRO line ===');
   check('introLineAction: AI failed (null verdict, not unavailable) → wait',
     t.introLineAction({ introText: 'x', aiDone: true, aiVerdict: null, aiUnavailable: false }) === 'wait');
   check('introLineAction: AI Caution → wait', t.introLineAction({ introText: 'x', aiDone: true, aiVerdict: 'Caution' }) === 'wait');
-  check('the hidden-AI branch sets bannerState.aiUnavailable', /aiLine\.style\.display = 'none';\s*\n\s*bannerState\.aiUnavailable = true;/.test(src));
-  check('syncIntroLine no longer reads the AI line display', !/aiUnavailable = bannerState\.aiVerdict === null && aiLine\.style\.display/.test(src));
+  // The hidden-AI path itself is covered by the AI-unavailable flow in
+  // tests/review-prompt-flow.js (INTRO renders, then follows later rows).
 
   const makeAiLine = (resultText) => {
     const aiLine = t.document.createElement('div');
