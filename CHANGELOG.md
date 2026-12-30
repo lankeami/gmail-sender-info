@@ -2,6 +2,20 @@
 
 ## 2026-12-30
 
+- [dcd30be](https://github.com/lankeami/gmail-sender-info/commit/dcd30be6082ff27539b7176290baa0b379dcc0dc) Test: behavioral coverage for the bannerKey rebuild and keepChecks no-loop guarantee (#81)
+- [37406b8](https://github.com/lankeami/gmail-sender-info/commit/37406b8f58dee7ed97aaf1d51ee15ac0c1517f5b) Test: flow coverage for the extractEmailData-null branch (AI skipped, banner settles) (#81)
+- [3c2e443](https://github.com/lankeami/gmail-sender-info/commit/3c2e443b99e775307dbb5515b602a7aa78bbc7e4) Test: rendered people chip title equals its full text in ok and not-checked states (#81)
+- [21f24f8](https://github.com/lankeami/gmail-sender-info/commit/21f24f8cf059496eb19a4144f55897ad15a9c719) Keep the gsi-print-view policy and toPrintViewHTML out of Gmail's global scope (#81)
+- [0c6ee8a](https://github.com/lankeami/gmail-sender-info/commit/0c6ee8a3903f631a1f1ddd254824fcf7761d857b) Test: gsi-print-view policy and toPrintViewHTML are not page globals (red)
+- [479ec8f](https://github.com/lankeami/gmail-sender-info/commit/479ec8fceda5c89391b26f1254ecd7e9002daa9a) Share normEmail/senderAddr and MESSAGE_CONTAINER_SEL across sender and message-id resolution (#81)
+- [891b771](https://github.com/lankeami/gmail-sender-info/commit/891b771733cd889d11745bfd86d91e63e26d4479) Test: one email normalization helper and one message-container selector (red)
+- [c96b0d5](https://github.com/lankeami/gmail-sender-info/commit/c96b0d503f8be42f0885bc6dff80b99dcfd3ca3a) Reattach JSDoc blocks to messageIdHex, confirmedSentByMe, getBannerSenderEl and getEmailFromView (#81)
+- [f6d01bb](https://github.com/lankeami/gmail-sender-info/commit/f6d01bbb6d1aff90b7c58f588cf7c2c59f97e421) Profile photo uses resolveSenderEl: same message as the verdict, no photo when the envelope matches no sender (#81)
+- [2a42d65](https://github.com/lankeami/gmail-sender-info/commit/2a42d657b505f823a1e041e63b5a15f05af927f8) Test: profile photo never comes from another sender's message; full getBannerSenderEl deps in tests (red)
+- [9bad17f](https://github.com/lankeami/gmail-sender-info/commit/9bad17f302b14d221c87183508581742e16d2b01) Fetch data-message-id-only messages under their hex id so your own reply can be confirmed (#81)
+- [18222b4](https://github.com/lankeami/gmail-sender-info/commit/18222b48e7d02a9c45913919863b585b6f04cce3) Test: data-message-id-only messages reach the sent-by-you confirmation (red)
+- [4b69c7e](https://github.com/lankeami/gmail-sender-info/commit/4b69c7ef774a35b7db057f4adaa0d0d38379780d) Restore CHANGELOG history and prepend the #81 entries (#81)
+- [ab87903](https://github.com/lankeami/gmail-sender-info/commit/ab87903b6458c4d67fe4167a3d05390e2b3f7ed9) Test: CHANGELOG keeps its heading and pre-#81 history (red)
 - [4e8fb87](https://github.com/lankeami/gmail-sender-info/commit/4e8fb87351f2e45f59b6eae5063f18f6da1781ee) Link list: visible links first, concealed ones capped at 5 and sent as origin only; descendant-aware visibility (#81)
 - [c726b7d](https://github.com/lankeami/gmail-sender-info/commit/c726b7d55ce3d17e59005cbd87fabefeab3f8cd2) Keep boxed but concealed links as '(hidden link)' instead of dropping them; drop only box-less links (#81)
 - [eb4052e](https://github.com/lankeami/gmail-sender-info/commit/eb4052eaa46295e8258e60a707a3b466ad3dc6f4) Trust the banner element only inside an expanded message; scan data-message-id too; stricter visibility check (#81)
