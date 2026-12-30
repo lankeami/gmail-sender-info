@@ -179,8 +179,9 @@ function parsePrintViewSender(cell) {
  * This is Gmail's rendering of the headers, not authentication.
  * Only English `To:`/`Cc:` labels are recognized. When the thread has
  * recipient header rows but no message has a recognized label (a localized
- * Gmail UI, e.g. German "An:"), every record is marked `ambiguous` so the
- * banner shows "Unreadable recipients" instead of a falsely clean list.
+ * Gmail UI, e.g. German "An:"), every record is marked `recipientsUnchecked`,
+ * so the banner shows a neutral "Recipients not checked" row (not a warning)
+ * instead of a falsely clean list.
  * @param {string} html
  * @returns {Array<{from: {name: string, email: string}, date: string,
  *   to: Array<{name: string, email: string}>, cc: Array<{name: string, email: string}>}>}
