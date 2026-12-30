@@ -161,6 +161,12 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
     assert('group: Envelope Sender says Authentication applies to it', !!envLine && /Authentication/.test(envLine), envLine);
     const senderLine = groupLines.find(l => /^Sender Email:/.test(l));
     assert('group: the scored original sender is labelled an unverified claim', !!senderLine && senderLine.includes('alice@orig.example') && /unverified/i.test(senderLine), senderLine);
+    assert('group: the claim equal to the scored sender is not printed twice', !groupLines.some(l => /^Claimed original sender/.test(l)), groupLines);
+
+    const legacy = buildAiUserPrompt({ ...base, senderEmail: 'a@plain.example' });
+    const legacyLines = legacy.split('\n');
+    assert('no envelopeEmail (older payload): a plain Sender Email line', legacyLines.includes('Sender Email: a@plain.example'), legacyLines);
+    assert('no envelopeEmail: no Envelope Sender line', !legacyLines.some(l => /^Envelope Sender:/.test(l)), legacyLines);
 
     const plain = buildAiUserPrompt({ ...base, senderEmail: 'a@plain.example', envelopeEmail: 'a@plain.example' });
     assert('plain: no Envelope or unverified lines', !/Envelope Sender|unverified/i.test(plain.split(/<<END-[0-9a-f]+>>/)[1] || ''), plain);

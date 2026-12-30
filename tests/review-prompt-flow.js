@@ -1184,6 +1184,8 @@ async function openThread(session, {
     check('mailing list: every extraction gets the envelope and the X-Original-Sender',
       calls.length > 0 && calls.every(([env, linkSender]) => env === 'list@googlegroups.com' && linkSender === 'orig@x0.example'));
     check('mailing list: emailData.senderEmail is the X-Original-Sender', !!sent && sent.senderEmail === 'orig@x0.example');
+    check('mailing list: envelopeEmail is the group address', !!sent && sent.envelopeEmail === 'list@googlegroups.com');
+    check('mailing list: claimedOriginalSender is the X-Original-Sender', !!sent && sent.claimedOriginalSender === 'orig@x0.example');
   }
 
   console.log('forged X-Original-Sender with no list evidence: the envelope is scored (#85)');
