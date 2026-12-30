@@ -934,6 +934,76 @@ async function openThread(session, {
     check('no reply: review prompt is unaffected', r.prompt === true);
   }
 
+  console.log('AI thread-context wait: cap fires while the people pass hangs');
+  {
+    // Review round 1: peopleSettled never resolves within the wait (print-view
+    // timeout left at 10s, page never answers). The AI request must still go
+    // out once PEOPLE_CONTEXT_WAIT_MS passes, with no thread field.
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const replyMsg = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    const WAIT_RE = /const PEOPLE_CONTEXT_WAIT_MS = [^;]+;/;
+    check('content.js names the AI wait cap PEOPLE_CONTEXT_WAIT_MS', WAIT_RE.test(contentSource));
+    const shortWait = contentSource.replace(WAIT_RE, 'const PEOPLE_CONTEXT_WAIT_MS = 150;');
+    const session = boot(eligibleStore(), { source: shortWait });
+    const started = Date.now();
+    await openThread(session, {
+      messages: [opener, replyMsg], to: [{ name: 'Me', email: 'me@mine.test' }], ai: 'Ok',
+      participantsNoReply: true, expectRows: false,
+    });
+    const sent = await waitFor(() => session.scripted.analyzed.length > 0, 3000);
+    check('wait cap: AI request is sent while the people pass is still pending', !!sent && Date.now() - started < 9000);
+    check('wait cap: AI request carries no thread context', !!sent && !session.scripted.analyzed[0].thread);
+  }
+
+  console.log('AI thread-context wait: banner removed during the wait sends nothing');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const WAIT_RE = /const PEOPLE_CONTEXT_WAIT_MS = [^;]+;/;
+    const midWait = contentSource.replace(WAIT_RE, 'const PEOPLE_CONTEXT_WAIT_MS = 800;');
+    const session = boot(eligibleStore(), { source: midWait });
+    const { window, scripted } = session;
+    scripted.ai = 'Ok';
+    scripted.participantsNoReply = true;
+    scripted.authById = {
+      [opener.id]: {
+        rawHeaderBlock: 'From: ' + opener.name + ' <' + opener.email + '>\nDate: ' + opener.date.toUTCString() + '\n' + opener.ar,
+        fromHeader: opener.name + ' <' + opener.email + '>',
+        deliveredTo: '',
+      },
+    };
+    scripted.auth = scripted.authById[opener.id];
+    const doc = window.document;
+    doc.body.textContent = '';
+    const subject = doc.createElement('h2');
+    subject.className = 'hP';
+    subject.setAttribute('data-thread-perm-id', 'thread-f:' + opener.id);
+    subject.textContent = 'Thread subject';
+    const sender = doc.createElement('span');
+    sender.className = 'gD';
+    sender.setAttribute('email', opener.email);
+    const msg = doc.createElement('div');
+    msg.setAttribute('data-legacy-message-id', opener.id);
+    // A non-empty body, so the empty-body retry (its own isConnected guard)
+    // is skipped and only the thread-context wait can stop the request.
+    const body = doc.createElement('div');
+    body.className = 'ii';
+    const bodyText = doc.createElement('div');
+    bodyText.className = 'a3s';
+    bodyText.textContent = 'Hello, here is the agenda for tomorrow.';
+    // jsdom has no innerText; extractEmailData reads it.
+    Object.defineProperty(bodyText, 'innerText', { get() { return this.textContent; } });
+    body.appendChild(bodyText);
+    doc.body.append(subject, sender, msg, body);
+    const analyzing = await waitFor(() => {
+      const t = doc.querySelector('#gsi-banner .gsi-ai-line-text');
+      return t && /Analyz/.test(t.textContent) ? t : false;
+    }, 3000);
+    check('disconnect: AI line is waiting (Analyzing) before navigation', !!analyzing);
+    doc.body.textContent = ''; // user navigates away: banner leaves the DOM
+    await new Promise((resolve) => setTimeout(resolve, 1300));
+    check('disconnect: no gsi-analyze-email is posted after the banner is gone', scripted.analyzed.length === 0);
+  }
+
   console.log('thread participants: Gmail display timezone differs from the browser timezone');
   {
     // Print view shows Gmail-account local time, raw Date is the sender's
