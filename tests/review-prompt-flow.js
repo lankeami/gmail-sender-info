@@ -103,11 +103,13 @@ function boot(store, { title = ACCOUNT_TITLE } = {}) {
         authData: (scripted.authById && scripted.authById[data.messageId]) || scripted.auth,
       });
     } else if (data.type === 'gsi-fetch-thread-participants') {
-      reply({
-        type: 'gsi-thread-participants-result',
-        requestId: data.requestId,
-        participants: scripted.participants || [],
-      });
+      reply(scripted.participantsError
+        ? { type: 'gsi-thread-participants-result', requestId: data.requestId, participants: null, error: scripted.participantsError }
+        : {
+          type: 'gsi-thread-participants-result',
+          requestId: data.requestId,
+          participants: scripted.participants || [],
+        });
     } else if (data.type === 'gsi-check-ai') {
       reply({
         type: 'gsi-ai-available-result',
@@ -256,10 +258,11 @@ function printViewDate(d) {
  * people chip to settle, then reports the final prompt state.
  * messages: [{ id, email, name, date: Date, ar: 'Authentication-Results: ...' }]
  */
-async function openThread(session, { messages, to, cc, ai, noMail }) {
+async function openThread(session, { messages, to, cc, ai, noMail, participantsError = null, noPermId = false, expectRows = true }) {
   const { window, skips, scripted } = session;
   const before = skips.length;
   scripted.ai = ai;
+  scripted.participantsError = participantsError;
   scripted.noMail = noMail || [];
   scripted.authById = {};
   for (const m of messages) {
@@ -281,7 +284,7 @@ async function openThread(session, { messages, to, cc, ai, noMail }) {
   doc.body.textContent = '';
   const subject = doc.createElement('h2');
   subject.className = 'hP';
-  subject.setAttribute('data-thread-perm-id', 'thread-f:' + messages[0].id);
+  if (!noPermId) subject.setAttribute('data-thread-perm-id', 'thread-f:' + messages[0].id);
   subject.textContent = 'Thread subject';
   const sender = doc.createElement('span');
   sender.className = 'gD';
@@ -301,6 +304,7 @@ async function openThread(session, { messages, to, cc, ai, noMail }) {
     const aiLine = banner.querySelector('.gsi-ai-line-text');
     const aiText = aiLine ? aiLine.textContent : '';
     if (!aiText || /Analyz|Retrying/.test(aiText)) return false;
+    if (!expectRows) return banner;
     const chip = banner.querySelector('.gsi-people-chip');
     if (!chip || chip.classList.contains('gsi-people-chip-loading')) return false;
     if (!banner.querySelector('.gsi-people-row')) return false;
@@ -519,6 +523,13 @@ async function openThread(session, { messages, to, cc, ai, noMail }) {
     check('clean thread has no failed / unverified-sender / flagged row',
       clean.rowStates.length > 0
       && !clean.rowStates.some((s) => s === 'failed' || s === 'unverified-sender' || s === 'flagged'));
+    check('clean thread: the reply org is verified (print-view / raw Date join works)', clean.rowByDomain['beta.test'] === 'verified');
+    const cleanChip = clean.banner && clean.banner.querySelector('.gsi-people-chip');
+    check('clean thread: chip reads "all checks pass"', !!cleanChip && cleanChip.textContent.indexOf('all checks pass') !== -1);
+    const introTag = clean.banner && clean.banner.querySelector('.gsi-ai-line .gsi-intro-tag');
+    check('clean thread: INTRO tag takes the AI line (two verified orgs, AI Ok)', !!introTag && introTag.textContent === 'INTRO');
+    check('clean thread: INTRO text names the other org',
+      !!introTag && /Replies come from 1 other org \(beta\.test\)\. All senders verified\./.test(introTag.parentNode.textContent));
     check('clean thread still shows the review prompt', clean.prompt === true);
     check('clean thread does not set gsi_warned_at', cleanStore.gsi_warned_at == null);
 
@@ -544,6 +555,52 @@ async function openThread(session, { messages, to, cc, ai, noMail }) {
         result.skips.some((line) => line.indexOf('warning') !== -1));
       check(c.label + ' row sets gsi_warned_at', store.gsi_warned_at != null);
     }
+  }
+
+  console.log('thread participants: INTRO stays hidden when AI says Caution');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const replyMsg = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    const r = await openThread(boot(eligibleStore()), {
+      messages: [opener, replyMsg], to: [{ name: 'Me', email: 'me@mine.test' }], ai: 'Caution',
+    });
+    check('AI Caution thread settles with people rows', r.settled);
+    check('AI Caution keeps the slot: no INTRO tag', !!r.banner && !r.banner.querySelector('.gsi-intro-tag'));
+    const verdict = r.banner && r.banner.querySelector('.gsi-ai-line .gsi-ai-verdict');
+    check('AI Caution verdict stays in the AI line', !!verdict);
+  }
+
+  console.log('thread participants: print-view failure paths');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const replyMsg = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    const to = [{ name: 'Me', email: 'me@mine.test' }];
+    const chipOf = (r) => r.banner && r.banner.querySelector('.gsi-people-chip');
+
+    const errored = await openThread(boot(eligibleStore()), {
+      messages: [opener, replyMsg], to, ai: 'Ok', participantsError: 'HTTP 500', expectRows: false,
+    });
+    await waitFor(() => chipOf(errored) && chipOf(errored).style.display === 'none', 2000);
+    check('print-view error: chip is hidden', !!chipOf(errored) && chipOf(errored).style.display === 'none');
+    check('print-view error: no people rows', errored.rowStates.length === 0);
+    check('print-view error: review prompt is unaffected', errored.prompt === true);
+
+    const noPerm = await openThread(boot(eligibleStore()), {
+      messages: [opener, replyMsg], to, ai: 'Ok', noPermId: true, expectRows: false,
+    });
+    check('no data-thread-perm-id: chip is hidden', !!chipOf(noPerm) && chipOf(noPerm).style.display === 'none');
+    check('no data-thread-perm-id: review prompt is unaffected', noPerm.prompt === true);
+
+    // Warm the thread cache, then reopen while the print view fails.
+    const session = boot(eligibleStore());
+    const warm = await openThread(session, { messages: [opener, replyMsg], to, ai: 'Ok' });
+    check('warm open renders rows', warm.settled && warm.rowStates.length > 0);
+    const cachedOpen = await openThread(session, {
+      messages: [opener, replyMsg], to, ai: 'Ok', participantsError: 'timeout',
+    });
+    check('cached rows stay visible when the fresh print-view fetch fails',
+      cachedOpen.settled && cachedOpen.rowStates.length === warm.rowStates.length
+      && !!chipOf(cachedOpen) && chipOf(cachedOpen).style.display !== 'none');
   }
 
   console.log('thread participants: own identity comes from the Gmail account, not Delivered-To');
