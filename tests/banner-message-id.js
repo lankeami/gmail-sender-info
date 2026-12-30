@@ -401,6 +401,30 @@ console.log('extractEmailData — only Google\'s own /url redirector is unwrappe
   assert('www.google.com/url?q= is unwrapped to its destination', hrefs.includes('https://real.example/page'), hrefs);
 }
 
+console.log('extractEmailData — visible dedupe and cap, concealed redirect and scheme handling');
+{
+  let links = '';
+  // 22 visible, 2 duplicates placed early so they would use up cap slots
+  links += '<a href="https://v0.example/">v0</a><a href="https://v0.example/">dup0</a>';
+  links += '<a href="https://v1.example/">v1</a><a href="https://v1.example/">dup1</a>';
+  for (let i = 2; i < 20; i++) links += `<a href="https://v${i}.example/">v${i}</a>`;
+  links += '<a href="https://v20.example/">over cap</a>';
+  links += '<a class="faint" href="https://www.google.com/url?q=https://evil.example/x?secret=1">r</a>';
+  links += '<a class="faint" href="javascript:alert(1)">js</a><a class="faint" href="data:text/html,hi">data</a>';
+  const html = thread(message({ legacy: '18c00000000000d2', decimal: '1785000000000000302', email: EXT, name: 'Alice' }).replace('Body from Alice', 'Body ' + links));
+  const { window } = new JSDOM(`<!doctype html><html><body>${html}</body></html>`, { url: 'https://mail.google.com/mail/u/0/' });
+  Object.defineProperty(window.HTMLElement.prototype, 'innerText', { configurable: true, get() { return this.textContent; } });
+  for (const a of window.document.querySelectorAll('a.faint')) a.checkVisibility = (o) => !(o && (o.opacityProperty || o.visibilityProperty));
+  const d = new Function('document', 'window', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(window.document, window, { results: new Map() })(EXT);
+  const shown = d.links.filter(l => l.text !== '(hidden link)');
+  const hidden = d.links.filter(l => l.text === '(hidden link)');
+  assert('visible links are deduped by href and capped at 20', shown.length === 20 && new Set(shown.map(l => l.href)).size === 20, shown.map(l => l.href));
+  assert('duplicate hrefs keep the first occurrence\'s text', shown.find(l => l.href === 'https://v0.example/').text === 'v0', shown[0]);
+  assert('a 21st distinct visible link is over the cap', !shown.some(l => l.href === 'https://v20.example/'), shown.length);
+  assert('a concealed www.google.com/url redirect sends the destination origin', hidden.some(l => l.href === 'https://evil.example') && !hidden.some(l => /google\.com/.test(l.href)), hidden);
+  assert('concealed javascript: and data: links are dropped', hidden.length === 1 && !d.links.some(l => /^(javascript|data):/.test(l.href)), hidden);
+}
+
 console.log('extractEmailData — body comes from the sender\'s own container, never a borrowed one');
 {
   // Sender in a data-message-id container with no .adn/.gs; another body sits earlier in the page
