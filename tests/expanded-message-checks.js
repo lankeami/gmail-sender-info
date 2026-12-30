@@ -168,18 +168,42 @@ const newState = () => ({ threadId: null, results: new Map(), pending: new Set()
     assert('at most 20 fetched (latest 20)', c.length === 20 && !c.includes('m1') && !c.includes('first'), c);
   }
 
-  // A failed fetch is not cached: the next scan retries it.
+  // A failed fetch is not cached; it is retried with backoff, at most 3 tries.
   {
     const s = newState();
+    let renders = 0;
+    s.onChecked = () => { renders++; };
     let attempt = 0;
     const flaky = async (id) => { attempt++; return attempt === 1 ? { error: 'timeout' } : { headers: id }; };
     const d = new JSDOM('<div data-legacy-message-id="r1"></div>').window.document;
     await checkExpandedMessages(s, d, flaky);
     assert('failed fetch is not stored', !s.results.has('r1') && s.pending.size === 0, [...s.results.keys()]);
+    assert('an all-failed batch does not re-render', renders === 0, renders);
+    assert('an immediate rescan waits for the backoff (no retry loop)', checkExpandedMessages(s, d, flaky) === null && attempt === 1, attempt);
+    s.failures.get('r1').nextAt = 0; // backoff elapsed
     const retry = checkExpandedMessages(s, d, flaky);
-    assert('failed fetch is retried on the next scan', retry !== null);
+    assert('failed fetch is retried once the backoff passes', retry !== null);
     await retry;
     assert('retried fetch stored once it succeeds', s.results.has('r1') && attempt === 2, attempt);
+    assert('success re-renders', renders === 1, renders);
+  }
+  {
+    const s = newState();
+    let attempt = 0;
+    const tried = [];
+    const dead = async (id) => { attempt++; tried.push(id); return { error: 'HTTP 500' }; };
+    const d = new JSDOM('<div data-legacy-message-id="z1"></div>').window.document;
+    for (let i = 0; i < 5; i++) {
+      const p = checkExpandedMessages(s, d, dead);
+      if (p) await p;
+      if (s.failures.has('z1')) s.failures.get('z1').nextAt = 0;
+    }
+    assert('a message that keeps failing is tried at most 3 times', attempt === 3, attempt);
+    d.querySelector('div').remove();
+    d.body.insertAdjacentHTML('beforeend', '<h2 class="hP" data-legacy-thread-id="newthread"></h2><div data-legacy-message-id="z1"></div>');
+    tried.length = 0;
+    await checkExpandedMessages(s, d, dead);
+    assert('failures reset when the thread changes', tried.includes('z1'), tried);
   }
 
   // A throwing onChecked never breaks the check.

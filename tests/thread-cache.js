@@ -78,9 +78,10 @@ const helpers = new Function(`
   ${extractFunction(src, 'threadCacheKey')}
   ${extractFunction(src, 'setThreadRows')}
   ${extractFunction(src, 'getThreadRows')}
-  return { threadCacheKey, setThreadRows, getThreadRows };
+  ${extractFunction(src, 'buildAiThreadContext')}
+  return { threadCacheKey, setThreadRows, getThreadRows, buildAiThreadContext };
 `)();
-const { threadCacheKey, setThreadRows, getThreadRows } = helpers;
+const { threadCacheKey, setThreadRows, getThreadRows, buildAiThreadContext } = helpers;
 
 console.log('threadCacheKey');
 {
@@ -114,6 +115,25 @@ console.log('setThreadRows / getThreadRows');
   assert('computed fields kept', got[0].domain === 'acme.com' && got[0].state === 'verified'
     && got[0].facts[0] === 'DMARC pass' && got[0].senders[0].sentCount === 2
     && got[0].senders[0].checks[0] === 'trusted' && got[0].recipients[0].email === 'b@acme.com');
+  const flaggedRows = [
+    { domain: 'nomail.test', state: 'flagged', facts: ["doesn't accept mail"], isOwn: false, senders: [], recipients: [],
+      checks: { acceptsMail: false, lookalikeOf: 'acme.com', nameMismatches: ['x@nomail.test'], extra: 'dropped' } },
+    { domain: 'Unreadable sender', state: 'unverified-sender', facts: ['1 message'], isOwn: false, senders: [], recipients: [], unreadable: true },
+  ];
+  const fcache = new SecurityCache({ now: () => now, maxSize: 10 });
+  setThreadRows(fcache, ['f1'], flaggedRows);
+  const cachedFlagged = getThreadRows(fcache, ['f1']);
+  assert('checks survive the cache (structured copy)', cachedFlagged[0].checks
+    && cachedFlagged[0].checks.acceptsMail === false && cachedFlagged[0].checks.lookalikeOf === 'acme.com'
+    && cachedFlagged[0].checks.nameMismatches[0] === 'x@nomail.test' && !('extra' in cachedFlagged[0].checks), cachedFlagged[0]);
+  assert('rows without checks cache checks as null', got[0].checks === null, got[0]);
+  assert('unreadable flag survives the cache', cachedFlagged[1].unreadable === true && got[0].unreadable === false, cachedFlagged[1]);
+  flaggedRows[0].checks.nameMismatches.push('mutated');
+  assert('cached checks are copies', getThreadRows(fcache, ['f1'])[0].checks.nameMismatches.length === 1);
+  const ctxFromCache = buildAiThreadContext(cachedFlagged, []);
+  const f = ctxFromCache && ctxFromCache.flagged[0];
+  assert('AI thread context built from cached rows keeps the flags',
+    f && f.noMail === true && f.lookalikeOf === 'acme.com' && f.nameMismatch === true, ctxFromCache);
   const json = JSON.stringify(got);
   assert('no raw headers or auth results stored', !/rawHeaders|authResults|rawHeaderBlock|Authentication-Results/.test(json), json);
   rows[0].facts.push('mutated');

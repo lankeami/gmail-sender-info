@@ -236,6 +236,13 @@
       isOwn: !!r.isOwn,
       senders: (r.senders || []).map(s => ({ ...person(s), sentCount: s.sentCount || 0, checks: [...(s.checks || [])] })),
       recipients: (r.recipients || []).map(person),
+      unreadable: !!r.unreadable,
+      // Domain checks feed the AI's flagged reasons on a cached reopen.
+      checks: r.checks ? {
+        acceptsMail: r.checks.acceptsMail,
+        lookalikeOf: r.checks.lookalikeOf || null,
+        nameMismatches: [...(r.checks.nameMismatches || [])],
+      } : null,
     }));
     cache.set(key, copy);
   }
@@ -439,7 +446,7 @@
    * message the user expands is checked once it gains data-legacy-message-id.
    * onChecked(entries, state) lets the people rows upgrade from "not checked".
    */
-  const expandedMessageChecks = { threadId: null, results: new Map(), pending: new Set(), onChecked: null };
+  const expandedMessageChecks = { threadId: null, results: new Map(), pending: new Set(), failures: new Map(), onChecked: null };
 
   /**
    * Fetch raw headers for thread message IDs that have not been checked yet.
@@ -451,27 +458,46 @@
   function checkExpandedMessages(state, root = document, fetcher = fetchEmailHeaders) {
     const subject = root.querySelector('h2.hP[data-legacy-thread-id]');
     const threadId = subject ? subject.getAttribute('data-legacy-thread-id') : null;
-    if (threadId !== state.threadId) {
+    const MAX_TRIES = 3;
+    if (threadId !== state.threadId || !state.failures) {
+      if (threadId !== state.threadId) {
+        state.results = new Map();
+        state.pending = new Set();
+      }
       state.threadId = threadId;
-      state.results = new Map();
-      state.pending = new Set();
+      state.failures = new Map();
     }
+    const now = Date.now();
+    const failures = state.failures;
+    // A failed fetch waits for an exponential backoff and stops after
+    // MAX_TRIES, so a re-render (which triggers another scan) never loops.
     const fresh = getThreadMessageIds(root).ids
-      .filter(id => !state.results.has(id) && !state.pending.has(id));
+      .filter(id => !state.results.has(id) && !state.pending.has(id))
+      .filter(id => {
+        const f = failures.get(id);
+        return !f || (f.count < MAX_TRIES && now >= f.nextAt);
+      });
     if (!fresh.length) return null;
     fresh.forEach(id => state.pending.add(id));
     const results = state.results;
     const pending = state.pending;
     return fetchThreadMessageHeaders(fresh, fetcher).then((entries) => {
+      let succeeded = 0;
       for (const { id, result } of entries) {
         pending.delete(id);
-        // Only successful fetches are kept; a failed one is retried on the
-        // next scan (for example when the user expands that message).
-        if (result && !result.error) results.set(id, result);
+        if (result && !result.error) {
+          results.set(id, result);
+          failures.delete(id);
+          succeeded++;
+        } else {
+          const count = ((failures.get(id) || {}).count || 0) + 1;
+          failures.set(id, { count, nextAt: Date.now() + 2000 * 2 ** (count - 1) });
+        }
       }
       // Thread changed mid-fetch: these results belong to the old thread.
       if (state.results !== results) return entries;
-      if (typeof state.onChecked === 'function') {
+      // Re-render only when something new was checked.
+      if (succeeded > 0 && typeof state.onChecked === 'function') {
         try { state.onChecked(entries, state); } catch (_) { /* render errors stay local */ }
       }
       return entries;
@@ -2310,6 +2336,7 @@
     expandedMessageChecks.threadId = null;
     expandedMessageChecks.results = new Map();
     expandedMessageChecks.pending = new Set();
+    expandedMessageChecks.failures = new Map();
   }
 
   /**
