@@ -2,6 +2,8 @@
 
 ## 2026-12-30
 
+- [f05878c](https://github.com/lankeami/gmail-sender-info/commit/f05878c361a118c0033e60bb3394f4fd641fe346) Select AI link slots by origin, strip userinfo, keep hidden-text anchors (#83)
+  - realLinkUrl removes user:pass@ before the host; collectBodyLinks flags such links (userinfo: true) and the prompt marks them, so a long fake prefix cannot push the real host past the href length cap. - Visible slots fill by passes: distinct origins (non-sender first), distinct URLs, up to 3 texts per URL, then leftovers, with hiddenText entries first in each pass; a dropped hidden-text entry marks the kept entry for its URL.
 - [4a67603](https://github.com/lankeami/gmail-sender-info/commit/4a67603b32932c357e99e7b4c0b83114f59e2c55) Canonicalize AI link hrefs and cap anchor texts per URL (#83)
   - realLinkUrl returns the WHATWG-serialized href for unwrapped Google redirects and plain http(s) links, so the AI sees the host the browser actually opens (tabs/newlines stripped, backslash read as slash). - collectBodyLinks gives each distinct URL a visible slot before extra anchor texts, keeps at most 3 texts per URL, and reports visibleLinksOmitted; buildAiUserPrompt adds "+N more visible links".
 - [a50313d](https://github.com/lankeami/gmail-sender-info/commit/a50313d898602c5d09e39d48d4f2fa6c2d489b90) Visible links first with separate dedupe sets so a hidden link cannot suppress a visible one; stricter withheld-body test; JSDoc names MESSAGE_CONTAINER_SEL (#81)
