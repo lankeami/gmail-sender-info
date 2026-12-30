@@ -2481,18 +2481,49 @@
       || el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true });
     const hasBox = (el) => !el || typeof el.checkVisibility !== 'function' || el.checkVisibility();
     const visibleBody = bodyEl && rendered(bodyEl) ? bodyEl : null;
-    const bodyText = visibleBody && typeof visibleBody.innerText === 'string' ? visibleBody.innerText.substring(0, 2000) : '';
+    // innerText still includes descendants that are opacity:0 or set in a
+    // 0/1px font, so each text node is kept only when its parent passes the
+    // strict check and its computed font size is at least 2px. With nothing
+    // hidden, innerText is used as-is (keeps its line breaks).
+    const shownCache = new Map();
+    const textShown = (parent) => {
+      if (!parent) return false;
+      if (shownCache.has(parent)) return shownCache.get(parent);
+      let ok = rendered(parent);
+      if (ok && typeof window.getComputedStyle === 'function') {
+        if (parseFloat(window.getComputedStyle(parent).fontSize) < 2) ok = false;
+      }
+      shownCache.set(parent, ok);
+      return ok;
+    };
+    const textNodes = (root) => {
+      const out = [];
+      const walker = root.ownerDocument.createTreeWalker(root, 4 /* SHOW_TEXT */);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        if (n.nodeValue.trim()) out.push(n);
+      }
+      return out;
+    };
+    const shownText = (root) => {
+      const nodes = textNodes(root);
+      const shown = nodes.filter(n => textShown(n.parentElement));
+      if (shown.length === nodes.length && typeof root.innerText === 'string') return root.innerText;
+      return shown.map(n => n.nodeValue).join(' ').replace(/[ \t]+/g, ' ').trim();
+    };
+    const bodyText = visibleBody ? shownText(visibleBody).substring(0, 2000) : '';
 
     // Links in the body. Visible links fill up to 20 slots first; concealed
-    // ones (laid out but transparent / visibility:hidden, with no visible
-    // descendant) get a separate cap of 5 and are sent as their http(s)
+    // ones (laid out but transparent / visibility:hidden / tiny-font text,
+    // with no visible text or rendered image) get a separate cap of 5 and are sent as their http(s)
     // origin only with the fixed text "(hidden link)", so concealed wording,
     // paths and queries never reach the AI. A link counts as laid out when it
     // or any descendant has a box (covers display:contents). Deduped by href.
     const links = [];
     if (visibleBody) {
       const someDesc = (a, test) => Array.from(a.querySelectorAll('*')).some(test);
-      const isVisible = (a) => rendered(a) || someDesc(a, rendered);
+      // Visible: some text a reader can see (textShown), or a rendered image.
+      const isVisible = (a) => textNodes(a).some(n => textShown(n.parentElement))
+        || Array.from(a.querySelectorAll('img, svg, picture, video, canvas')).some(m => rendered(m));
       const isLaidOut = (a) => hasBox(a) || someDesc(a, hasBox);
       const realUrl = (href) => {
         // Gmail rewrites links through www.google.com/url?q= — extract the
@@ -2524,7 +2555,7 @@
           const url = realUrl(href);
           if (seen.has(url)) continue;
           seen.add(url);
-          const text = (typeof a.innerText === 'string' ? a.innerText : '').trim();
+          const text = shownText(a).trim();
           shown.push({ href: url, text: text.substring(0, 100) });
         } else {
           if (concealed.length >= 5) continue;

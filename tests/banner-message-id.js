@@ -363,7 +363,9 @@ console.log('extractEmailData — hidden links and hidden bodies never reach the
   assert('rendered link is kept', hrefs.includes('https://shown.example/'), hrefs);
   assert('non-rendered link is dropped', !hrefs.some(h => /hidden\.example/.test(h)), hrefs);
   assert('the plain (no-options) layout check is made on the link', calls.some(o => o === undefined), calls);
-  assert('a link with no layout box is dropped before any strict visibility check', calls.every(o => o === undefined), calls);
+  // The strict check on #hid now comes from the body-text walk (its text is
+  // hidden too), so check that outcome instead of the call order.
+  assert('a non-rendered link\'s text is left out of bodyText', d && !/hidden/.test(d.bodyText) && /shown/.test(d.bodyText), d && d.bodyText);
 }
 {
   // opacity:0 / visibility:hidden anchors still have a box: keep the href,
