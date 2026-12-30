@@ -70,6 +70,7 @@ function extractFunction(source, name) {
 const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'content.js'), 'utf8');
 const tldMatch = src.match(/const MULTI_PART_TLDS = new Set\(\[[\s\S]*?\]\);/);
 const consumerMatch = src.match(/const CONSUMER_MAIL_DOMAINS = new Set\(\[[\s\S]*?\]\);/);
+const capMatch = src.match(/const THREAD_MESSAGE_CAP = \d+;/);
 // Existing dependencies plus the functions under test. Add any helper the
 // implementation introduces to this list.
 const names = ['getRootDomain', 'getVerdict', 'buildThreadParticipants', 'groupByOrg', 'classifyOrg', 'normalizePrintViewDate', 'orgNeedsDomainChecks'];
@@ -78,7 +79,8 @@ let fns;
 try {
   if (!tldMatch) throw new Error('MULTI_PART_TLDS not found in src/content.js');
   if (!consumerMatch) throw new Error('CONSUMER_MAIL_DOMAINS not found in src/content.js');
-  fns = new Function(tldMatch[0] + '\n' + consumerMatch[0] + '\n' + names.map(n => extractFunction(src, n)).join('\n') +
+  if (!capMatch) throw new Error('THREAD_MESSAGE_CAP not found in src/content.js');
+  fns = new Function(tldMatch[0] + '\n' + consumerMatch[0] + '\n' + capMatch[0] + '\n' + names.map(n => extractFunction(src, n)).join('\n') +
     `\nreturn { ${names.join(', ')} };`)();
 } catch (err) {
   console.log(`  FAIL: load functions — ${err.message}`);
@@ -516,7 +518,7 @@ run('undated-ambiguous', () => {
   const res = classifyOrg(groupByOrg(r, ME).find(o => o.domain === 'globex.com'), {});
   assert('that org stays sender-unchecked', res.state === 'sender-unchecked', res);
 
-  // 20 dated records fill RAW_CAP; the undated one sorts last and is dropped.
+  // 20 dated records fill THREAD_MESSAGE_CAP; the undated one sorts last and is dropped.
   const pvCap = [];
   const rawCap = [];
   for (let m = 0; m < 20; m++) {
@@ -527,8 +529,8 @@ run('undated-ambiguous', () => {
   rawCap.push({ id: 'u2', fromEmail: 'bob@globex.com', date: '', authResults: FAIL });
   const rc = buildThreadParticipants({ printView: pvCap, rawMessages: rawCap, userEmail: ME });
   const bobCap = rc.senders.find(s => s.email === 'bob@globex.com');
-  assert('undated record past RAW_CAP adds no check', bobCap && bobCap.checks.length === 0, bobCap);
-  assert('undated record past RAW_CAP counts toward olderCount', rc.olderCount === 1, rc.olderCount);
+  assert('undated record past THREAD_MESSAGE_CAP adds no check', bobCap && bobCap.checks.length === 0, bobCap);
+  assert('undated record past THREAD_MESSAGE_CAP counts toward olderCount', rc.olderCount === 1, rc.olderCount);
   const alice = rc.senders.find(s => s.email === 'alice@acme.com');
   assert('the 20 dated records are all credited', alice && alice.checks.length === 20, alice && alice.checks.length);
 });

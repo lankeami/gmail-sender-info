@@ -100,8 +100,10 @@ function load() {
   const consumerMatch = src.match(/const CONSUMER_MAIL_DOMAINS = new Set\(\[[\s\S]*?\]\);/);
   if (!consumerMatch) throw new Error('CONSUMER_MAIL_DOMAINS not found in src/content.js');
   // eval is safe here: input is this repo's own committed source.
+  const capMatch = src.match(/const THREAD_MESSAGE_CAP = \d+;/);
+  if (!capMatch) throw new Error('THREAD_MESSAGE_CAP not found in src/content.js');
   const fns = new Function('document', 'window',
-    tldMatch[0] + '\n' + consumerMatch[0] + '\n' + NAMES.map(n => extractFunction(src, n)).join('\n') +
+    tldMatch[0] + '\n' + consumerMatch[0] + '\n' + capMatch[0] + '\n' + NAMES.map(n => extractFunction(src, n)).join('\n') +
     `\nreturn { ${NAMES.join(', ')} };`)(document, dom.window);
   return { dom, document, ...fns };
 }

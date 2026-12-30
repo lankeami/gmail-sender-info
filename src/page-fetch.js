@@ -546,11 +546,12 @@ function buildAiUserPrompt(data) {
     }
   }
   if (data.thread) {
+    const THREAD_LIST_CAP = 20; // same as THREAD_MESSAGE_CAP in content.js (isolated world, so not shared)
     const verified = Array.isArray(data.thread.verifiedSenders)
       ? data.thread.verifiedSenders.filter(v => v && strictDomain(v.domain) !== '(malformed)')
       : [];
     if (verified.length > 0) {
-      const list = verified.slice(0, 20)
+      const list = verified.slice(0, THREAD_LIST_CAP)
         .map(v => `${strictDomain(v.domain)} (${Number.isFinite(v.count) ? v.count : 1})`)
         .join(', ');
       lines.push(`Other DMARC-authenticated senders in thread: ${list}`);
@@ -560,7 +561,7 @@ function buildAiUserPrompt(data) {
       : [];
     if (flagged.length > 0) {
       lines.push('Flagged participants:');
-      for (const f of flagged.slice(0, 20)) {
+      for (const f of flagged.slice(0, THREAD_LIST_CAP)) {
         // Reasons are fixed strings built from structured flags; the only
         // variable part (lookalikeOf) must be a strict domain.
         const reasons = [];

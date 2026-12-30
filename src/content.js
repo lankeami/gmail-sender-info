@@ -205,6 +205,11 @@
   // the open message's auth entry; never holds raw headers.
   const threadCache = new SecurityCache({ maxSize: 10 });
 
+  // Most messages / domains checked per thread: message ids for view=om,
+  // raw messages joined to the print view, and MX lookups. page-fetch.js
+  // (MAIN world) mirrors it as THREAD_LIST_CAP for the AI prompt lists.
+  const THREAD_MESSAGE_CAP = 20;
+
   /**
    * Cache key for a thread: FNV-1a hash of the sorted, de-duplicated message
    * ID list. Returns null for an empty list.
@@ -393,11 +398,11 @@
    * Sources: every expanded [data-legacy-message-id] (the latest message is
    * the last in DOM order) and the thread's first message
    * (h2.hP[data-legacy-thread-id]). Never expands collapsed messages.
-   * Returns { ids, olderCount }: ids newest first, deduped, at most 20;
+   * Returns { ids, olderCount }: ids newest first, deduped, at most
+   * THREAD_MESSAGE_CAP;
    * olderCount is the number of unique IDs dropped by the cap.
    */
   function getThreadMessageIds(root = document) {
-    const CAP = 20;
     const seen = new Set();
     const ordered = [];
     const add = (id) => {
@@ -411,7 +416,7 @@
     for (let i = expanded.length - 1; i >= 0; i--) add(expanded[i]);
     const subject = root.querySelector('h2.hP[data-legacy-thread-id]');
     if (subject) add(subject.getAttribute('data-legacy-thread-id'));
-    return { ids: ordered.slice(0, CAP), olderCount: Math.max(0, ordered.length - CAP) };
+    return { ids: ordered.slice(0, THREAD_MESSAGE_CAP), olderCount: Math.max(0, ordered.length - THREAD_MESSAGE_CAP) };
   }
 
   /**
@@ -1202,14 +1207,13 @@
   /**
    * Merge the print-view participant list with raw-header (view=om) auth.
    * printView:   [{ from: { name, email }, to: [...], cc: [...], date }]
-   * rawMessages: [{ id, fromEmail, date, authResults }]; only the latest 20
-   *              by date are used, the rest are counted in `olderCount`.
+   * rawMessages: [{ id, fromEmail, date, authResults }]; only the latest
+   *              THREAD_MESSAGE_CAP by date are used, the rest are counted in `olderCount`.
    * A raw message counts toward a sender's `checks` only when it matches one of
    * that sender's print-view messages by address and Date to the minute.
    * Returns { senders, recipients, uniqueCount, olderCount }.
    */
   function buildThreadParticipants({ printView = [], rawMessages = [], userEmail = '' } = {}) {
-    const RAW_CAP = 20;
     const me = String(userEmail || '').trim().toLowerCase();
     const norm = (email) => String(email || '').trim().toLowerCase();
     const minuteOf = (date) => {
@@ -1259,7 +1263,7 @@
     const dated = rawMessages
       .map(m => ({ m, t: minuteOf(m && m.date) }))
       .sort((a, b) => (b.t === null ? -Infinity : b.t) - (a.t === null ? -Infinity : a.t));
-    const kept = dated.slice(0, RAW_CAP);
+    const kept = dated.slice(0, THREAD_MESSAGE_CAP);
     // Print view shows Gmail's receive time with no offset (read as local
     // time); the raw Date is the sender's clock. Match the closest unmatched
     // message from the same address within MATCH_WINDOW minutes, then fall
@@ -1297,7 +1301,7 @@
       senders: [...senders.values()],
       recipients: [...recipients.values()],
       uniqueCount: senders.size + recipients.size,
-      olderCount: Math.max(0, rawMessages.length - RAW_CAP),
+      olderCount: Math.max(0, rawMessages.length - THREAD_MESSAGE_CAP),
       unparsedCount,
       ambiguousCount,
     };
@@ -1913,7 +1917,6 @@
 
     let printView = null;
     const domainChecks = new Map(); // root domain → Promise<boolean|null>
-    const MX_LOOKUP_CAP = 20; // same cap as the UI and AI lists
 
     const recompute = async () => {
       if (!printView || !chip.isConnected) return;
@@ -1937,9 +1940,9 @@
         if (!orgNeedsDomainChecks(org)) return;
         // Unknown identity: any CC domain could be your own, so no MX lookups.
         // Your own (consumer-provider) domain is never looked up.
-        // At most MX_LOOKUP_CAP domains per thread; the rest stay unknown
+        // At most THREAD_MESSAGE_CAP domains per thread; the rest stay unknown
         // (null), which is never flagged.
-        if (ownDomain && org.domain !== ownDomain && !domainChecks.has(org.domain) && domainChecks.size < MX_LOOKUP_CAP) {
+        if (ownDomain && org.domain !== ownDomain && !domainChecks.has(org.domain) && domainChecks.size < THREAD_MESSAGE_CAP) {
           domainChecks.set(org.domain, requestDomainCheck(org.domain, ownDomain));
         }
         const lookalike = findLookalike(org.domain, references.filter(d => d !== org.domain));
