@@ -70,7 +70,7 @@ function isHttpsUrl(value) {
  */
 async function lookupBimi(domain) {
   const bimiHost = `default._bimi.${domain}`;
-  const url = `https://dns.google/resolve?name=${encodeURIComponent(bimiHost)}&type=TXT`;
+  const url = `https://dns.google/resolve?name=${encodeURIComponent(bimiHost)}&type=TXT&edns_client_subnet=0.0.0.0/0`;
 
   try {
     const resp = await fetch(url);
@@ -107,10 +107,12 @@ const DNS_NXDOMAIN = 3;
 
 /**
  * One dns.google JSON query with a timeout. Returns the parsed body, or null
- * on network error, timeout or non-2xx.
+ * on network error, timeout or non-2xx. EDNS Client Subnet is off
+ * (edns_client_subnet=0.0.0.0/0) so no client IP prefix reaches the
+ * authoritative nameserver of a sender-chosen domain.
  */
 async function dnsQuery(name, type) {
-  const url = `https://dns.google/resolve?name=${encodeURIComponent(name)}&type=${type}`;
+  const url = `https://dns.google/resolve?name=${encodeURIComponent(name)}&type=${type}&edns_client_subnet=0.0.0.0/0`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), DNS_TIMEOUT_MS);
   try {
