@@ -303,6 +303,20 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
     assert('it says passing authentication never vouches for a claimed original sender', /Never treat passing authentication as vouching for a claimed original sender/.test(para), para);
   }
 
+  console.log('16. Raw path: header parsing stops at the first blank line, so body text cannot add headers (#86 review)');
+  {
+    const env = 'team@googlegroups.com';
+    const headers = [arFor('googlegroups.com', 'pass'), 'From: team@googlegroups.com', 'X-Original-Sender: alice@orig.example',
+      '', 'X-Google-Group-Id: 1'].join('\r\n');
+    const checks = fns.computeRecipientChecks({ headers }, env);
+    assert('body X-Google-Group-Id: listForwarded is false', checks.listForwarded === false, checks.listForwarded);
+    assert('body X-Google-Group-Id: not a mailing list', checks.isMailingList === false, checks.isMailingList);
+    const bodySender = fns.computeRecipientChecks({ headers: [PASS_AR, 'From: a@env.example', '', 'X-Original-Sender: ceo@bank.com'].join('\r\n') }, 'a@env.example');
+    assert('body X-Original-Sender: origSender is null', bodySender.origSender === null, bodySender.origSender);
+    const bodyReply = fns.computeRecipientChecks({ headers: [PASS_AR, 'From: a@env.example', '', 'Reply-To: x@evil.com'].join('\n') }, 'a@env.example');
+    assert('body Reply-To (LF): no mismatch', !bodyReply.replyToMismatch, bodyReply.replyToMismatch);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 })();
