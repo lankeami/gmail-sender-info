@@ -532,5 +532,22 @@ console.log('\n--- Envelope with no matching sender: no photo from another sende
   delete global.document;
 }
 
+console.log('\n--- Sender inside a legacy-only message container ---');
+{
+  // The container carries only data-legacy-message-id and none of the
+  // .gE/.gs/.adn classes: the photo is found through MESSAGE_CONTAINER_SEL,
+  // the same container getMessageId and extractEmailData use.
+  const email = 'dana@example.com';
+  const photoUrl = 'https://lh3.googleusercontent.com/a/dana-photo';
+  const msg = new El('div', { 'data-legacy-message-id': '18c0000000000005' });
+  msg.append(new El('span', { class: 'gD', email }), new El('img', { src: photoUrl }));
+  const doc = new El('div');
+  doc.append(msg);
+  global.document = doc;
+  const result = extractProfileImageUrl(email);
+  assert('legacy-only container: sender photo found', result.url, photoUrl);
+  delete global.document;
+}
+
 console.log(`\n${passed + failed} tests: ${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);
