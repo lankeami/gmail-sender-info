@@ -2813,7 +2813,8 @@
 
     // Strategy 2: Broader search — find any img near .gD[email] with googleusercontent src.
     // Skip images inside the message body (.a3s, .ii) to prevent spoofing.
-    const senderEl = findSenderEl(envelopeEmail) || getBannerSenderEl();
+    // The same message as the verdict (resolveSenderEl); no match, no photo.
+    const senderEl = resolveSenderEl(envelopeEmail);
     if (senderEl) {
       const container = senderEl.closest('[data-message-id]')
         || senderEl.closest('.gE') || senderEl.closest('.gs')
