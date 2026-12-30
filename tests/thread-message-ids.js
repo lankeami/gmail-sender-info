@@ -118,8 +118,33 @@ function dom(html) {
     for (let i = 1; i <= 25; i++) html += `<div data-legacy-message-id="m${i}"></div>`;
     const r = getThreadMessageIds(dom(html));
     assert('capped at 20', r.ids.length === 20, r.ids.length);
-    assert('keeps the latest 20 (m25..m6)', r.ids[0] === 'm25' && r.ids[19] === 'm6', r.ids);
+    assert('keeps the latest 19 (m25..m7) plus the first message', r.ids[0] === 'm25' && r.ids[18] === 'm7' && r.ids[19] === 'first', r.ids);
     assert('capped result has no olderCount field', !('olderCount' in r), r.olderCount);
+  }
+
+  {
+    // Review round 1: the first message must survive the cap even when 20+
+    // messages are expanded, so the opener's auth is always fetched.
+    let html = '<h2 class="hP" data-legacy-thread-id="first"></h2>';
+    for (let i = 1; i <= 20; i++) html += `<div data-legacy-message-id="m${i}"></div>`;
+    const r = getThreadMessageIds(dom(html));
+    assert('exactly 20 expanded: first message still included', r.ids.length === 20 && r.ids.includes('first'), r.ids);
+  }
+
+  {
+    // Thread id equals the oldest expanded message id: counted once, kept.
+    let html = '<h2 class="hP" data-legacy-thread-id="m1"></h2>';
+    for (let i = 1; i <= 25; i++) html += `<div data-legacy-message-id="m${i}"></div>`;
+    const r = getThreadMessageIds(dom(html));
+    assert('first message (== oldest expanded id) kept once under the cap',
+      r.ids.length === 20 && r.ids[19] === 'm1' && r.ids.filter(x => x === 'm1').length === 1, r.ids);
+  }
+
+  {
+    let html = '';
+    for (let i = 1; i <= 25; i++) html += `<div data-legacy-message-id="m${i}"></div>`;
+    const r = getThreadMessageIds(dom(html));
+    assert('no thread id: full 20 slots go to the latest messages', r.ids.length === 20 && r.ids[19] === 'm6', r.ids);
   }
 
   {
