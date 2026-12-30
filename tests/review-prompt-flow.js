@@ -480,9 +480,11 @@ async function openThread(session, {
     check('no-sender: verdict pill settled', !!pill && pill.textContent !== 'Checking');
     const sparkle = banner && banner.querySelector('.gsi-gemini-icon');
     check('no-sender: Gemini sparkle hidden', !sparkle || sparkle.style.display === 'none');
-    const lastSkip = skips[skips.length - 1] || '';
-    check('no-sender: review prompt was evaluated with AI done (not blocked on ai-pending)',
-      !!(banner && banner.querySelector('.gsi-review-prompt')) || (skips.length > 0 && lastSkip.indexOf('ai-pending') === -1));
+    // Eligible store + Trusted auth: with AI treated as done (unavailable),
+    // the prompt must show. A pending gate (ai-pending, people-pending,
+    // auth-pending) or any other skip leaves it hidden and fails this check.
+    check('no-sender: review prompt shows once AI is treated as done',
+      !!(banner && banner.querySelector('.gsi-review-prompt')));
   }
 
   console.log('own latest reply confirmed: banner switches once, no refetch loop; expanding another message rebuilds');
