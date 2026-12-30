@@ -163,6 +163,17 @@ const ans = (...records) => ({ Status: 0, Answer: records.map(([type, data]) => 
   res = await send(env, { action: 'checkDomain', domain: 'example.com' });
   check('entry older than 24h is refetched', env.calls.length > 0 && res.acceptsMail === true);
 
+  // Malformed cache entries (no numeric ts) are a miss: refetched from DNS and
+  // replaced, never served (review round 1).
+  for (const [label, entry] of [['missing ts', { data: false }], ['string ts', { data: false, ts: 'x' }], ['null ts', { data: false, ts: null }]]) {
+    env = withStore({ MX: ans([MX, '10 mx.example.com.']) }, { 'gsi_mx:example.com': entry });
+    res = await send(env, { action: 'checkDomain', domain: 'example.com' });
+    check(`malformed entry (${label}) is refetched from DNS`, env.calls.length > 0 && res && res.acceptsMail === true);
+    const stored = env.store['gsi_mx:example.com'];
+    check(`malformed entry (${label}) is replaced with a fresh one`,
+      !!stored && stored.data === true && typeof stored.ts === 'number');
+  }
+
   env = withStore({ MX: { Status: 3 }, A: { Status: 3 } });
   res = await send(env, { action: 'checkDomain', domain: 'nope.example' });
   check('false result is cached', res.acceptsMail === false && env.store['gsi_mx:nope.example'].data === false);
@@ -175,11 +186,36 @@ const ans = (...records) => ({ Status: 0, Answer: records.map(([type, data]) => 
   res = await send(env, { action: 'checkDomain', domain: 'sub.example.com', ownDomain: 'example.com' });
   check('own domain is never looked up', env.calls.length === 0 && res.acceptsMail === null && res.skipped === 'own');
 
-  for (const bad of ['', 'not a domain', 'localhost', 'a/b.com', 'x@y.com', null]) {
+  const label64 = 'a'.repeat(64);
+  const name254 = [ 'a'.repeat(63), 'b'.repeat(63), 'c'.repeat(63), 'd'.repeat(58), 'com' ].join('.'); // 254 chars
+  if (name254.length !== 254) throw new Error('name254 fixture is ' + name254.length + ' chars');
+  for (const bad of ['', 'not a domain', 'localhost', 'a/b.com', 'x@y.com', null,
+    '-a.com', 'a-.com', 'mail.-a.com', `${label64}.com`, name254, 'a..com', 123]) {
     env = withStore({ MX: ans([MX, '10 mx.example.com.']) });
     res = await send(env, { action: 'checkDomain', domain: bad });
     check(`invalid domain ${JSON.stringify(bad)} -> error, no fetch`, env.calls.length === 0 && res && res.error);
   }
+
+  // normalizeDomain accepts these (review round 1).
+  env = withStore({ MX: ans([MX, '10 mx.example.com.']) });
+  res = await send(env, { action: 'checkDomain', domain: 'Example.COM.' });
+  check('trailing dot and case are normalized: "Example.COM." looks up example.com',
+    res && res.domain === 'example.com' && env.calls.length > 0 && env.calls.every((u) => new URL(u).searchParams.get('name') === 'example.com'));
+
+  env = withStore({ MX: ans([MX, '10 mx.example.com.']) });
+  res = await send(env, { action: 'checkDomain', domain: 'xn--pple-43d.com' });
+  check('punycode domain is accepted and looked up',
+    res && res.domain === 'xn--pple-43d.com' && env.calls.some((u) => new URL(u).searchParams.get('name') === 'xn--pple-43d.com'));
+
+  const label63 = 'a'.repeat(63);
+  env = withStore({ MX: ans([MX, '10 mx.example.com.']) });
+  res = await send(env, { action: 'checkDomain', domain: `${label63}.com` });
+  check('a 63-character label is accepted (limit is inclusive)', res && !res.error && res.domain === `${label63}.com`);
+
+  const name253 = [ 'a'.repeat(63), 'b'.repeat(63), 'c'.repeat(63), 'd'.repeat(57), 'com' ].join('.');
+  env = withStore({ MX: ans([MX, '10 mx.example.com.']) });
+  res = await send(env, { action: 'checkDomain', domain: name253 });
+  check('a 253-character name is accepted (limit is inclusive)', name253.length === 253 && res && !res.error);
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
