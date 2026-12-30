@@ -475,9 +475,11 @@ console.log('extractEmailData — only Google\'s own /url redirector is unwrappe
 console.log('extractEmailData — visible dedupe and cap, concealed redirect and scheme handling');
 {
   let links = '';
-  // 22 visible, 2 duplicates placed early so they would use up cap slots
-  links += '<a href="https://v0.example/">v0</a><a href="https://v0.example/">dup0</a>';
-  links += '<a href="https://v1.example/">v1</a><a href="https://v1.example/">dup1</a>';
+  // 22 visible, 2 exact (url, text) duplicates placed early so they would use
+  // up cap slots (#83: differing texts for one URL are kept, see
+  // tests/ai-link-hardening.js)
+  links += '<a href="https://v0.example/">v0</a><a href="https://v0.example/">v0</a>';
+  links += '<a href="https://v1.example/">v1</a><a href="https://v1.example/">v1</a>';
   for (let i = 2; i < 20; i++) links += `<a href="https://v${i}.example/">v${i}</a>`;
   links += '<a href="https://v20.example/">over cap</a>';
   links += '<a class="faint" href="https://www.google.com/url?q=https://evil.example/x?secret=1">r</a>';
@@ -489,8 +491,8 @@ console.log('extractEmailData — visible dedupe and cap, concealed redirect and
   const d = new Function('document', 'window', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(window.document, window, { results: new Map() })(EXT);
   const shown = d.links.filter(l => l.text !== '(hidden link)');
   const hidden = d.links.filter(l => l.text === '(hidden link)');
-  assert('visible links are deduped by href and capped at 20', shown.length === 20 && new Set(shown.map(l => l.href)).size === 20, shown.map(l => l.href));
-  assert('duplicate hrefs keep the first occurrence\'s text', shown.find(l => l.href === 'https://v0.example/').text === 'v0', shown[0]);
+  assert('visible links are deduped on (href, text) and capped at 20', shown.length === 20 && new Set(shown.map(l => l.href)).size === 20, shown.map(l => l.href));
+  assert('an exact (href, text) duplicate is kept once', shown.filter(l => l.href === 'https://v0.example/').length === 1, shown[0]);
   assert('a 21st distinct visible link is over the cap', !shown.some(l => l.href === 'https://v20.example/'), shown.length);
   assert('a concealed www.google.com/url redirect sends the destination origin', hidden.some(l => l.href === 'https://evil.example') && !hidden.some(l => /google\.com/.test(l.href)), hidden);
   assert('concealed javascript: and data: links are dropped', hidden.length === 1 && !d.links.some(l => /^(javascript|data):/.test(l.href)), hidden);

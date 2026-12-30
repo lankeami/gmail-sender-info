@@ -12,7 +12,7 @@
  *   isTextShown(el, cache)  isRendered and computed font size >= 2px (cached)
  *   textNodesOf(root)       non-blank text nodes
  *   shownTextOf(root, cache) visible text only (innerText when nothing is hidden)
- *   collectBodyLinks(body, cache) visible links (<=20, by URL) then concealed origins (<=5, by origin)
+ *   collectBodyLinks(body, cache, senderEmail) { links: visible (<=20, by url+text) then concealed origins (<=5, by origin), hiddenLinksOmitted }
  */
 
 const fs = require('fs');
@@ -93,7 +93,7 @@ console.log('collectBodyLinks — visible first, concealed as origins, mailto an
   const strictFalse = (o) => !(o && (o.opacityProperty || o.visibilityProperty));
   for (const id of ['h', 'c1', 'c2']) window.document.getElementById(id).checkVisibility = strictFalse;
   window.document.getElementById('nobox').checkVisibility = () => false;
-  const links = fns ? fns.collectBodyLinks(window.document.querySelector('.a3s'), new Map()) : [];
+  const links = fns ? fns.collectBodyLinks(window.document.querySelector('.a3s'), new Map()).links : [];
   assert('visible link kept with its text', links.some(l => l.href === 'https://evil.example/visible' && l.text === 'Visible'), links);
   assert('hidden link on a visibly-linked origin is not repeated', !links.some(l => l.text === '(hidden link)' && l.href === 'https://evil.example'), links);
   assert('two concealed links on one origin yield one entry', links.filter(l => l.href === 'https://other.example').length === 1, links);
