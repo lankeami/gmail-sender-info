@@ -2481,10 +2481,12 @@
       const isVisible = (a) => rendered(a) || someDesc(a, rendered);
       const isLaidOut = (a) => hasBox(a) || someDesc(a, hasBox);
       const realUrl = (href) => {
-        // Gmail rewrites links through google.com/url?q= — extract actual URL
+        // Gmail rewrites links through www.google.com/url?q= — extract the
+        // actual URL. Exact host only: the href is sender-controlled, so a
+        // lookalike (evilgoogle.com, google.com.attacker.net) is sent as-is.
         try {
           const parsed = new URL(href);
-          if (parsed.hostname.includes('google.com') && parsed.pathname === '/url') {
+          if (/^(www\.)?google\.com$/i.test(parsed.hostname) && parsed.pathname === '/url') {
             return parsed.searchParams.get('q') || href;
           }
         } catch { /* invalid URL, use as-is */ }

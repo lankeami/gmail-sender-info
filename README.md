@@ -135,7 +135,7 @@ The extension extracts key data points from the email DOM and sends them to the 
 |--------|---------------|
 | **Sender Mismatch** | Does the display name, subject, or body content claim a brand identity that the sending domain doesn't belong to? Catches generic display names (e.g., "HR") with body-level brand impersonation (e.g., "OLX People Portal" from an unrelated domain). |
 | **Urgency/Threat Language** | Does the subject or body contain urgent threats, scare tactics, or pressure to act immediately? |
-| **Link Discrepancies** | Do links in the email point to domains different from the sender? Link shorteners and subdomains are treated as acceptable. |
+| **Link Discrepancies** | Do links in the email point to domains different from the sender? Link shorteners and subdomains are treated as acceptable. Gmail's own `www.google.com/url?q=` redirect is unwrapped to its destination; any other host (such as a lookalike `evilgoogle.com/url?q=`) is sent as written, so the real landing domain is checked. |
 | **Gateway SPF** | When only a gateway relay SPF result is present (no direct SPF), the AI is told to treat SPF as unknown for trust evaluation. |
 | **Thread context** | Other organizations whose messages in the thread passed DMARC are listed (never the open message's own sender, and only when 2+ organizations sent messages); a different organization in that list is not a sender mismatch (intro and vendor threads), but it never excuses the open message's own sender claiming another brand. Flagged To/Cc participants (see section 6) are a medium signal that escalates with urgency or suspicious links. |
 
