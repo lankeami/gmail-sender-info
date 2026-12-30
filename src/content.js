@@ -1026,6 +1026,15 @@
     return prev[b.length];
   }
 
+  /** Root domains of real consumer mail providers: never lookalikes of each other. */
+  const CONSUMER_MAIL_DOMAINS = new Set([
+    'gmail.com', 'googlemail.com', 'ymail.com', 'rocketmail.com', 'yahoo.com', 'yahoo.co.uk',
+    'yahoo.ca', 'yahoo.fr', 'yahoo.de', 'yahoo.co.in', 'yahoo.co.jp', 'yahoo.com.au',
+    'hotmail.com', 'hotmail.co.uk', 'hotmail.fr', 'hotmail.de', 'outlook.com', 'live.com',
+    'msn.com', 'icloud.com', 'me.com', 'mac.com', 'aol.com', 'proton.me', 'protonmail.com',
+    'pm.me', 'gmx.com', 'gmx.de', 'gmx.net', 'mail.com', 'zoho.com', 'yandex.com', 'yandex.ru',
+  ]);
+
   /** Split a domain into its root domain, registrable label and public suffix. */
   function splitRegistrableDomain(domain) {
     const root = getRootDomain(String(domain || '').trim().replace(/\.$/, ''));
@@ -1044,8 +1053,11 @@
   function findLookalike(domain, references) {
     const cand = splitRegistrableDomain(domain);
     if (!cand || !Array.isArray(references)) return null;
-    const refs = references.map(splitRegistrableDomain).filter(Boolean);
+    let refs = references.map(splitRegistrableDomain).filter(Boolean);
     if (refs.some(r => r.root === cand.root)) return null;
+    // Real consumer mail providers (gmail.com vs ymail.com, yahoo.co.uk vs
+    // yahoo.com) are near each other by edit distance but are not spoofs.
+    if (CONSUMER_MAIL_DOMAINS.has(cand.root)) refs = refs.filter(r => !CONSUMER_MAIL_DOMAINS.has(r.root));
     // Skeleton every label (ASCII 0/1 swaps, raw Unicode and punycode alike);
     // punycodeDecodeLabel returns non-xn-- labels unchanged.
     const decoded = punycodeDecodeLabel(cand.label);
