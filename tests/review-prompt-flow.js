@@ -257,11 +257,15 @@ async function openEmail(session, { email, messageId, auth, ai, noMessageId = fa
   const sender = doc.createElement('span');
   sender.className = 'gD';
   sender.setAttribute('email', email);
-  doc.body.append(subject, sender);
+  doc.body.append(subject);
   if (!noMessageId) {
+    // As in Gmail, the sender header sits inside its message container.
     const msg = doc.createElement('div');
     msg.setAttribute('data-legacy-message-id', messageId);
+    msg.appendChild(sender);
     doc.body.appendChild(msg);
+  } else {
+    doc.body.appendChild(sender);
   }
 
   const settled = await waitFor(() => {
@@ -336,14 +340,19 @@ async function openThread(session, {
   const sender = doc.createElement('span');
   sender.className = 'gD';
   sender.setAttribute('email', messages[0].email);
-  doc.body.append(subject, sender);
+  doc.body.append(subject);
   // collapsed: message ids left out of the DOM (not expanded, so not fetched).
+  // The strip's sender (.gD) lives inside its own message container, as in
+  // Gmail, so getMessageId() resolves the banner to that message (issue #81).
+  let senderPlaced = false;
   for (const m of messages) {
     if (collapsed.indexOf(m.id) !== -1) continue;
     const el = doc.createElement('div');
     el.setAttribute('data-legacy-message-id', m.id);
+    if (!senderPlaced && m.id === messages[0].id) { el.appendChild(sender); senderPlaced = true; }
     doc.body.appendChild(el);
   }
+  if (!senderPlaced) doc.body.insertBefore(sender, subject.nextSibling);
 
   const settled = await waitFor(() => {
     const banner = doc.getElementById('gsi-banner');
@@ -422,6 +431,127 @@ async function openThread(session, {
       email: 'a@alpha.test', messageId: 'aaa111', auth: trusted, ai: 'Ok',
     });
     check('Trusted+OK shows when this tab has not shown the prompt yet', afterUnseen.prompt === true);
+  }
+
+  console.log('envelope matches no sender: AI is skipped (unavailable), the banner settles');
+  {
+    // The strip's sender leaves the DOM while getSenderInfo is in flight, so
+    // extractEmailData(envelope) finds no .gD[email] and returns null. The AI
+    // must not analyze another message: no gsi-analyze-email is sent, the AI
+    // line is hidden, and the review prompt is skipped (sender-unmatched).
+    const session = boot(eligibleStore());
+    const { window, scripted, skips } = session;
+    scripted.auth = { rawHeaderBlock: PASS_AR };
+    scripted.ai = 'Ok';
+    const runtime = window.chrome.runtime;
+    const realSend = runtime.sendMessage;
+    runtime.sendMessage = (msg, cb) => {
+      if (msg && msg.action === 'getSenderInfo') {
+        for (const g of window.document.querySelectorAll('.gD[email]')) g.remove();
+      }
+      return realSend(msg, cb);
+    };
+    const doc = window.document;
+    doc.body.textContent = '';
+    const subject = doc.createElement('div');
+    subject.className = 'hP';
+    subject.textContent = 'Subject';
+    const msgEl = doc.createElement('div');
+    msgEl.setAttribute('data-legacy-message-id', 'eee555');
+    const sender = doc.createElement('span');
+    sender.className = 'gD';
+    sender.setAttribute('email', 'gone@epsilon.test');
+    msgEl.appendChild(sender);
+    doc.body.append(subject, msgEl);
+
+    const banner = await waitFor(() => {
+      const b = doc.getElementById('gsi-banner');
+      if (!b) return false;
+      const pill = b.querySelector('.gsi-pill-verdict');
+      const aiLine = b.querySelector('.gsi-ai-line');
+      if (!pill || pill.textContent === 'Checking') return false;
+      if (!aiLine || aiLine.style.display !== 'none') return false;
+      return b;
+    }, 4000);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    check('no-sender: banner settles with the AI line hidden', !!banner);
+    check('no-sender: no gsi-analyze-email request was sent', scripted.analyzed.length === 0);
+    const pill = banner && banner.querySelector('.gsi-pill-verdict');
+    check('no-sender: verdict pill settled', !!pill && pill.textContent !== 'Checking');
+    const sparkle = banner && banner.querySelector('.gsi-gemini-icon');
+    check('no-sender: Gemini sparkle hidden', !sparkle || sparkle.style.display === 'none');
+    // Eligible store + Trusted auth, but the sender was never matched to a
+    // message (#81 review): the AI was skipped for that reason, not because
+    // it is unavailable, so the rating prompt must not show.
+    check('no-sender: review prompt does not show when the sender is unmatched',
+      !!banner && !banner.querySelector('.gsi-review-prompt'));
+    check('no-sender: skip logged as sender-unmatched',
+      skips.includes('[GSI review] sender-unmatched'));
+  }
+
+  console.log('own latest reply confirmed: banner switches once, no refetch loop; expanding another message rebuilds');
+  {
+    const session = boot(eligibleStore()); // account me@mine.test (ACCOUNT_TITLE)
+    const { window, scripted } = session;
+    const doc = window.document;
+    scripted.ai = 'Ok';
+    // External message: inbound (Authentication-Results). Your reply: no
+    // Authentication-Results and no Delivered-To, so isSentByMeHeaders confirms it.
+    scripted.authById = {
+      ext001: { rawHeaderBlock: 'From: Ann <ann@alpha.test>\nDelivered-To: me@mine.test\n' + PASS_AR },
+      own002: { rawHeaderBlock: 'From: Me <me@mine.test>\nTo: ann@alpha.test\nDate: Mon, 28 Dec 2026 13:00:00 +0000' },
+      ext003: { rawHeaderBlock: 'From: Cy <cy@gamma.test>\nDelivered-To: me@mine.test\n' + PASS_AR },
+    };
+    scripted.auth = scripted.authById.ext001;
+    const fetches = {};
+    window.addEventListener('message', (event) => {
+      const d = event.data || {};
+      if (d.type === 'gsi-fetch-headers') fetches[d.messageId] = (fetches[d.messageId] || 0) + 1;
+    });
+    let bannersInserted = 0;
+    new window.MutationObserver((records) => {
+      for (const r of records) for (const n of r.addedNodes) if (n.id === 'gsi-banner') bannersInserted++;
+    }).observe(doc.body, { childList: true, subtree: true });
+
+    const msg = (id, email, name) => {
+      const el = doc.createElement('div');
+      el.setAttribute('data-legacy-message-id', id);
+      const g = doc.createElement('span');
+      g.className = 'gD';
+      g.setAttribute('email', email);
+      g.textContent = name;
+      el.appendChild(g);
+      return el;
+    };
+    doc.body.textContent = '';
+    const subject = doc.createElement('h2');
+    subject.className = 'hP';
+    subject.setAttribute('data-legacy-thread-id', 'ext001');
+    subject.textContent = 'Thread subject';
+    doc.body.append(subject, msg('ext001', 'ann@alpha.test', 'Ann'), msg('own002', 'me@mine.test', 'Me'));
+
+    const domainText = () => {
+      const b = doc.getElementById('gsi-banner');
+      const d = b && b.querySelector('.gsi-strip-domain');
+      return d ? d.textContent : '';
+    };
+    const switched = await waitFor(() => /alpha\.test/.test(domainText()), 4000);
+    check('own reply confirmed: banner switches to the external sender', !!switched, domainText());
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const afterSettle = { ...fetches };
+    const bannersAfterSettle = bannersInserted;
+    check('own reply confirmed: each message id fetched at most twice (no confirm/rebuild/refetch loop)',
+      Object.values(afterSettle).every((n) => n <= 2), afterSettle);
+    check('own reply confirmed: banner rebuilt a bounded number of times (<= 2)', bannersAfterSettle <= 2, bannersAfterSettle);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    check('own reply confirmed: no further fetches once settled', JSON.stringify(fetches) === JSON.stringify(afterSettle), fetches);
+    check('own reply confirmed: no further rebuilds once settled', bannersInserted === bannersAfterSettle, bannersInserted);
+
+    // Expanding a newer message from another sender changes the banner key.
+    doc.body.appendChild(msg('ext003', 'cy@gamma.test', 'Cy'));
+    const moved = await waitFor(() => /gamma\.test/.test(domainText()), 4000);
+    check('expanding another sender\'s message rebuilds the banner for it', !!moved, domainText());
+    check('that rebuild added exactly one banner', bannersInserted === bannersAfterSettle + 1, bannersInserted - bannersAfterSettle);
   }
 
   console.log('HTML path: spoofed pass values on authData are ignored by the banner');
@@ -993,7 +1123,8 @@ async function openThread(session, {
     // jsdom has no innerText; extractEmailData reads it.
     Object.defineProperty(bodyText, 'innerText', { get() { return this.textContent; } });
     body.appendChild(bodyText);
-    doc.body.append(subject, sender, msg, body);
+    msg.append(sender, body);
+    doc.body.append(subject, msg);
     const analyzing = await waitFor(() => {
       const t = doc.querySelector('#gsi-banner .gsi-ai-line-text');
       return t && /Analyz/.test(t.textContent) ? t : false;
@@ -1002,6 +1133,39 @@ async function openThread(session, {
     doc.body.textContent = ''; // user navigates away: banner leaves the DOM
     await new Promise((resolve) => setTimeout(resolve, 1300));
     check('disconnect: no gsi-analyze-email is posted after the banner is gone', scripted.analyzed.length === 0);
+  }
+
+  console.log('withheld body (not rendered): re-extracted once, no EMPTY pill, no empty-body signal to the AI');
+  {
+    const session = boot(eligibleStore());
+    const { window, scripted } = session;
+    scripted.auth = { rawHeaderBlock: PASS_AR };
+    scripted.ai = 'Ok';
+    const doc = window.document;
+    doc.body.textContent = '';
+    const subject = doc.createElement('div');
+    subject.className = 'hP';
+    subject.textContent = 'Subject';
+    const msg = doc.createElement('div');
+    msg.setAttribute('data-legacy-message-id', 'bbb777');
+    const sender = doc.createElement('span');
+    sender.className = 'gD';
+    sender.setAttribute('email', 'body@withheld.test');
+    const body = doc.createElement('div');
+    body.className = 'a3s';
+    body.textContent = 'Text that is in the DOM but not rendered';
+    let bodyChecks = 0;
+    // checkVisibility false: the body is withheld (bodyUnavailable)
+    body.checkVisibility = () => { bodyChecks++; return false; };
+    msg.append(sender, body);
+    doc.body.append(subject, msg);
+    const sent = await waitFor(() => scripted.analyzed[0] || false, 4000);
+    check('withheld body: the AI request is sent', !!sent);
+    check('withheld body: extractEmailData ran again after the 500 ms retry', bodyChecks >= 2);
+    check('withheld body: payload marks bodyUnavailable', !!sent && sent.bodyUnavailable === true);
+    check('withheld body: payload carries no empty-body signal', !!sent && sent.isEmptyBody === false && sent.bodyText === '');
+    const empty = Array.from(doc.querySelectorAll('#gsi-banner .gsi-pill-warn')).find((p) => p.textContent === 'EMPTY');
+    check('withheld body: EMPTY pill stays hidden', !!empty && empty.style.display === 'none');
   }
 
   console.log('thread participants: Gmail display timezone differs from the browser timezone');

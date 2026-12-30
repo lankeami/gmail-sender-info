@@ -31,11 +31,123 @@
     return null;
   }
 
+  /** An expanded message container: carries a legacy (hex) or data-message-id. */
+  const MESSAGE_CONTAINER_SEL = '[data-legacy-message-id], [data-message-id]';
+
+  /** Normalized (lowercased, trimmed) address; '' for null/undefined. */
+  function normEmail(v) {
+    return String(v || '').toLowerCase().trim();
+  }
+
+  /** Normalized `email` attribute of a sender element (.gD[email]); '' when absent. */
+  function senderAddr(el) {
+    return normEmail(el && el.getAttribute('email'));
+  }
+
+  /**
+   * Hex id from an element's data-message-id, or null. The only parser of
+   * that attribute: "#msg-f:<decimal>" / "#msg-a:r<decimal>" (10+ digits) and
+   * a bare decimal are converted to hex; a hex value with a letter (10+
+   * chars, e.g. "18c0000000000003") is returned as-is, never read as its
+   * digit run. Shared by getMessageId, getThreadMessageIds and
+   * getBannerSenderEl so every caller keys a message the same way.
+   */
+  function messageIdHex(el) {
+    const v = el && el.getAttribute('data-message-id');
+    if (!v) return null;
+    const toHex = (digits) => { try { return BigInt(digits).toString(16); } catch { return null; } };
+    if (/msg-[a-z]:/i.test(v)) {
+      const m = v.match(/(\d{10,})/);
+      return m ? toHex(m[1]) : null;
+    }
+    if (/^\d{10,}$/.test(v)) return toHex(v);
+    return /^[0-9a-f]{10,}$/i.test(v) ? v : null;
+  }
+
+  /**
+   * The key a message container is stored under in expandedMessageChecks:
+   * its data-legacy-message-id, else its messageIdHex(). getThreadMessageIds
+   * emits these keys and getBannerSenderEl looks them up, so both must use
+   * this one function.
+   */
+  function messageKey(el) {
+    return el.getAttribute('data-legacy-message-id') || messageIdHex(el);
+  }
+
+  /**
+   * True only when this message's fetched raw headers (expandedMessageChecks)
+   * show it was sent by you (isSentByMeHeaders). Missing, failed or inbound
+   * results are false.
+   */
+  function confirmedSentByMe(id) {
+    const result = id && expandedMessageChecks.results.get(id);
+    return !!result && isSentByMeHeaders(result) === true;
+  }
+
+  /**
+   * The .gD[email] the banner describes: the sender of the latest expanded
+   * message (MESSAGE_CONTAINER_SEL: [data-legacy-message-id] or [data-message-id], last in DOM order), not the first .gD
+   * in the DOM, which can sit in a collapsed opener with no message id.
+   * A message from your address (getAccountEmail()) is skipped only when
+   * confirmedSentByMe() holds for it, so a thread you replied to last
+   * describes the latest other sender; an unconfirmed one is described. When
+   * every expanded message is yours, the latest one is used. Falls back to
+   * the first .gD[email] only when no expanded message has one.
+   */
+  function getBannerSenderEl() {
+    const me = getAccountEmail();
+    const expanded = document.querySelectorAll(MESSAGE_CONTAINER_SEL);
+    let latestOwn = null;
+    for (let i = expanded.length - 1; i >= 0; i--) {
+      const el = expanded[i].querySelector('.gD[email]');
+      if (!el) continue;
+      if (me && senderAddr(el) === me
+        && confirmedSentByMe(messageKey(expanded[i]))) {
+        if (!latestOwn) latestOwn = el;
+        continue;
+      }
+      return el;
+    }
+    return latestOwn || document.querySelector('.gD[email]');
+  }
+
+  /**
+   * The .gD[email] for `email`, matched case-insensitively (Gmail's attribute
+   * casing can differ from the lowercased envelope). Prefers the latest match
+   * inside a message container, then any match. Null when none matches.
+   */
+  function findSenderEl(email) {
+    const want = normEmail(email);
+    if (!want) return null;
+    const all = Array.from(document.querySelectorAll('.gD[email]'))
+      .filter(el => senderAddr(el) === want);
+    for (let i = all.length - 1; i >= 0; i--) {
+      if (all[i].closest(MESSAGE_CONTAINER_SEL)) return all[i];
+    }
+    return all[0] || null;
+  }
+
+  /**
+   * The sender element for `envelopeEmail`: the banner's own element when it
+   * has that address (carries the selected message's identity, so a spoofed
+   * own-address message is not swapped for your confirmed reply), else the
+   * case-insensitive findSenderEl() match.
+   */
+  function resolveSenderEl(envelopeEmail) {
+    const want = normEmail(envelopeEmail);
+    if (!want) return getBannerSenderEl();
+    const bannerEl = getBannerSenderEl();
+    // Trusted only when it sits in an expanded message container.
+    if (bannerEl && bannerEl.closest(MESSAGE_CONTAINER_SEL)
+      && senderAddr(bannerEl) === want) return bannerEl;
+    return findSenderEl(want);
+  }
+
   /**
    * Extract sender email from the currently open email view.
    */
   function getEmailFromView() {
-    const el = document.querySelector('.gD[email]');
+    const el = getBannerSenderEl();
     if (el) {
       const email = el.getAttribute('email');
       if (email && email.includes('@')) return email.toLowerCase().trim();
@@ -269,55 +381,78 @@
    * Extract the message ID for the currently viewed email.
    * Gmail's view=om endpoint needs a hex message ID.
    *
-   * Strategies:
-   * 1. data-legacy-message-id — hex format, works directly
-   * 2. data-message-id — may be #msg-f:DECIMAL, convert to hex via BigInt
-   * 3. URL hash — thread ID, may not work with view=om
+   * Strategies (fail closed: never another sender's message):
+   * 1. resolveSenderEl(envelopeEmail) — the banner's own sender element when
+   *    it has that address and sits in an expanded message, else the
+   *    case-insensitive findSenderEl() match — then the data-legacy-message-id
+   *    of its closest container.
+   * 2. Walk up from that sender for data-message-id (#msg-f:DECIMAL, converted
+   *    to hex via BigInt; see messageIdHex()).
+   * 3. The single expanded message — 3a one data-legacy-message-id, else 3b
+   *    one data-message-id — only when contradicts() is false: the matched
+   *    sender is inside it and it holds no other sender's .gD[email]. With
+   *    several expanded messages, a contradicted one, or a sole
+   *    data-message-id that messageIdHex() cannot parse, return null
+   *    (verdict Caution).
+   * 4. URL hash — only when no message element exists; a thread token that
+   *    may not work with view=om.
    */
-  function getMessageId() {
-    // Strategy 1: data-legacy-message-id (broad search — hex format)
-    const legacyEl = document.querySelector('[data-legacy-message-id]');
-    if (legacyEl) {
-      const id = legacyEl.getAttribute('data-legacy-message-id');
-      if (id) return { id, source: 'legacy' };
+  function getMessageId(envelopeEmail) {
+    // The message the strip describes: its sender, matched case-insensitively
+    // (findSenderEl), or the latest expanded sender with no envelope.
+    const senderEl = resolveSenderEl(envelopeEmail);
+
+    // Strategy 1: walk up from the strip's sender to its message container
+    if (senderEl) {
+      const container = senderEl.closest('[data-legacy-message-id]');
+      const id = container && container.getAttribute('data-legacy-message-id');
+      if (id) return { id, source: 'legacy-sender' };
     }
 
     // Strategy 2: Walk up from sender to find data-message-id
-    const senderEl = document.querySelector('.gD[email]');
     if (senderEl) {
       let el = senderEl;
       while (el && el !== document.body) {
-        const msgId = el.getAttribute('data-message-id');
-        if (msgId) {
-          // May be "#msg-f:1234567890" or "#msg-a:r1234567890" — extract decimal → hex
-          const decMatch = msgId.match(/(\d{10,})/);
-          if (decMatch) {
-            try {
-              return { id: BigInt(decMatch[1]).toString(16), source: 'data-msg-id' };
-            } catch { /* fall through */ }
-          }
-          // If already hex-looking
-          if (/^[0-9a-f]{10,}$/i.test(msgId)) return { id: msgId, source: 'data-msg-id-hex' };
-        }
+        const id = messageIdHex(el);
+        if (id) return { id, source: 'data-msg-id' };
         el = el.parentElement;
       }
     }
 
-    // Strategy 2b: Broad search for data-message-id
-    const allMsgEls = document.querySelectorAll('[data-message-id]');
-    for (const el of allMsgEls) {
-      const msgId = el.getAttribute('data-message-id');
-      if (!msgId) continue;
-      const decMatch = msgId.match(/(\d{10,})/);
-      if (decMatch) {
-        try {
-          return { id: BigInt(decMatch[1]).toString(16), source: 'data-msg-id-broad' };
-        } catch { /* fall through */ }
-      }
-      if (/^[0-9a-f]{10,}$/i.test(msgId)) return { id: msgId, source: 'data-msg-id-hex-broad' };
+    // Strategy 3: broad fallbacks only when they cannot pick another sender's message:
+    // exactly one expanded message. With several open, return null (Caution).
+    // The sole message is used only when nothing contradicts that it is the
+    // strip sender's: the matched sender sits outside it, or it holds a
+    // different sender's .gD[email] -> null (Caution).
+    const want = normEmail(envelopeEmail);
+    const contradicts = (container) => {
+      if (senderEl && !container.contains(senderEl)) return true;
+      if (!want) return false;
+      return Array.from(container.querySelectorAll('.gD[email]'))
+        .some(g => senderAddr(g) !== want);
+    };
+    const legacyEls = Array.from(document.querySelectorAll('[data-legacy-message-id]'))
+      .filter(el => el.getAttribute('data-legacy-message-id'));
+    // Strategy 3a: the only data-legacy-message-id element (several: fail closed)
+    if (legacyEls.length > 1) return null;
+    if (legacyEls.length === 1) {
+      if (contradicts(legacyEls[0])) return null;
+      return { id: legacyEls[0].getAttribute('data-legacy-message-id'), source: 'legacy' };
     }
 
-    // Strategy 3: URL hash (last resort — thread ID, often doesn't work)
+    // Strategy 3b: the only data-message-id element (several: fail closed)
+    const allMsgEls = Array.from(document.querySelectorAll('[data-message-id]'))
+      .filter(el => el.getAttribute('data-message-id'));
+    if (allMsgEls.length > 1) return null;
+    if (allMsgEls.length === 1 && contradicts(allMsgEls[0])) return null;
+    if (allMsgEls.length === 1) {
+      const id = messageIdHex(allMsgEls[0]);
+      // Unparseable id: fail closed rather than fall through to the hash
+      return id ? { id, source: 'data-msg-id-broad' } : null;
+    }
+
+    // Strategy 4: URL hash (last resort, only with no message element — a
+    // thread ID, often doesn't work)
     const hash = window.location.hash;
     const hashMatch = hash.match(/[/#]([A-Za-z0-9_-]{10,})$/);
     if (hashMatch) return { id: hashMatch[1], source: 'hash' };
@@ -395,7 +530,8 @@
 
   /**
    * Message IDs in the open thread that view=om can authenticate.
-   * Sources: every expanded [data-legacy-message-id] (the latest message is
+   * Sources: every expanded [data-legacy-message-id] (a [data-message-id]-only
+   * message as its messageIdHex() hex id; the latest message is
    * the last in DOM order) and the thread's first message
    * (h2.hP[data-legacy-thread-id]). Never expands collapsed messages.
    * Returns { ids }: newest first, deduped, at most THREAD_MESSAGE_CAP.
@@ -408,8 +544,10 @@
     const room = threadId ? THREAD_MESSAGE_CAP - 1 : THREAD_MESSAGE_CAP;
     const seen = new Set();
     const ordered = [];
-    const expanded = Array.from(root.querySelectorAll('[data-legacy-message-id]'))
-      .map(el => el.getAttribute('data-legacy-message-id'));
+    // messageKey(): a message with only data-message-id is emitted as its hex
+    // id, the same key getBannerSenderEl looks up.
+    const expanded = Array.from(root.querySelectorAll(MESSAGE_CONTAINER_SEL))
+      .map(messageKey);
     for (let i = expanded.length - 1; i >= 0 && ordered.length < room; i--) {
       const v = String(expanded[i] || '').trim();
       if (!v || v === threadId || seen.has(v)) continue;
@@ -1578,6 +1716,9 @@
       label = `${plural(count, 'person', 'people')} · ${plural(rows.length, 'org', 'orgs')} · `
         + (uncheckedN > 0 ? `${uncheckedN} not checked` : 'all checks pass');
     }
+    // The chip may be truncated with an ellipsis in a narrow strip, so the
+    // tooltip always carries the full participant text.
+    chip.title = label;
 
     while (list.firstChild) list.removeChild(list.firstChild);
     for (const row of rows) {
@@ -2115,7 +2256,7 @@
     };
 
     (async () => {
-      const msgResult = getMessageId();
+      const msgResult = getMessageId(envelopeEmail);
       if (!msgResult) {
         finish('caution');
         return;
@@ -2315,17 +2456,143 @@
   // --- AI Spam/Phishing Analysis ---
 
   /**
+   * Gmail rewrites links through www.google.com/url?q= — return the actual
+   * URL. Exact host only: the href is sender-controlled, so a lookalike
+   * (evilgoogle.com, google.com.attacker.net) is returned as-is.
+   */
+  function realLinkUrl(href) {
+    try {
+      const parsed = new URL(href);
+      if (/^(www\.)?google\.com$/i.test(parsed.hostname) && parsed.pathname === '/url') {
+        return parsed.searchParams.get('q') || href;
+      }
+    } catch { /* invalid URL, use as-is */ }
+    return href;
+  }
+
+  /** The http(s) origin of `url`, or null for any other scheme or an invalid URL. */
+  function httpOrigin(url) {
+    try {
+      const u = new URL(url);
+      return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : null;
+    } catch { return null; }
+  }
+
+  /**
+   * Strict rendering check: false when the element is not rendered, is
+   * transparent, visibility:hidden or skipped by content-visibility. True
+   * when checkVisibility is unavailable.
+   */
+  function isRendered(el) {
+    return !el || typeof el.checkVisibility !== 'function'
+      || el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true });
+  }
+
+  /** Plain checkVisibility: true when the element has a layout box. */
+  function hasLayoutBox(el) {
+    return !el || typeof el.checkVisibility !== 'function' || el.checkVisibility();
+  }
+
+  /**
+   * Whether text directly inside `parent` is shown: isRendered and a
+   * computed font size of at least 2px. Results are memoized in `cache`
+   * (a Map scoped to one extraction).
+   */
+  function isTextShown(parent, cache) {
+    if (!parent) return false;
+    if (cache.has(parent)) return cache.get(parent);
+    let ok = isRendered(parent);
+    if (ok && typeof window.getComputedStyle === 'function') {
+      if (parseFloat(window.getComputedStyle(parent).fontSize) < 2) ok = false;
+    }
+    cache.set(parent, ok);
+    return ok;
+  }
+
+  /** The non-blank text nodes under `root`. */
+  function textNodesOf(root) {
+    const out = [];
+    const walker = root.ownerDocument.createTreeWalker(root, 4 /* SHOW_TEXT */);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (n.nodeValue.trim()) out.push(n);
+    }
+    return out;
+  }
+
+  /**
+   * Visible text of `root`. innerText still includes descendants that are
+   * opacity:0 or set in a 0/1px font, so each text node is kept only when
+   * isTextShown(its parent). With nothing hidden, innerText is used as-is
+   * (keeps its line breaks).
+   */
+  function shownTextOf(root, cache) {
+    const nodes = textNodesOf(root);
+    const shown = nodes.filter(n => isTextShown(n.parentElement, cache));
+    if (shown.length === nodes.length && typeof root.innerText === 'string') return root.innerText;
+    return shown.map(n => n.nodeValue).join(' ').replace(/[ \t]+/g, ' ').trim();
+  }
+
+  /**
+   * Links in a rendered email body, for the AI. Visible links (text a reader
+   * can see, or a rendered image) fill up to 20 slots first, deduped by full
+   * real URL. Concealed ones (laid out but transparent / visibility:hidden /
+   * tiny-font text) get a separate cap of 5 and are sent as their http(s)
+   * origin only with the fixed text "(hidden link)", deduped by origin and
+   * skipping any origin a visible link covers, so concealed wording, paths
+   * and queries never reach the AI and a hidden link can never suppress a
+   * visible one. A link counts as laid out when it or any descendant has a
+   * box (covers display:contents); mailto: and boxless links are dropped.
+   */
+  function collectBodyLinks(visibleBody, cache) {
+    const isVisible = (a) => textNodesOf(a).some(n => isTextShown(n.parentElement, cache))
+      || Array.from(a.querySelectorAll('img, svg, picture, video, canvas')).some(m => isRendered(m));
+    const isLaidOut = (a) => hasLayoutBox(a) || Array.from(a.querySelectorAll('*')).some(hasLayoutBox);
+    const anchors = Array.from(visibleBody.querySelectorAll('a[href]')).filter((a) => {
+      const href = a.getAttribute('href');
+      return href && !href.startsWith('mailto:') && isLaidOut(a);
+    });
+    const shown = [];
+    const seenShown = new Set();
+    const shownOrigins = new Set();
+    for (const a of anchors) {
+      if (shown.length >= 20) break;
+      if (!isVisible(a)) continue;
+      const url = realLinkUrl(a.getAttribute('href'));
+      if (seenShown.has(url)) continue;
+      seenShown.add(url);
+      const origin = httpOrigin(url);
+      if (origin) shownOrigins.add(origin);
+      shown.push({ href: url, text: shownTextOf(a, cache).trim().substring(0, 100) });
+    }
+    const concealed = [];
+    const seenConcealed = new Set();
+    for (const a of anchors) {
+      if (concealed.length >= 5) break;
+      if (isVisible(a)) continue;
+      const origin = httpOrigin(realLinkUrl(a.getAttribute('href')));
+      if (!origin || shownOrigins.has(origin) || seenConcealed.has(origin)) continue;
+      seenConcealed.add(origin);
+      concealed.push({ href: origin, text: '(hidden link)' });
+    }
+    return shown.concat(concealed);
+  }
+
+  /**
    * Extract structured email data from the DOM for AI analysis.
-   * Returns { displayName, senderEmail, subject, bodyText, links }.
+   * Returns { displayName, senderEmail, subject, bodyText, links, isEmptyBody,
+   * bodyUnavailable }.
    */
   function extractEmailData(envelopeEmail) {
-    // Scope selectors to the specific message container (conversation view safety)
-    const senderSelector = envelopeEmail ? `.gD[email="${CSS.escape(envelopeEmail)}"]` : '.gD[email]';
-    let senderEl = document.querySelector(senderSelector);
-    if (!senderEl) senderEl = document.querySelector('.gD[email]');
+    // Scope selectors to the specific message container (conversation view
+    // safety). With an envelope that matches no sender, return null: the AI
+    // must never analyze another sender's message.
+    const senderEl = resolveSenderEl(envelopeEmail);
+    if (envelopeEmail && !senderEl) return null;
     const displayName = senderEl ? senderEl.textContent.trim() : '';
 
-    const msgContainer = (senderEl && (senderEl.closest('.adn') || senderEl.closest('.gs'))) || document;
+    const container = senderEl
+      && (senderEl.closest('.adn') || senderEl.closest('.gs') || senderEl.closest(MESSAGE_CONTAINER_SEL));
+    const msgContainer = container || document;
 
     // Subject line
     const subjectEl = msgContainer.querySelector('.hP') || document.querySelector('.hP');
@@ -2333,40 +2600,29 @@
 
     // Body text (truncated to ~2000 chars to fit token limits)
     // AMP emails (e.g. Google Docs sharing) may not use .a3s — fall back to .ii
-    const bodyEl = msgContainer.querySelector('.ii .a3s')
-      || document.querySelector('.ii .a3s')
-      || msgContainer.querySelector('.ii')
-      || document.querySelector('.ii');
-    const bodyText = bodyEl ? bodyEl.innerText.substring(0, 2000) : '';
+    // Once a message container is resolved, its body is the only source. A
+    // resolved sender with no container gets no body (never another sender's);
+    // document-wide fallbacks apply only when there is no sender at all.
+    const bodyEl = container
+      ? (container.querySelector('.ii .a3s') || container.querySelector('.a3s') || container.querySelector('.ii'))
+      : (senderEl ? null : (document.querySelector('.ii .a3s') || document.querySelector('.ii')));
+    // Rendered text only: textContent would include hidden text a sender can
+    // use to steer the AI. Not rendered (isRendered false): treat as no body.
+    const visibleBody = bodyEl && isRendered(bodyEl) ? bodyEl : null;
+    const shownCache = new Map();
+    const bodyText = visibleBody ? shownTextOf(visibleBody, shownCache).substring(0, 2000) : '';
+    const links = visibleBody ? collectBodyLinks(visibleBody, shownCache) : [];
 
-    // Links in the body
-    const links = [];
-    if (bodyEl) {
-      const anchors = bodyEl.querySelectorAll('a[href]');
-      for (const a of anchors) {
-        if (links.length >= 20) break;
-        const href = a.getAttribute('href');
-        const text = a.textContent.trim();
-        if (href && !href.startsWith('mailto:')) {
-          // Gmail rewrites links through google.com/url?q= — extract actual URL
-          let actualUrl = href;
-          try {
-            const parsed = new URL(href);
-            if (parsed.hostname.includes('google.com') && parsed.pathname === '/url') {
-              actualUrl = parsed.searchParams.get('q') || href;
-            }
-          } catch { /* invalid URL, use as-is */ }
-          links.push({ href: actualUrl, text: text.substring(0, 100) });
-        }
-      }
-    }
-
-    // A truly empty email has no text AND no meaningful HTML structure.
-    // AMP/rich emails may have empty innerText but substantial child elements.
+    // Body withheld (no body in the resolved container, or not rendered):
+    // bodyUnavailable, never reported as an empty email (no EMPTY pill, no AI
+    // empty-body signal). A truly empty email is a rendered body with no text
+    // AND no meaningful HTML structure; AMP/rich emails may have empty
+    // innerText but substantial child elements.
+    const bodyUnavailable = !visibleBody;
     const textEmpty = !bodyText || bodyText.trim().length < 10;
-    const hasRichContent = bodyEl && (bodyEl.children.length > 2 || bodyEl.innerHTML.length > 200);
-    const isEmptyBody = textEmpty && !hasRichContent;
-    return { displayName, senderEmail: envelopeEmail, subject, bodyText, links, isEmptyBody };
+    const hasRichContent = !!visibleBody && (visibleBody.children.length > 2 || visibleBody.innerHTML.length > 200);
+    const isEmptyBody = !bodyUnavailable && textEmpty && !hasRichContent;
+    return { displayName, senderEmail: envelopeEmail, subject, bodyText, links, isEmptyBody, bodyUnavailable };
   }
 
   const AI_MIN_CHROME_VERSION = 138;
@@ -2576,10 +2832,18 @@
     );
   }
 
-  function removeBanner() {
+  /**
+   * Remove the banner. Checked message results (incl. sent-by-you
+   * confirmations) are reset only when leaving the email view; a rebuild in
+   * the same thread passes { keepChecks: true }, since clearing them there
+   * would flip the banner back and loop (confirm, rebuild, reset, refetch).
+   * A thread change is still reset by checkExpandedMessages().
+   */
+  function removeBanner({ keepChecks = false } = {}) {
     const existing = document.getElementById('gsi-banner');
     if (existing) existing.remove();
     currentBannerEmail = null;
+    if (keepChecks) return;
     expandedMessageChecks.threadId = null;
     expandedMessageChecks.results = new Map();
     expandedMessageChecks.pending = new Set();
@@ -2649,9 +2913,10 @@
 
     // Strategy 2: Broader search — find any img near .gD[email] with googleusercontent src.
     // Skip images inside the message body (.a3s, .ii) to prevent spoofing.
-    const senderEl = document.querySelector(`.gD[email="${CSS.escape(envelopeEmail)}"]`) || document.querySelector('.gD[email]');
+    // The same message as the verdict (resolveSenderEl); no match, no photo.
+    const senderEl = resolveSenderEl(envelopeEmail);
     if (senderEl) {
-      const container = senderEl.closest('[data-message-id]')
+      const container = senderEl.closest(MESSAGE_CONTAINER_SEL)
         || senderEl.closest('.gE') || senderEl.closest('.gs')
         || senderEl.closest('.adn');
       // Gmail may render the avatar as a sibling of .gE (in a .go container
@@ -2773,6 +3038,7 @@
     if (verdicts.peopleWarning) return 'warning';
     if (verdicts.auth !== 'trusted') return 'auth-pending';
     if (verdicts.aiDone !== true) return 'ai-pending';
+    if (verdicts.senderUnmatched) return 'sender-unmatched';
     if (verdicts.ai === 'Caution' || verdicts.ai === 'Reject') return 'warning';
     if (verdicts.peopleDone === false) return 'people-pending';
     if (state.shownThisTab) return 'shown-this-tab';
@@ -2923,6 +3189,8 @@
   /**
    * Verdict inputs for the review prompt; delayed is a DELAYED (timestamp anomaly)
    * warning and peopleWarning a failed / unverified-sender / flagged people row.
+   * senderUnmatched: the AI was skipped because the strip's sender could not
+   * be tied to a message, so the email was never fully checked (no prompt).
    */
   function reviewVerdicts(bannerState) {
     return {
@@ -2932,6 +3200,7 @@
       delayed: !!bannerState.delayed,
       peopleWarning: !!bannerState.peopleWarning,
       peopleDone: bannerState.peopleDone,
+      senderUnmatched: !!bannerState.senderUnmatched,
     };
   }
 
@@ -2992,7 +3261,7 @@
   }
 
   function insertBanner(info, envelopeEmail) {
-    removeBanner();
+    removeBanner({ keepChecks: true });
 
     const subjectEl = document.querySelector('.hP');
     if (!subjectEl) return;
@@ -3358,7 +3627,7 @@
       setTimeout(() => { if (banner.isConnected) matchBodyWidth(); }, 1000);
     }
 
-    currentBannerEmail = info.fullDomain;
+    currentBannerEmail = bannerKey(envelopeEmail);
 
     // AI spam/phishing analysis (async, won't block banner render)
     const runAiFlow = async (attempt = 0) => {
@@ -3450,13 +3719,26 @@
       let emailData = extractEmailData(envelopeEmail);
 
       // Body may not be rendered yet — retry before committing to empty
-      if (emailData.isEmptyBody) {
+      if (emailData && (emailData.isEmptyBody || emailData.bodyUnavailable)) {
         await new Promise(r => setTimeout(r, 500));
         if (!banner.isConnected) return;
         emailData = extractEmailData(envelopeEmail);
       }
+      // The strip's sender could not be matched to a message: skip analysis
+      // rather than analyze another sender's mail. senderUnmatched keeps the
+      // review prompt hidden: this is not the same as AI being unavailable.
+      if (!emailData) {
+        geminiIcon.style.display = 'none';
+        aiLine.style.display = 'none';
+        bannerState.aiUnavailable = true;
+        bannerState.senderUnmatched = true;
+        bannerState.aiDone = true;
+        if (typeof bannerState.onVerdict === 'function') bannerState.onVerdict();
+        syncIntroLine();
+        return;
+      }
 
-      const msgResult = getMessageId();
+      const msgResult = getMessageId(envelopeEmail);
       if (msgResult) {
         emailData.messageId = msgResult.id;
         const cached = securityCache.get(msgResult.id);
@@ -3621,7 +3903,7 @@
 
     // Detect original sender for Google Groups / mailing list emails
     (async () => {
-      const msgResult = getMessageId();
+      const msgResult = getMessageId(envelopeEmail);
       if (!msgResult) return;
 
       const result = await fetchEmailHeaders(msgResult.id);
@@ -3928,17 +4210,27 @@
     })();
   }
 
+  /**
+   * Banner refresh key: the full sender address plus the resolved message id,
+   * so expanding a different message (same domain or not) rebuilds the banner
+   * instead of leaving another message's verdict on screen.
+   */
+  function bannerKey(email) {
+    const msg = getMessageId(email);
+    return `${normEmail(email)}|${msg ? msg.id : ''}`;
+  }
+
   async function processEmailView() {
     const email = getEmailFromView();
     if (!email) return;
 
-    const domain = email.split('@')[1];
     // If Gmail keyboard navigation destroyed the banner DOM, reset tracking
     if (currentBannerEmail && !document.getElementById('gsi-banner')) {
       currentBannerEmail = null;
     }
-    // Don't re-insert if already showing for this domain
-    if (currentBannerEmail === domain) return;
+    // Don't re-insert if already showing for this sender and message
+    const key = bannerKey(email);
+    if (currentBannerEmail === key) return;
 
     const info = await requestSenderInfo(email);
     if (!info) return;

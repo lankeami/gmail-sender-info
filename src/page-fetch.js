@@ -182,60 +182,91 @@ function parsePrintViewSender(cell) {
  * Gmail UI, e.g. German "An:"), every record is marked `recipientsUnchecked`,
  * so the banner shows a neutral "Recipients not checked" row (not a warning)
  * instead of a falsely clean list.
+ *
+ * The `gsi-print-view` policy and toPrintViewHTML() live in this closure:
+ * page-fetch.js is a classic MAIN-world script, so a top-level binding would
+ * let any script on mail.google.com mint TrustedHTML from the identity
+ * policy. Only parsePrintViewParticipants (which returns plain records) is
+ * global.
  * @param {string} html
  * @returns {Array<{from: {name: string, email: string}, date: string,
  *   to: Array<{name: string, email: string}>, cc: Array<{name: string, email: string}>}>}
  */
-function parsePrintViewParticipants(html) {
-  if (typeof html !== 'string' || !html) return [];
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
-  const messages = [];
-  let sawLabel = false;
-  let sawHeaderText = false;
-  for (const table of doc.querySelectorAll('table.message')) {
-    if (table.parentElement && table.parentElement.closest('table.message')) continue;
-    const rows = Array.from(table.rows);
-    if (!rows.length) continue;
+var parsePrintViewParticipants = (() => {
+  /** Cached `gsi-print-view` Trusted Types policy, created on first use. */
+  let printViewPolicy = null;
 
-    const senderRow = rows[0];
-    const cells = Array.from(senderRow.cells);
-    if (!cells.length || senderRow.querySelector('table')) continue;
-    const senderCell = cells[0];
-    // Fail closed: an unreadable sender keeps its record (and To/Cc), marked
-    // unparsed, so the banner can warn instead of silently dropping it.
-    const from = parsePrintViewSender(senderCell);
-    const date = cells.length > 1 ? clean(cells[cells.length - 1].textContent) : '';
-
-    const to = [];
-    const cc = [];
-    let ambiguous = false;
-    for (const row of rows.slice(1)) {
-      if (row.querySelector('table')) break; // body row: stop before it
-      const divs = Array.from(row.querySelectorAll('div')).filter(d => !d.querySelector('div'));
-      const lines = divs.length ? divs.map(d => d.textContent) : row.textContent.split(/\r?\n/);
-      for (const line of lines) {
-        const text = clean(line);
-        if (text) sawHeaderText = true;
-        const m = text.match(/^(To|Cc)\s*:\s*(.*)$/i);
-        if (!m) continue;
-        sawLabel = true;
-        const parsedList = parsePrintViewAddressList(m[2]);
-        if (parsedList.ambiguous) ambiguous = true;
-        (m[1].toLowerCase() === 'to' ? to : cc).push(...parsedList.addresses);
-      }
+  /**
+   * Wrap print-view HTML for the inert DOMParser parse in
+   * parsePrintViewParticipants(). Gmail enforces Trusted Types in the MAIN world,
+   * where a plain string passed to DOMParser throws. The `gsi-print-view` policy
+   * (identity createHTML) is created lazily once and reused. It must never feed a
+   * live DOM sink. Returns the plain string only when `window.trustedTypes` is
+   * absent. If createPolicy throws, the error propagates (fail closed: the
+   * participants fetch rejects and the chip stays hidden; no plain-string retry).
+   * @param {string} html
+   * @returns {TrustedHTML|string}
+   */
+  function toPrintViewHTML(html) {
+    const tt = window.trustedTypes;
+    if (!tt) return html;
+    if (!printViewPolicy) {
+      printViewPolicy = tt.createPolicy('gsi-print-view', { createHTML: (s) => s });
     }
-    const record = from ? { from, date, to, cc } : { from: null, unparsed: true, date, to, cc };
-    if (ambiguous) record.ambiguous = true;
-    messages.push(record);
+    return printViewPolicy.createHTML(html);
   }
-  // Recipient rows but no recognized label anywhere: labels are probably
-  // localized, so fail closed rather than report no To/Cc people.
-  // Neutral, not ambiguous: a whole-thread "recipients not checked" state, so
-  // a non-English Gmail UI does not raise a permanent amber warning.
-  if (sawHeaderText && !sawLabel) for (const record of messages) record.recipientsUnchecked = true;
-  return messages;
-}
+
+  return function parsePrintViewParticipants(html) {
+    if (typeof html !== 'string' || !html) return [];
+    const doc = new DOMParser().parseFromString(toPrintViewHTML(html), 'text/html');
+    const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+    const messages = [];
+    let sawLabel = false;
+    let sawHeaderText = false;
+    for (const table of doc.querySelectorAll('table.message')) {
+      if (table.parentElement && table.parentElement.closest('table.message')) continue;
+      const rows = Array.from(table.rows);
+      if (!rows.length) continue;
+
+      const senderRow = rows[0];
+      const cells = Array.from(senderRow.cells);
+      if (!cells.length || senderRow.querySelector('table')) continue;
+      const senderCell = cells[0];
+      // Fail closed: an unreadable sender keeps its record (and To/Cc), marked
+      // unparsed, so the banner can warn instead of silently dropping it.
+      const from = parsePrintViewSender(senderCell);
+      const date = cells.length > 1 ? clean(cells[cells.length - 1].textContent) : '';
+
+      const to = [];
+      const cc = [];
+      let ambiguous = false;
+      for (const row of rows.slice(1)) {
+        if (row.querySelector('table')) break; // body row: stop before it
+        const divs = Array.from(row.querySelectorAll('div')).filter(d => !d.querySelector('div'));
+        const lines = divs.length ? divs.map(d => d.textContent) : row.textContent.split(/\r?\n/);
+        for (const line of lines) {
+          const text = clean(line);
+          if (text) sawHeaderText = true;
+          const m = text.match(/^(To|Cc)\s*:\s*(.*)$/i);
+          if (!m) continue;
+          sawLabel = true;
+          const parsedList = parsePrintViewAddressList(m[2]);
+          if (parsedList.ambiguous) ambiguous = true;
+          (m[1].toLowerCase() === 'to' ? to : cc).push(...parsedList.addresses);
+        }
+      }
+      const record = from ? { from, date, to, cc } : { from: null, unparsed: true, date, to, cc };
+      if (ambiguous) record.ambiguous = true;
+      messages.push(record);
+    }
+    // Recipient rows but no recognized label anywhere: labels are probably
+    // localized, so fail closed rather than report no To/Cc people.
+    // Neutral, not ambiguous: a whole-thread "recipients not checked" state, so
+    // a non-English Gmail UI does not raise a permanent amber warning.
+    if (sawHeaderText && !sawLabel) for (const record of messages) record.recipientsUnchecked = true;
+    return messages;
+  };
+})();
 
 /**
  * Fetch the complete participant list for a thread from Gmail's print view.
@@ -525,7 +556,7 @@ function buildAiUserPrompt(data) {
     `Display Name: ${untrusted(data.displayName, 200) || '(none)'}`,
     `Subject: ${untrusted(data.subject, 500) || '(none)'}`,
   ];
-  if (!data.isEmptyBody && data.bodyText) {
+  if (!data.isEmptyBody && !data.bodyUnavailable && data.bodyText) {
     lines.push(`Body (excerpt):\n| ${untrusted(data.bodyText, 2000)}`);
   }
   if (data.links && data.links.length > 0) {
@@ -542,7 +573,9 @@ function buildAiUserPrompt(data) {
   if (data.recipientStatus === 'bcc') {
     lines.push('Recipient: BCC (not in To or Cc fields)');
   }
-  if (data.isEmptyBody) {
+  if (data.bodyUnavailable) {
+    lines.push('Body: not available (not read by the extension; do not treat as empty)');
+  } else if (data.isEmptyBody) {
     lines.push('Body: (empty)');
   }
   if (data.replyToMismatch) {

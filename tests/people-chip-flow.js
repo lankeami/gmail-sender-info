@@ -203,6 +203,8 @@ console.log('\n=== people chip: all clean ===');
   check('ok: no warn/fail class', !chip.classList.contains('gsi-people-chip-warn') && !chip.classList.contains('gsi-people-chip-fail'));
   check('ok: text "4 people · 3 orgs · all checks pass ▼"',
     chip.textContent.trim() === '4 people · 3 orgs · all checks pass ▼', chip.textContent);
+  check('ok: title carries the full chip text (tooltip when truncated)',
+    chip.title === '4 people · 3 orgs · all checks pass', chip.title);
   check('ok: one row per root domain', list.querySelectorAll('.gsi-people-row').length === 3);
   check('ok: list collapsed by default (no rows visible)', visibleRows(list).length === 0);
 
@@ -246,6 +248,8 @@ console.log('\n=== people chip: sender-unchecked does not block all-clear ===');
   t.renderPeople(chip, list, { rows, uniqueCount });
   check('unchecked: still .gsi-people-chip-ok', chip.classList.contains('gsi-people-chip-ok'));
   check('unchecked: chip reads "1 not checked"', chip.textContent.includes('1 not checked'), chip.textContent);
+  check('unchecked: title carries the full chip text',
+    /people · .* orgs? · 1 not checked$/.test(chip.title) && chip.textContent.trim().startsWith(chip.title), chip.title);
   check('unchecked: list stays collapsed', visibleRows(list).length === 0);
   const initech = [...list.querySelectorAll('.gsi-people-row')].find(r => r.dataset.state === 'sender-unchecked');
   check('unchecked: row status ○', initech && initech.querySelector('.gsi-people-status').textContent.trim() === '○');

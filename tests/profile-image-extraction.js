@@ -100,9 +100,14 @@ class El {
     return remaining.length === 0;
   }
 
+  /** Selector list ("a, b"): matches when any compound selector does. */
+  _matchesList(sel) {
+    return sel.split(',').some(s => this._matches(s));
+  }
+
   querySelector(sel) {
     for (const child of this._children) {
-      if (child._matches(sel)) return child;
+      if (child._matchesList(sel)) return child;
       const found = child.querySelector(sel);
       if (found) return found;
     }
@@ -112,7 +117,7 @@ class El {
   querySelectorAll(sel) {
     const results = [];
     for (const child of this._children) {
-      if (child._matches(sel)) results.push(child);
+      if (child._matchesList(sel)) results.push(child);
       results.push(...child.querySelectorAll(sel));
     }
     return results;
@@ -154,6 +159,22 @@ const isGoogleAvatarUrl = eval(
 const isGoogleDefaultAvatarUrl = eval(
   '(' + extractFunction(srcFile, 'isGoogleDefaultAvatarUrl') + ')'
 );
+// extractProfileImageUrl finds the sender via these helpers (issue #81).
+// The full dependency set of getBannerSenderEl is loaded, so a fixture whose
+// account matches a sender exercises the sent-by-you skip instead of throwing.
+const expandedMessageChecks = { results: new Map() };
+const MESSAGE_CONTAINER_SEL = (fs.readFileSync(srcFile, 'utf8').match(/const MESSAGE_CONTAINER_SEL = '([^']+)';/) || [])[1];
+if (!MESSAGE_CONTAINER_SEL) throw new Error('MESSAGE_CONTAINER_SEL not found in src/content.js');
+const normEmail = eval('(' + extractFunction(srcFile, 'normEmail') + ')');
+const senderAddr = eval('(' + extractFunction(srcFile, 'senderAddr') + ')');
+const isSentByMeHeaders = eval('(' + extractFunction(srcFile, 'isSentByMeHeaders') + ')');
+const messageIdHex = eval('(' + extractFunction(srcFile, 'messageIdHex') + ')');
+const messageKey = eval('(' + extractFunction(srcFile, 'messageKey') + ')');
+const confirmedSentByMe = eval('(' + extractFunction(srcFile, 'confirmedSentByMe') + ')');
+const getAccountEmail = eval('(' + extractFunction(srcFile, 'getAccountEmail') + ')');
+const findSenderEl = eval('(' + extractFunction(srcFile, 'findSenderEl') + ')');
+const getBannerSenderEl = eval('(' + extractFunction(srcFile, 'getBannerSenderEl') + ')');
+const resolveSenderEl = eval('(' + extractFunction(srcFile, 'resolveSenderEl') + ')');
 const extractProfileImageUrl = eval(
   '(' + extractFunction(srcFile, 'extractProfileImageUrl') + ')'
 );
@@ -464,5 +485,81 @@ console.log('\n--- Bug: Picks sender avatar, skips other person\'s ---');
 }
 
 // --- Summary ---
+// =========================================================================
+// Issue #81 review: the avatar comes from the same message as the verdict
+// (resolveSenderEl). An envelope that matches no sender gets no photo, never
+// another sender's avatar.
+// =========================================================================
+console.log('\n--- Envelope with no matching sender: no photo from another sender ---');
+{
+  const bobPhoto = 'https://lh3.googleusercontent.com/a/bob-photo';
+  const bobSpan = new El('span', { class: 'gD', email: 'bob@example.com' });
+  const gE = new El('div', { class: 'gE' });
+  gE.append(bobSpan);
+  const avatar = new El('img', { class: 'ajn', src: bobPhoto });
+  const msg = new El('div', { class: 'adn', 'data-legacy-message-id': '18c0000000000001' });
+  msg.append(gE, avatar);
+  const doc = new El('div');
+  doc.append(msg);
+  global.document = doc;
+  const result = extractProfileImageUrl('alice@example.com');
+  assert('no photo when the envelope matches no .gD[email]', result.url, null);
+  delete global.document;
+}
+{
+  // Your own confirmed reply is the latest message: its avatar is not used
+  // for the external sender, the account fixture does not throw, and the
+  // sent-by-you skip in getBannerSenderEl depends on the header confirmation.
+  const alicePhoto = 'https://lh3.googleusercontent.com/a/alice-photo';
+  const mePhoto = 'https://lh3.googleusercontent.com/a/me-photo';
+  const mk = (id, email, src) => {
+    const span = new El('span', { class: 'gD', email });
+    const gE = new El('div', { class: 'gE' });
+    gE.append(span);
+    const m = new El('div', { class: 'adn', 'data-legacy-message-id': id });
+    m.append(gE, new El('img', { class: 'ajn', src }));
+    return m;
+  };
+  const doc = new El('div');
+  doc.title = 'Subj - me@mycorp.example - Gmail';
+  doc.append(mk('18c0000000000001', 'alice@example.com', alicePhoto), mk('18c0000000000002', 'me@mycorp.example', mePhoto));
+  global.document = doc;
+  expandedMessageChecks.results.set('18c0000000000002', { headers: 'From: Me <me@mycorp.example>\r\nTo: alice@example.com\r\n' });
+  let result = null;
+  let error = null;
+  try { result = extractProfileImageUrl('alice@example.com'); } catch (e) { error = e; }
+  assert('account fixture matching a sender does not throw', error && String(error), null);
+  assert('external sender gets their own avatar', result && result.url, alicePhoto);
+  // Contrast (#81 review): the avatar lookup above resolves Alice either way
+  // (resolveSenderEl falls through to findSenderEl), so check the skip itself.
+  // Confirmed own reply: the banner describes Alice. Without the header
+  // confirmation the latest message (yours) is described.
+  const bannerWith = getBannerSenderEl();
+  assert('confirmed own reply is skipped: banner sender is the external sender',
+    bannerWith && bannerWith.getAttribute('email'), 'alice@example.com');
+  expandedMessageChecks.results.clear();
+  const bannerWithout = getBannerSenderEl();
+  assert('unconfirmed own reply is not skipped: banner sender is your own message',
+    bannerWithout && bannerWithout.getAttribute('email'), 'me@mycorp.example');
+  delete global.document;
+}
+
+console.log('\n--- Sender inside a legacy-only message container ---');
+{
+  // The container carries only data-legacy-message-id and none of the
+  // .gE/.gs/.adn classes: the photo is found through MESSAGE_CONTAINER_SEL,
+  // the same container getMessageId and extractEmailData use.
+  const email = 'dana@example.com';
+  const photoUrl = 'https://lh3.googleusercontent.com/a/dana-photo';
+  const msg = new El('div', { 'data-legacy-message-id': '18c0000000000005' });
+  msg.append(new El('span', { class: 'gD', email }), new El('img', { src: photoUrl }));
+  const doc = new El('div');
+  doc.append(msg);
+  global.document = doc;
+  const result = extractProfileImageUrl(email);
+  assert('legacy-only container: sender photo found', result.url, photoUrl);
+  delete global.document;
+}
+
 console.log(`\n${passed + failed} tests: ${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);

@@ -60,6 +60,9 @@ function assert(name, cond, detail) {
 
 const factory = new Function('fetchEmailHeaders', `
   ${(src.match(/const THREAD_MESSAGE_CAP = \d+;/) || (() => { throw new Error('THREAD_MESSAGE_CAP not found in src/content.js'); })())[0]}
+  ${(src.match(/const MESSAGE_CONTAINER_SEL = '[^']+';/) || (() => { throw new Error('MESSAGE_CONTAINER_SEL not found in src/content.js'); })())[0]}
+  ${extractFunction(src, 'messageIdHex')}
+  ${extractFunction(src, 'messageKey')}
   ${extractFunction(src, 'getThreadMessageIds')}
   ${extractFunction(src, 'fetchThreadMessageHeaders')}
   return { getThreadMessageIds, fetchThreadMessageHeaders };
@@ -154,6 +157,22 @@ function dom(html) {
     doc.addEventListener('click', (e) => clicks.push(e.target));
     getThreadMessageIds(doc);
     assert('never clicks or mutates the DOM', clicks.length === 0 && doc.body.innerHTML === before);
+  }
+
+  {
+    // An expanded message with only data-message-id ("#msg-f:<decimal>") is
+    // emitted as its hex id, the key getBannerSenderEl looks up
+    // (messageIdHex), so a sent-by-you confirmation can reach it.
+    const DEC = '1785000000000000099';
+    const doc = dom(`
+      <h2 class="hP" data-legacy-thread-id="aaa0001">Subj</h2>
+      <div data-legacy-message-id="bbb0002"></div>
+      <div data-message-id="#msg-f:${DEC}"></div>`);
+    const { ids } = getThreadMessageIds(doc);
+    assert('data-message-id-only message is emitted as hex', ids.includes(BigInt(DEC).toString(16)), ids);
+    assert('it is newest (last in DOM order)', ids[0] === BigInt(DEC).toString(16), ids);
+    const both = dom(`<div data-legacy-message-id="18c0000000000003" data-message-id="#msg-f:${BigInt('0x18c0000000000003').toString()}"></div>`);
+    assert('an element with both ids is emitted once', getThreadMessageIds(both).ids.length === 1, getThreadMessageIds(both).ids);
   }
 
   console.log('fetchThreadMessageHeaders');

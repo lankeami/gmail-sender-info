@@ -1,7 +1,7 @@
 /**
- * Tests that extractEmailData() escapes the envelope email with CSS.escape()
- * before interpolating it into the .gD[email="..."] selector, so an address
- * containing quotes/brackets cannot break out of the attribute selector.
+ * Tests that extractEmailData() finds the sender without building a CSS
+ * selector from the envelope email (findSenderEl compares attributes in JS,
+ * case-insensitively), so a hostile address cannot alter a selector.
  * Extracts extractEmailData() from src/content.js at runtime (same pattern as
  * the other tests) and runs it against a stubbed document.
  * Run: node tests/extract-email-data-selector.js
@@ -26,19 +26,35 @@ function extractFunction(filePath, name) {
   throw new Error(`Unbalanced braces extracting ${name} from ${filePath}`);
 }
 
-// Node has no CSS global. Minimal stand-in for CSS.escape(): backslash-escape
-// every character that is not [A-Za-z0-9_-] (a safe subset of the spec'd
-// behavior for these inputs).
-const CSS = { escape: (s) => String(s).replace(/[^A-Za-z0-9_-]/g, (c) => '\\' + c) };
-
+// extractEmailData() never interpolates the envelope email into a CSS
+// selector (issue #81): findSenderEl() compares each .gD[email] attribute in
+// JS, case-insensitively, so a hostile address cannot alter a selector and a
+// differently-cased attribute still matches.
 const selectors = [];
+function el(email, inMessage) {
+  return {
+    getAttribute: (n) => (n === 'email' ? email : null),
+    closest: (sel) => (inMessage && /data-legacy-message-id|data-message-id|\.adn|\.gs/.test(sel) ? fakeMsg : null),
+    textContent: 'Name of ' + email,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+}
+const fakeMsg = { querySelector: () => null, querySelectorAll: () => [], getAttribute: () => null };
+let senders = [];
 const document = {
-  querySelector(sel) { selectors.push(sel); return null; },
+  querySelector(sel) { selectors.push(sel); return sel === '.gD[email]' ? (senders[0] || null) : null; },
+  querySelectorAll(sel) { selectors.push(sel); return sel === '.gD[email]' ? senders : []; },
+  body: {},
 };
 
-// eval is safe here: input is this repo's own committed source, read from
-// disk in a local test harness.
-const extractEmailData = eval('(' + extractFunction(path.join(__dirname, '..', 'src', 'content.js'), 'extractEmailData') + ')');
+const src = path.join(__dirname, '..', 'src', 'content.js');
+// eval is safe here: input is this repo's own committed source.
+const MESSAGE_CONTAINER_SEL = (fs.readFileSync(src, 'utf8').match(/const MESSAGE_CONTAINER_SEL = '([^']+)';/) || [])[1];
+if (!MESSAGE_CONTAINER_SEL) throw new Error('MESSAGE_CONTAINER_SEL not found in src/content.js');
+const normEmail = eval('(' + extractFunction(src, 'normEmail') + ')');
+const senderAddr = eval('(' + extractFunction(src, 'senderAddr') + ')');
+const findSenderEl = eval('(' + extractFunction(src, 'findSenderEl') + ')');
 
 let passed = 0;
 let failed = 0;
@@ -47,25 +63,28 @@ function check(name, cond) {
   else { failed++; console.log(`  FAIL: ${name}`); }
 }
 
-// 1. Normal address: selector uses the escaped value
-selectors.length = 0;
-extractEmailData('alice@example.com');
-check('first selector is the escaped envelope-email selector',
-  selectors[0] === '.gD[email="alice\\@example\\.com"]');
+check('extractEmailData resolves the sender via resolveSenderEl/findSenderEl, not a selector built from the envelope',
+  /resolveSenderEl\(envelopeEmail\)/.test(extractFunction(src, 'extractEmailData'))
+  && /findSenderEl\(want\)/.test(extractFunction(src, 'resolveSenderEl'))
+  && !/\.gD\[email="\$\{/.test(extractFunction(src, 'extractEmailData')));
 
-// 2. Hostile address cannot break out of the attribute selector
+// 1. Case-insensitive match
+senders = [el('Other@x.com', true), el('Alice@Example.COM', true)];
 selectors.length = 0;
-const evil = 'x"] , body [data-x="';
-extractEmailData(evil);
-check('quote and bracket characters are escaped in the selector',
-  selectors[0] === '.gD[email="x\\"\\]\\ \\,\\ body\\ \\[data-x\\=\\"' + '"]');
-check('selector contains no unescaped double quote besides its delimiters',
-  (selectors[0].match(/(?<!\\)"/g) || []).length === 2);
+const hit = findSenderEl('alice@example.com');
+check('differently-cased email attribute still matches', !!hit && hit.getAttribute('email') === 'Alice@Example.COM');
+check('only static selectors were queried', selectors.every(s => s === '.gD[email]'));
 
-// 3. No envelope email: plain selector, no escaping needed
+// 2. Hostile address: no selector built from it, no match, no throw
 selectors.length = 0;
-extractEmailData(undefined);
-check('no envelope email uses the generic selector', selectors[0] === '.gD[email]');
+let threw = false;
+let res;
+try { res = findSenderEl('x"] , body [data-x="'); } catch (_) { threw = true; }
+check('hostile address does not throw and matches nothing', !threw && res === null);
+check('hostile address never reaches a selector', selectors.every(s => s === '.gD[email]'));
+
+// 3. No envelope: null
+check('empty envelope returns null', findSenderEl('') === null && findSenderEl(undefined) === null);
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
