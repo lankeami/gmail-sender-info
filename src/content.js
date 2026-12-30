@@ -2462,31 +2462,56 @@
     const visibleBody = bodyEl && rendered(bodyEl) ? bodyEl : null;
     const bodyText = visibleBody && typeof visibleBody.innerText === 'string' ? visibleBody.innerText.substring(0, 2000) : '';
 
-    // Links in the body
+    // Links in the body. Visible links fill up to 20 slots first; concealed
+    // ones (laid out but transparent / visibility:hidden, with no visible
+    // descendant) get a separate cap of 5 and are sent as their http(s)
+    // origin only with the fixed text "(hidden link)", so concealed wording,
+    // paths and queries never reach the AI. A link counts as laid out when it
+    // or any descendant has a box (covers display:contents). Deduped by href.
     const links = [];
     if (visibleBody) {
-      const anchors = visibleBody.querySelectorAll('a[href]');
-      for (const a of anchors) {
-        if (links.length >= 20) break;
-        // No layout box (display:none etc.): dropped. A boxed anchor that is
-        // transparent or visibility:hidden keeps its href (it may still be
-        // clickable, e.g. a visible child) but its text is replaced with a
-        // fixed label, so concealed wording never reaches the AI.
-        if (!hasBox(a)) continue;
+      const someDesc = (a, test) => Array.from(a.querySelectorAll('*')).some(test);
+      const isVisible = (a) => rendered(a) || someDesc(a, rendered);
+      const isLaidOut = (a) => hasBox(a) || someDesc(a, hasBox);
+      const realUrl = (href) => {
+        // Gmail rewrites links through google.com/url?q= — extract actual URL
+        try {
+          const parsed = new URL(href);
+          if (parsed.hostname.includes('google.com') && parsed.pathname === '/url') {
+            return parsed.searchParams.get('q') || href;
+          }
+        } catch { /* invalid URL, use as-is */ }
+        return href;
+      };
+      const originOf = (url) => {
+        try {
+          const u = new URL(url);
+          return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : null;
+        } catch { return null; }
+      };
+      const shown = [];
+      const concealed = [];
+      const seen = new Set();
+      for (const a of visibleBody.querySelectorAll('a[href]')) {
         const href = a.getAttribute('href');
-        const text = rendered(a) ? (typeof a.innerText === 'string' ? a.innerText : '').trim() : '(hidden link)';
-        if (href && !href.startsWith('mailto:')) {
-          // Gmail rewrites links through google.com/url?q= — extract actual URL
-          let actualUrl = href;
-          try {
-            const parsed = new URL(href);
-            if (parsed.hostname.includes('google.com') && parsed.pathname === '/url') {
-              actualUrl = parsed.searchParams.get('q') || href;
-            }
-          } catch { /* invalid URL, use as-is */ }
-          links.push({ href: actualUrl, text: text.substring(0, 100) });
+        if (!href || href.startsWith('mailto:')) continue;
+        if (!isLaidOut(a)) continue;
+        if (isVisible(a)) {
+          if (shown.length >= 20) continue;
+          const url = realUrl(href);
+          if (seen.has(url)) continue;
+          seen.add(url);
+          const text = (typeof a.innerText === 'string' ? a.innerText : '').trim();
+          shown.push({ href: url, text: text.substring(0, 100) });
+        } else {
+          if (concealed.length >= 5) continue;
+          const origin = originOf(realUrl(href));
+          if (!origin || seen.has(origin)) continue;
+          seen.add(origin);
+          concealed.push({ href: origin, text: '(hidden link)' });
         }
       }
+      links.push(...shown, ...concealed);
     }
 
     // A truly empty email has no text AND no meaningful HTML structure.

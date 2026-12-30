@@ -319,9 +319,30 @@ console.log('extractEmailData — hidden links and hidden bodies never reach the
   const f = new Function('document', 'window', 'CSS', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(window.document, window, CSSStub, { results: new Map() });
   const d = f(EXT);
   const byHref = Object.fromEntries((d && d.links || []).map(l => [l.href, l.text]));
-  assert('opacity:0 anchor keeps its href', 'https://faint.example/' in byHref, d && d.links);
-  assert('concealed anchor text is replaced with a fixed label', byHref['https://faint.example/'] === '(hidden link)', byHref);
-  assert('visibility:hidden anchor with a visible child keeps its href', 'https://parent.example/' in byHref, d && d.links);
+  assert('opacity:0 anchor is sent as its origin only (no path, query or wording)', 'https://faint.example' in byHref && !('https://faint.example/' in byHref), d && d.links);
+  assert('concealed anchor text is replaced with a fixed label', byHref['https://faint.example'] === '(hidden link)', byHref);
+  assert('visibility:hidden anchor with a visible child is a visible link', byHref['https://parent.example/'] === 'child shown', byHref);
+}
+{
+  // 25 concealed anchors before one visible link: concealed ones cannot use
+  // the visible budget, and are capped at 5; a display:contents anchor with a
+  // visible child is kept
+  let links = '';
+  for (let i = 0; i < 25; i++) links += `<a class="faint" href="https://f${i}.example/p?q=secret#x">w${i}</a>`;
+  links += '<a id="vis" href="https://visible.example/page">visible</a><a id="contents" href="https://contents.example/"><span>inside</span></a>';
+  const html = thread(message({ legacy: '18c00000000000c9', decimal: '1785000000000000089', email: EXT, name: 'Alice' }).replace('Body from Alice', 'Body ' + links));
+  const { window } = new JSDOM(`<!doctype html><html><body>${html}</body></html>`, { url: 'https://mail.google.com/mail/u/0/' });
+  Object.defineProperty(window.HTMLElement.prototype, 'innerText', { configurable: true, get() { return this.textContent; } });
+  for (const a of window.document.querySelectorAll('a.faint')) a.checkVisibility = (o) => !(o && (o.opacityProperty || o.visibilityProperty));
+  window.document.getElementById('contents').checkVisibility = () => false; // display:contents: no own box
+  const f = new Function('document', 'window', 'CSS', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(window.document, window, CSSStub, { results: new Map() });
+  const d = f(EXT);
+  const hrefs = d.links.map(l => l.href);
+  assert('the visible link is included despite 25 concealed anchors before it', hrefs.includes('https://visible.example/page'), hrefs);
+  assert('concealed links are capped at 5', d.links.filter(l => l.text === '(hidden link)').length === 5, d.links.length);
+  assert('concealed links carry no path, query or fragment', d.links.filter(l => l.text === '(hidden link)').every(l => /^https:\/\/f\d+\.example$/.test(l.href)), hrefs);
+  assert('display:contents anchor with a visible child is kept', hrefs.includes('https://contents.example/'), hrefs);
+  assert('visible links come first', d.links[0].text !== '(hidden link)', d.links[0]);
   window.document.querySelector('.a3s').checkVisibility = () => false;
   const d2 = f(EXT);
   assert('a non-rendered body gives empty bodyText and no links', d2 && d2.bodyText === '' && d2.links.length === 0, d2);
