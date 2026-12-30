@@ -314,6 +314,26 @@ if (parse) {
   assert('unparseable sender: record kept with unparsed flag and its To',
     ql && ql.unparsed === true && ql.from === null && JSON.stringify(emails(ql.to)) === JSON.stringify(['kept@acme.com']), ql);
 
+  // Localized Gmail UI (labels not in English): header rows exist but no
+  // To/Cc label is recognized anywhere in the thread → every record is marked
+  // ambiguous (fail closed) instead of a falsely clean empty recipient list.
+  const localized = '<html><body>'
+    + '<table class="message"><tr><td><font size=-1><b>Alice</b> &lt;alice@acme.com&gt;</font></td><td align=right>Mo., 28. Dez. 2026 um 10:15</td></tr>'
+    + '<tr><td colspan=2><font class="recipient"><div>An: Bob &lt;bob@globex.com&gt;</div><div>Kopie: eve@initech.com</div></font></td></tr>'
+    + '<tr><td colspan=2><table><tr><td>Hallo</td></tr></table></td></tr></table>'
+    + '<table class="message"><tr><td><font size=-1><b>Bob</b> &lt;bob@globex.com&gt;</font></td><td align=right>Mo., 28. Dez. 2026 um 11:02</td></tr>'
+    + '<tr><td colspan=2><font class="recipient"><div>An: alice@acme.com</div></font></td></tr>'
+    + '<tr><td colspan=2><table><tr><td>Danke</td></tr></table></td></tr></table>'
+    + '</body></html>';
+  const loc = Array.from(parse(localized) || []);
+  assert('localized labels: both records kept', loc.length === 2, loc.length);
+  assert('localized labels: every record is marked ambiguous', loc.length === 2 && loc.every(m => m.ambiguous === true), loc);
+  assert('localized labels: no recipients invented', loc.every(m => m.to.length === 0 && m.cc.length === 0), loc);
+
+  // English thread where only some messages have recipient rows: no change.
+  const mixed = Array.from(parse(FIXTURE) || []);
+  assert('English thread: records without To/Cc rows are not marked ambiguous', mixed.every(m => m.ambiguous !== true), mixed.map(m => m.ambiguous));
+
   // Degenerate input
   const empty = Array.from(parse('<html><body><p>No messages</p></body></html>') || []);
   assert('page with no table.message yields []', empty.length === 0, empty);
