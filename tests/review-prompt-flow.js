@@ -83,7 +83,7 @@ function boot(store, { title = ACCOUNT_TITLE } = {}) {
   // reply for gsi-fetch-thread-participants; noMail: root domains whose
   // checkDomain MX lookup answers acceptsMail false.
   // domainChecks: every root domain sent to the background checkDomain (MX) lookup.
-  const scripted = { auth: null, ai: 'Ok', authById: null, participants: null, noMail: [], domainChecks: [] };
+  const scripted = { auth: null, ai: 'Ok', authById: null, participants: null, noMail: [], domainChecks: [], analyzed: [] };
   function reply(data) {
     // jsdom's postMessage does not set event.source, and the content script
     // ignores messages whose source is not this window.
@@ -117,6 +117,7 @@ function boot(store, { title = ACCOUNT_TITLE } = {}) {
         status: 'available',
       });
     } else if (data.type === 'gsi-analyze-email') {
+      scripted.analyzed.push(data.data);
       reply({
         type: 'gsi-ai-analysis-result',
         requestId: data.requestId,
@@ -573,6 +574,34 @@ async function openThread(session, { messages, to, cc, ai, noMail }) {
     const u = await openThread(unknown, { messages: [opener, forged], to, cc, ai: 'Ok' });
     check('unknown identity: thread settles', u.settled);
     check('unknown identity: no domain is sent to the MX lookup', unknown.scripted.domainChecks.length === 0, unknown.scripted.domainChecks);
+  }
+
+  console.log('AI request carries thread context (verified senders, flagged participants)');
+  {
+    const opener = {
+      id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha',
+      date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR,
+    };
+    const replyMsg = {
+      id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta',
+      date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR,
+    };
+    const to = [{ name: 'Me', email: 'me@mine.test' }];
+    const session = boot(eligibleStore());
+    await openThread(session, {
+      messages: [opener, replyMsg], to, cc: [{ name: 'Ghost', email: 'ghost@nomail.test' }], ai: 'Ok', noMail: ['nomail.test'],
+    });
+    const sent = session.scripted.analyzed[session.scripted.analyzed.length - 1] || {};
+    const thread = sent.thread || {};
+    const verified = (thread.verifiedSenders || []).map((v) => v.domain);
+    check('AI request has a thread field', !!sent.thread);
+    check('verifiedSenders lists the verified reply org', verified.indexOf('beta.test') !== -1);
+    check('verifiedSenders entries carry a sent count',
+      (thread.verifiedSenders || []).every((v) => Number.isFinite(v.count) && v.count >= 1));
+    const flagged = (thread.flagged || []).find((f) => f.domain === 'nomail.test');
+    check('flagged lists the no-MX CC domain with its reason', !!flagged && /doesn't accept mail/.test(flagged.reason));
+    check('your own org is neither verified nor flagged',
+      verified.indexOf('mine.test') === -1 && !(thread.flagged || []).some((f) => f.domain === 'mine.test'));
   }
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
