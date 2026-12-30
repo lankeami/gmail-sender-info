@@ -2,6 +2,7 @@
 
 ## 2026-12-30
 
+- [213b69a](https://github.com/lankeami/gmail-sender-info/commit/213b69aea91f36040326e9fd6a967c77a93a60b1) Route print-view DOMParser parse through a gsi-print-view Trusted Types policy (#81)
 - [aec4dae](https://github.com/lankeami/gmail-sender-info/commit/aec4dae78b3caa8669d9720b42059f33c6c83c7d) Localized Gmail: neutral grey chip and no INTRO line when recipients were not checked (#79)
 - [9e0ff74](https://github.com/lankeami/gmail-sender-info/commit/9e0ff74735a74c4940d9f067e5177b4962559831) Address review round 2 (seventh run): review prompt waits for the people pass; neutral state for localized Gmail; prompt hardening and test fixes (#79)
   - bannerState.peopleDone + 'people-pending' skip reason: the review prompt waits for the people pass, so with AI unavailable a late flagged row can no longer arrive after the tab's one ask was used (flow test) - Localized Gmail (no recognized To/Cc label): records get recipientsUnchecked instead of ambiguous; recipientsUncheckedRow() adds a neutral grey "Recipients not checked" row that is never a review warning - buildAiUserPrompt: no Math.random fallback; without Web Crypto it returns null and the analysis handler answers unavailable. fold() turns \r\n, \r, U+0085, U+2028 and U+2029 into \n so every line gets the "| " prefix - PEOPLE_CONTEXT_WAIT_MS replaces the 12000 ms literal - Tests: AI prompt caps both lists at 20 (behavioral), onPassError with only cached rows, guarded src.match() in two test files, fixed doc comment
