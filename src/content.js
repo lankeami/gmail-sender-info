@@ -1382,8 +1382,7 @@
     }
     if (org && org.isOwn) {
       // Same partial-check rule as other orgs: an unchecked own-domain message
-      // could be a spoof. Your own sent messages are not inbound mail and are
-      // left out of the count.
+      // could be a spoof.
       // Your own messages count too: each must be checked or confirmed sent
       // (isSentByMeHeaders), since a collapsed one could spoof your address.
       const checked = senders.reduce((n, s) => n + (s.checks || []).length + (s.isYou ? (s.confirmedSent || 0) : 0), 0);
