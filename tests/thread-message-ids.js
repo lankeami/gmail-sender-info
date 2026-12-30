@@ -59,7 +59,7 @@ function assert(name, cond, detail) {
 }
 
 const factory = new Function('fetchEmailHeaders', `
-  ${src.match(/const THREAD_MESSAGE_CAP = \d+;/)[0]}
+  ${(src.match(/const THREAD_MESSAGE_CAP = \d+;/) || (() => { throw new Error('THREAD_MESSAGE_CAP not found in src/content.js'); })())[0]}
   ${extractFunction(src, 'getThreadMessageIds')}
   ${extractFunction(src, 'fetchThreadMessageHeaders')}
   return { getThreadMessageIds, fetchThreadMessageHeaders };

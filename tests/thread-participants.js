@@ -20,7 +20,10 @@
  *     senders:    [{ email, name, label, isYou, sentCount, checks: [verdict] }],
  *     recipients: [{ email, name, label, isYou }],   // To/Cc only, never sent
  *     uniqueCount,                                   // unique addresses incl. you
- * *   }
+ *     unparsedCount,                                 // print-view senders that could not be read
+ *     ambiguousCount,                                // To/Cc lists that could not be read unambiguously
+ *     recipientsUncheckedCount,                      // messages whose To/Cc labels were not recognized
+ *   }
  *   Emails are lowercased. `label` is "You" for userEmail, else name || email.
  *   A raw message counts toward a sender's `checks` (getVerdict() result) only
  *   when it matches one of that sender's print-view messages by address
@@ -399,6 +402,10 @@ run('unparsed', () => {
   const ra = buildThreadParticipants({ printView: amb, rawMessages: introRaw, userEmail: ME });
   assert('ambiguousCount counts messages whose To/Cc could not be read unambiguously', ra.ambiguousCount === 1, ra.ambiguousCount);
   assert('ambiguousCount is 0 otherwise', clean.ambiguousCount === 0, clean.ambiguousCount);
+  const loc = introPrintView.map(m => ({ ...m, to: [], cc: [], recipientsUnchecked: true }));
+  const rl = buildThreadParticipants({ printView: loc, rawMessages: introRaw, userEmail: ME });
+  assert('recipientsUncheckedCount counts messages with unrecognized To/Cc labels', rl.recipientsUncheckedCount === 3, rl.recipientsUncheckedCount);
+  assert('unrecognized labels are not counted as ambiguous', rl.ambiguousCount === 0, rl.ambiguousCount);
 });
 
 

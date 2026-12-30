@@ -99,6 +99,18 @@ check('AI Reject blocks a trusted email', show(null, { ai: 'Reject' }) === false
 check('missing verdicts: hide', shouldShowReviewPrompt(eligible(), now, null) === false);
 check('missing state: hide', shouldShowReviewPrompt(null, now, { auth: 'trusted', ai: null }) === false);
 
+console.log('thread participants: the prompt waits for the people pass');
+{
+  check('people pass pending → people-pending',
+    reviewPromptSkipReason(eligible(), now, { auth: 'trusted', ai: 'Ok', aiDone: true, peopleDone: false }) === 'people-pending');
+  check('people pass pending hides the prompt',
+    shouldShowReviewPrompt(eligible(), now, { auth: 'trusted', ai: 'Ok', aiDone: true, peopleDone: false }) === false);
+  check('a people warning still wins over people-pending',
+    reviewPromptSkipReason(eligible(), now, { auth: 'trusted', ai: 'Ok', aiDone: true, peopleDone: false, peopleWarning: true }) === 'warning');
+  check('no people pass on this email (peopleDone undefined) does not block',
+    reviewPromptSkipReason(eligible(), now, { auth: 'trusted', ai: 'Ok', aiDone: true }) === null);
+}
+
 console.log('thread participants: failed / unverified-sender / flagged rows are warnings');
 {
   const trustedOk = { auth: 'trusted', ai: 'Ok', aiDone: true };

@@ -89,7 +89,7 @@ function check(name, cond, detail) {
 const NAMES = [
   'getRootDomain', 'getVerdict', 'buildThreadParticipants', 'groupByOrg', 'classifyOrg',
   'createPeopleChip', 'createPeopleList', 'renderPeople', 'introLineText', 'renderIntroLine',
-  'clearIntroLine', 'unreadableSenderRow', 'peopleRowsWarning', 'introLineAction',
+  'clearIntroLine', 'unreadableSenderRow', 'peopleRowsWarning', 'introLineAction', 'recipientsUncheckedRow',
 ];
 
 function load() {
@@ -377,6 +377,24 @@ console.log('\n=== INTRO line ===');
   const ambRow = t.unreadableSenderRow(t.buildThreadParticipants({ printView: ambThread.printView, rawMessages: ambThread.rawMessages, userEmail: ME }));
   check('ambiguous recipient list: a warning row is produced', ambRow && ambRow.state === 'unverified-sender' && /recipient list/.test(ambRow.facts.join(' ')), ambRow);
   check('intro: none when a recipient list is ambiguous', !t.introLineText([...rowsFor(t, ambThread).rows, ambRow], 'acme.com'));
+  // Localized Gmail (To/Cc labels not recognized): neutral, not a warning
+  const locThread = cleanThread();
+  locThread.printView = locThread.printView.map(m => ({ ...m, to: [], cc: [], recipientsUnchecked: true }));
+  const locParts = t.buildThreadParticipants({ printView: locThread.printView, rawMessages: locThread.rawMessages, userEmail: ME });
+  const locRow = t.recipientsUncheckedRow(locParts);
+  check('unrecognized labels: a neutral recipients-unchecked row', locRow && locRow.state === 'recipients-unchecked', locRow);
+  check('unrecognized labels: no unreadable warning row', t.unreadableSenderRow(locParts) === null);
+  check('unrecognized labels: the row is not a review warning', !t.peopleRowsWarning([locRow]));
+  check('recipients-unchecked row: none when labels were recognized',
+    t.recipientsUncheckedRow(t.buildThreadParticipants({ printView: cleanThread().printView, rawMessages: [], userEmail: ME })) === null);
+  {
+    const chip = t.createPeopleChip();
+    const list = t.createPeopleList();
+    const locRows = [...rowsFor(t, locThread).rows, locRow];
+    t.renderPeople(chip, list, { rows: locRows, uniqueCount: locParts.uniqueCount });
+    check('unrecognized labels: chip is not amber', !chip.classList.contains('gsi-people-chip-warn') && !chip.classList.contains('gsi-people-chip-fail'), chip.className);
+    check('unrecognized labels: chip never says all checks pass', !/all checks pass/.test(chip.textContent) && /not checked/.test(chip.textContent), chip.textContent);
+  }
   const urRows = [...ur.rows, extra].filter(Boolean);
   check('intro: none when a sender is unreadable', !t.introLineText(urRows, 'acme.com'));
   {

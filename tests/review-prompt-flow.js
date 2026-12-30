@@ -441,6 +441,55 @@ async function openThread(session, {
     check('no review prompt on the spoofed email', spoofed.prompt === false);
   }
 
+  console.log('review prompt waits for the people pass (AI unavailable, late flagged row)');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const replyMsg = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    const session = boot(eligibleStore());
+    session.scripted.aiUnavailable = true;
+    session.scripted.holdDomainChecks = true;
+    const r = await openThread(session, {
+      messages: [opener, replyMsg], to: [{ name: 'Me', email: 'me@mine.test' }],
+      cc: [{ name: 'Ghost', email: 'ghost@nomail.test' }], noMail: ['nomail.test'], ai: 'Ok',
+      expectRows: false, settleMs: 800,
+    });
+    const banner = r.banner;
+    check('late row: MX lookup is held open', session.scripted.heldDomainChecks.length > 0);
+    check('late row: no review prompt while the people pass is pending',
+      !!banner && !banner.querySelector('.gsi-review-prompt'));
+    check('late row: skip reason people-pending was logged', session.skips.some((l) => l.indexOf('people-pending') !== -1), session.skips);
+    for (const deliver of session.scripted.heldDomainChecks.splice(0)) deliver();
+    await waitFor(() => banner && banner.querySelector('.gsi-people-row[data-state="flagged"]'), 2000);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    check('late row: the flagged row arrives', !!banner && !!banner.querySelector('.gsi-people-row[data-state="flagged"]'));
+    check('late row: the tab\'s one ask was not used up (no prompt shown)', !!banner && !banner.querySelector('.gsi-review-prompt'));
+  }
+
+  console.log('people pass error after rows came only from the cache');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const replyMsg = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    const to = [{ name: 'Me', email: 'me@mine.test' }];
+    const GROUP = 'const orgs = groupByOrg(participants, userEmail);';
+    const throwing = contentSource.replace(GROUP,
+      "if (typeof window.__gsiTestThrow === 'function' && window.__gsiTestThrow()) throw new Error('injected pipeline failure');\n      " + GROUP);
+    const session = boot(eligibleStore(), { source: throwing });
+    let throwNow = false;
+    session.window.__gsiTestThrow = () => throwNow;
+    const warm = await openThread(session, { messages: [opener, replyMsg], to, ai: 'Ok' });
+    const warmRows = warm.rowStates.length;
+    throwNow = true;
+    const cachedOpen = await openThread(session, { messages: [opener, replyMsg], to, ai: 'Ok', expectRows: false, expectPipelineError: true, settleMs: 1500 });
+    await waitFor(() => session.pipelineErrors.some((l) => /injected pipeline failure/.test(l)), 2000);
+    const chip = cachedOpen.banner && cachedOpen.banner.querySelector('.gsi-people-chip');
+    check('cached-only error: the error is logged', session.pipelineErrors.some((l) => /injected pipeline failure/.test(l)), session.pipelineErrors);
+    check('cached-only error: cached rows stay visible',
+      warmRows > 0 && !!cachedOpen.banner && cachedOpen.banner.querySelectorAll('.gsi-people-row').length === warmRows);
+    check('cached-only error: the chip stays shown', !!chip && chip.style.display !== 'none');
+    check('cached-only error: no INTRO line from cached rows',
+      !!cachedOpen.banner && !cachedOpen.banner.querySelector('.gsi-ai-line .gsi-intro-tag'));
+  }
+
   console.log('AI request still goes out when the header fetch fails or there is no message id');
   for (const variant of ['headers-error', 'no-message-id']) {
     const session = boot(eligibleStore());

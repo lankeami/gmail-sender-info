@@ -1229,8 +1229,10 @@
     const sentMessages = []; // { email, minute, sender }
     let unparsedCount = 0;
     let ambiguousCount = 0;
+    let recipientsUncheckedCount = 0;
     for (const msg of printView) {
       if (msg && msg.ambiguous) ambiguousCount++;
+      if (msg && msg.recipientsUnchecked) recipientsUncheckedCount++;
       const from = person(msg && msg.from);
       if (!from.email) { unparsedCount++; continue; }
       let sender = senders.get(from.email);
@@ -1302,6 +1304,7 @@
       uniqueCount: senders.size + recipients.size,
       unparsedCount,
       ambiguousCount,
+      recipientsUncheckedCount,
     };
   }
 
@@ -1310,6 +1313,24 @@
    * whose To/Cc list was ambiguous (fail closed); null when all parsed. It counts as a problem
    * row: the chip turns amber and the INTRO line is suppressed.
    */
+  /**
+   * Neutral row when Gmail's To/Cc labels were not recognized (localized UI),
+   * or null. State `recipients-unchecked` is not a review warning and not in
+   * renderPeople's problem set; it counts as "not checked" on the chip.
+   */
+  function recipientsUncheckedRow(participants) {
+    const n = (participants && participants.recipientsUncheckedCount) || 0;
+    if (n <= 0) return null;
+    return {
+      domain: 'Recipients not checked',
+      isOwn: false,
+      senders: [],
+      recipients: [],
+      state: 'recipients-unchecked',
+      facts: ["Gmail's To/Cc labels were not recognized (non-English Gmail)"],
+    };
+  }
+
   function unreadableSenderRow(participants) {
     const n = (participants && participants.unparsedCount) || 0;
     const a = (participants && participants.ambiguousCount) || 0;
@@ -1499,7 +1520,7 @@
     const PROBLEM = ['failed', 'unverified-sender', 'flagged'];
     const ICONS = {
       verified: '✓', own: '✓', failed: '✗',
-      'sender-unchecked': '○', 'domain-only': '○',
+      'sender-unchecked': '○', 'domain-only': '○', 'recipients-unchecked': '○',
       'unverified-sender': '⚠', flagged: '⚠',
     };
     const count = Number.isFinite(uniqueCount) ? uniqueCount
@@ -1508,7 +1529,7 @@
     const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
     const failedN = countOf(['failed']);
     const warnN = countOf(['flagged', 'unverified-sender']);
-    const uncheckedN = countOf(['sender-unchecked']);
+    const uncheckedN = countOf(['sender-unchecked', 'recipients-unchecked']);
 
     chip.classList.remove('gsi-people-chip-loading', 'gsi-people-chip-ok', 'gsi-people-chip-warn', 'gsi-people-chip-fail');
     let label;
@@ -1753,6 +1774,9 @@
    * same-origin). Resolves to { participants } or { error } (THREAD_FETCH_TIMEOUT_MS).
    */
   const THREAD_FETCH_TIMEOUT_MS = 10000;
+  // How long the AI request waits for the people pass's thread context: the
+  // print-view timeout plus a margin for the header and MX lookups after it.
+  const PEOPLE_CONTEXT_WAIT_MS = THREAD_FETCH_TIMEOUT_MS + 2000;
   function fetchThreadParticipantsViaPage(threadPermId) {
     return new Promise((resolve) => {
       const requestId = ++headerRequestId;
@@ -1882,7 +1906,19 @@
     if (!people || !people.chip || !people.list) return;
     const { chip, list } = people;
     let settlePeople = () => {};
-    if (bannerState) bannerState.peopleSettled = new Promise((resolve) => { settlePeople = resolve; });
+    if (bannerState) {
+      // The review prompt waits for this pass (people-pending), so a late
+      // flagged row cannot arrive after the tab's one ask was used up.
+      bannerState.peopleDone = false;
+      bannerState.peopleSettled = new Promise((resolve) => {
+        settlePeople = () => {
+          resolve();
+          if (bannerState.peopleDone) return;
+          bannerState.peopleDone = true;
+          if (typeof bannerState.onVerdict === 'function') bannerState.onVerdict();
+        };
+      });
+    }
     const subject = document.querySelector('h2.hP');
     const threadPermId = subject ? subject.getAttribute('data-thread-perm-id') : null;
     const hide = () => { chip.style.display = 'none'; list.hidden = true; };
@@ -1956,6 +1992,8 @@
       }));
       const unreadable = unreadableSenderRow(participants);
       if (unreadable) rows.push(unreadable);
+      const recipientsUnchecked = recipientsUncheckedRow(participants);
+      if (recipientsUnchecked) rows.push(recipientsUnchecked);
       const opener = printView[0] && printView[0].from && printView[0].from.email;
       const openerDomain = opener && opener.includes('@') ? getRootDomain(opener.split('@').pop().toLowerCase()) : '';
       // Navigated away while lookups were pending: drop this pass.
@@ -2696,6 +2734,7 @@
     if (verdicts.auth !== 'trusted') return 'auth-pending';
     if (verdicts.aiDone !== true) return 'ai-pending';
     if (verdicts.ai === 'Caution' || verdicts.ai === 'Reject') return 'warning';
+    if (verdicts.peopleDone === false) return 'people-pending';
     if (state.shownThisTab) return 'shown-this-tab';
     if (state.gsi_review_clicked_at != null && state.gsi_review_clicked_at !== '') return 'clicked';
     if (effectiveReviewDismissCount(state) >= 2) return 'dismissed';
@@ -2852,6 +2891,7 @@
       aiDone: bannerState.aiDone,
       delayed: !!bannerState.delayed,
       peopleWarning: !!bannerState.peopleWarning,
+      peopleDone: bannerState.peopleDone,
     };
   }
 
@@ -2879,7 +2919,7 @@
       verdicts
     );
     // Verdict and per-tab reasons are known now. Storage reasons wait for the read.
-    if (early === 'warning' || early === 'auth-pending' || early === 'ai-pending' || early === 'shown-this-tab') {
+    if (early === 'warning' || early === 'auth-pending' || early === 'ai-pending' || early === 'people-pending' || early === 'shown-this-tab') {
       logReviewSkip(early);
       return;
     }
@@ -3413,7 +3453,7 @@
       // Thread context (criteria 1 and 7): wait for the people pass, capped so
       // a slow print view or header fetch never stalls the AI line for long.
       if (bannerState.peopleSettled) {
-        await Promise.race([bannerState.peopleSettled, new Promise(r => setTimeout(r, 12000))]);
+        await Promise.race([bannerState.peopleSettled, new Promise(r => setTimeout(r, PEOPLE_CONTEXT_WAIT_MS))]);
         if (!banner.isConnected) return;
       }
       const ownSenderDomains = [emailData.senderEmail, envelopeEmail]

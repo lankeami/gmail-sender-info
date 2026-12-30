@@ -327,7 +327,8 @@ if (parse) {
     + '</body></html>';
   const loc = Array.from(parse(localized) || []);
   assert('localized labels: both records kept', loc.length === 2, loc.length);
-  assert('localized labels: every record is marked ambiguous', loc.length === 2 && loc.every(m => m.ambiguous === true), loc);
+  assert('localized labels: every record is marked recipientsUnchecked (neutral), not ambiguous',
+    loc.length === 2 && loc.every(m => m.recipientsUnchecked === true && m.ambiguous !== true), loc);
   assert('localized labels: no recipients invented', loc.every(m => m.to.length === 0 && m.cc.length === 0), loc);
 
   // English thread where only some messages have recipient rows: no change.

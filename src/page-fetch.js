@@ -230,7 +230,9 @@ function parsePrintViewParticipants(html) {
   }
   // Recipient rows but no recognized label anywhere: labels are probably
   // localized, so fail closed rather than report no To/Cc people.
-  if (sawHeaderText && !sawLabel) for (const record of messages) record.ambiguous = true;
+  // Neutral, not ambiguous: a whole-thread "recipients not checked" state, so
+  // a non-English Gmail UI does not raise a permanent amber warning.
+  if (sawHeaderText && !sawLabel) for (const record of messages) record.recipientsUnchecked = true;
   return messages;
 }
 
@@ -490,15 +492,21 @@ function buildAiUserPrompt(data) {
   // Inside it, reserved labels are defanged, `<<` is replaced so the block
   // cannot be closed early, and every continuation line is prefixed with "| ",
   // so nothing the sender writes can start a line with a trusted label.
+  // The delimiter nonce must be unguessable: without Web Crypto there is no
+  // prompt (null), and the caller skips AI analysis.
+  if (typeof crypto === 'undefined' || !crypto || typeof crypto.getRandomValues !== 'function') return null;
   const bytes = new Uint8Array(8);
-  if (typeof crypto !== 'undefined' && crypto.getRandomValues) crypto.getRandomValues(bytes);
-  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  crypto.getRandomValues(bytes);
   const nonce = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
   const RESERVED = /\b(Other DMARC-authenticated senders in thread|Flagged participants|Authentication|Reply-To mismatch|Recipient|Sender Email|Note|Body|Display Name|Subject|Links in email)\s*:/gi;
   // NFKC folds fullwidth punctuation/letters to ASCII and \p{Cf} drops
   // zero-width and other format characters, so a confusable label
   // ("Subject：", "Flagged​ participants:") is caught by RESERVED.
-  const fold = (text) => (typeof text === 'string' ? text.normalize('NFKC').replace(/\p{Cf}/gu, '') : text);
+  // Every line-break form (\r\n, \r, NEL, LS, PS) becomes \n, so each line
+  // gets the "| " prefix below.
+  const fold = (text) => (typeof text === 'string'
+    ? text.normalize('NFKC').replace(/\r\n?|[\u0085\u2028\u2029]/g, '\n').replace(/\p{Cf}/gu, '')
+    : text);
   const untrusted = (text, max) => sanitizeForPrompt(fold(text), max)
     .replace(/<</g, '‹‹')
     .replace(RESERVED, '$1 -')
@@ -687,6 +695,11 @@ window.addEventListener('message', async (event) => {
     window.postMessage({ type: 'gsi-ai-analysis-result', requestId, error: 'Missing email data' }, window.location.origin);
     return;
   }
+  // No Web Crypto, no unguessable prompt delimiter: skip AI analysis.
+  if (typeof crypto === 'undefined' || !crypto || typeof crypto.getRandomValues !== 'function') {
+    window.postMessage({ type: 'gsi-ai-analysis-result', requestId, unavailable: true }, window.location.origin);
+    return;
+  }
 
   const cacheKey = data.messageId
     ? `ai:${data.messageId}`
@@ -702,6 +715,7 @@ window.addEventListener('message', async (event) => {
     const clone = await withTimeout(session.clone(), 30000);
     try {
       const userPrompt = buildAiUserPrompt(data);
+      if (userPrompt === null) throw new Error('Web Crypto unavailable');
       const t0 = Date.now();
       const rawResponse = await withTimeout(clone.prompt(userPrompt), 60000);
       const durationMs = Date.now() - t0;
