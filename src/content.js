@@ -1676,8 +1676,9 @@
 
   /**
    * Fetch the print-view participant list via page-fetch.js (MAIN world,
-   * same-origin). Resolves to { participants } or { error } (10s timeout).
+   * same-origin). Resolves to { participants } or { error } (THREAD_FETCH_TIMEOUT_MS).
    */
+  const THREAD_FETCH_TIMEOUT_MS = 10000;
   function fetchThreadParticipantsViaPage(threadPermId) {
     return new Promise((resolve) => {
       const requestId = ++headerRequestId;
@@ -1688,7 +1689,7 @@
           pendingThreadRequests.delete(requestId);
           resolve({ error: 'timeout' });
         }
-      }, 10000);
+      }, THREAD_FETCH_TIMEOUT_MS);
     });
   }
 
