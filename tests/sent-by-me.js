@@ -40,13 +40,24 @@ if (fnSrc) {
   assert('raw headers of a sent message → true', isSentByMe({ headers: SENT }) === true);
   assert('raw headers with Authentication-Results → false', isSentByMe({ headers: INBOUND }) === false);
   assert('raw headers with Delivered-To but no Authentication-Results → false', isSentByMe({ headers: SPOOF_NO_AR }) === false);
-  assert('folded/indented Authentication-Results still counts → false',
+  assert('lowercase authentication-results header name still counts → false',
     isSentByMe({ headers: 'From: me@acme.com\r\nX: y\r\nauthentication-results: mx.google.com;\r\n dkim=pass\r\n' }) === false);
   assert('HTML path: rawHeaderBlock of a sent message → true', isSentByMe({ authData: { rawHeaderBlock: SENT } }) === true);
   assert('HTML path: no rawHeaderBlock → false (unknown, fail closed)', isSentByMe({ authData: { fromHeader: 'me@acme.com' } }) === false);
   assert('fetch error → false', isSentByMe({ error: 'timeout' }) === false);
   assert('null → false', isSentByMe(null) === false);
   assert('empty header text → false', isSentByMe({ headers: '' }) === false);
+  assert('Authentication-Results line in the body (after the blank line) is ignored → true',
+    isSentByMe({ headers: SENT + '\r\nAuthentication-Results: mx.google.com; spf=pass\r\nDelivered-To: me@acme.com\r\n' }) === true);
+  assert('Authentication-Results folded under another header is part of that header → true',
+    isSentByMe({ headers: 'From: me@acme.com\r\nX-Foo: a\r\n Authentication-Results: x\r\n\tDelivered-To: y\r\nDate: Mon, 28 Dec 2026 13:00:00 +0000\r\n' }) === true);
+  const lf = (t) => t.replace(/\r\n/g, '\n');
+  assert('LF-only sent header block → true', isSentByMe({ headers: lf(SENT) }) === true);
+  assert('LF-only inbound header block → false', isSentByMe({ headers: lf(INBOUND) }) === false);
+  assert('LF-only: Authentication-Results in the body is ignored → true',
+    isSentByMe({ headers: lf(SENT) + '\nAuthentication-Results: mx.google.com\n' }) === true);
+  assert('LF-only: folded continuation is not a header → true',
+    isSentByMe({ headers: 'From: me@acme.com\nX-Foo: a\n Authentication-Results: x\n' }) === true);
   assert('"Authentication-Results" only inside another header value does not count as the header',
     isSentByMe({ headers: 'From: me@acme.com\r\nSubject: Authentication-Results: fake\r\n' }) === true);
 }
