@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-30
+
+- [58058b2](https://github.com/lankeami/gmail-sender-info/commit/58058b2a622e3e2670f0719ad68ecf1d331a587f) Stop display names from spoofing print-view sender and recipient addresses (#79)
+
 ## 2026-12-29
 
 - [62e2c76](https://github.com/lankeami/gmail-sender-info/commit/62e2c768f8d8574d1400fd0c88ac8303368f144b) AI prompt: verifiedSenders exempts SENDER MISMATCH; flagged participants are a medium signal (#79)
