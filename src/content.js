@@ -1634,7 +1634,9 @@
       fromValue = result.authData.fromHeader || '';
     }
     const from = parseAddressList(fromValue)[0];
-    const date = getTimestampHeaders(result).dates[0] || '';
+    // Same Date choice as detectTimestampAnomaly(): the oldest parseable one,
+    // so a prepended unsigned Date is treated the same way everywhere.
+    const date = analyzeTimestamps(getTimestampHeaders(result).dates, []).sentTime || '';
     if (!from || !date) return null;
     const parsed = resolveAuthResults(result);
     let authResults = null;
