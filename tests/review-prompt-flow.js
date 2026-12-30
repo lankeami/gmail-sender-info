@@ -619,6 +619,21 @@ async function openThread(session, { messages, to, cc, ai, noMail, participantsE
     check('U+202F print-view dates: reply org is verified', r.rowByDomain['beta.test'] === 'verified', r.rowByDomain);
   }
 
+  console.log('thread participants: MX lookups are capped per thread');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const manyCc = [];
+    for (let i = 0; i < 30; i++) manyCc.push({ name: 'Cc ' + i, email: 'x@cc' + i + '-org.test' });
+    const session = boot(eligibleStore());
+    const r = await openThread(session, { messages: [opener], to: [{ name: 'Me', email: 'me@mine.test' }], cc: manyCc, ai: 'Ok' });
+    check('30 CC domains: thread settles', r.settled);
+    const looked = session.scripted.domainChecks;
+    check('at most 20 CC-only domains are sent to the MX lookup', looked.length > 0 && looked.length <= 20, looked.length);
+    check('no domain is looked up twice', new Set(looked).size === looked.length);
+    check('domains past the cap are not flagged (acceptsMail stays unknown)',
+      !r.rowStates.some((s) => s === 'flagged'), r.rowStates);
+  }
+
   console.log('thread participants: own identity comes from the Gmail account, not Delivered-To');
   {
     const opener = {
