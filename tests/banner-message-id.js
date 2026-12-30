@@ -474,6 +474,17 @@ console.log('extractEmailData — never analyzes another sender\'s message');
   assert('resolved message without a body never borrows another message\'s body', nd && !/Body from Me/.test(nd.bodyText), nd && nd.bodyText);
 }
 
+console.log('extractEmailData — hostile envelope and no envelope');
+{
+  const g = load(thread(OWN_FIRST, MIDDLE, EXT_LATEST));
+  let threw = null;
+  let d;
+  try { d = g.extractEmailData('x"] , body [data-x="'); } catch (e) { threw = e; }
+  assert('selector-like address returns null without throwing', !threw && d === null, threw ? String(threw) : d);
+  const none = g.extractEmailData(undefined);
+  assert('no envelope: describes the latest expanded sender\'s message (getBannerSenderEl)', none && none.displayName === 'Alice' && /Body from Alice/.test(none.bodyText) && !/Body from (Bob|Me)/.test(none.bodyText), none);
+}
+
 console.log('bannerKey — refresh key is the full sender plus the resolved message id');
 {
   const g = load(thread(OWN_FIRST, EXT_LATEST));
