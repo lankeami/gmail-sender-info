@@ -36,10 +36,13 @@ function assert(name, cond, detail) {
 
 const NAMES = ['parseAuthResults', 'resolveAuthResults', 'parseMailingListHeaders', 'parseRecipientHeaders',
   'detectBccStatus', 'detectReplyToMismatch', 'computeRecipientChecks', 'addressDomain', 'aiScoringSender'];
+// The real getRootDomain and MULTI_PART_TLDS, so root-domain comparisons
+// (googlegroups.com envelope, co.uk original senders) match content.js.
+const tldMatch = contentSrc.match(/const MULTI_PART_TLDS = new Set\(\[[\s\S]*?\]\);/);
+if (!tldMatch) throw new Error('MULTI_PART_TLDS not found');
 const fns = new Function(
-  'getRootDomain',
-  `${NAMES.map(n => extractFunction(contentSrc, n)).join('\n')}\nreturn { ${NAMES.join(', ')} };`
-)((d) => d.split('.').slice(-2).join('.'));
+  `${tldMatch[0]}\n${extractFunction(contentSrc, 'getRootDomain')}\n${NAMES.map(n => extractFunction(contentSrc, n)).join('\n')}\nreturn { getRootDomain, ${NAMES.join(', ')} };`
+)();
 
 const sanitizeForPrompt = eval('(' + extractFunction(pageSrc, 'sanitizeForPrompt') + ')');
 const buildAiUserPrompt = new Function('sanitizeForPrompt', 'return (' + extractFunction(pageSrc, 'buildAiUserPrompt') + ');')(sanitizeForPrompt);
@@ -260,6 +263,17 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
     assert('non-string: absent', call('a@env.example', 42) === null, call('a@env.example', 42));
     assert('no recipient checks: absent', claimedOriginalSender ? claimedOriginalSender('a@env.example', null) === null : false);
     assert('padded mixed-case claim is trimmed and lowercased', call('a@env.example', ' CEO@Bank.Example ') === 'ceo@bank.example', call('a@env.example', ' CEO@Bank.Example '));
+  }
+
+  console.log('13. Real getRootDomain: co.uk original sender vs a different co.uk Reply-To (#86 review)');
+  {
+    assert('getRootDomain keeps three labels under co.uk', fns.getRootDomain('mail.orig.co.uk') === 'orig.co.uk', fns.getRootDomain('mail.orig.co.uk'));
+    const env = 'team@googlegroups.com';
+    const checks = fns.computeRecipientChecks(raw([
+      arFor('googlegroups.com', 'pass'), 'From: team@googlegroups.com', 'X-Google-Group-Id: 1',
+      'X-Original-Sender: alice@orig.co.uk', 'Reply-To: pay@other.co.uk',
+    ]), env);
+    assert('co.uk: a Reply-To on another co.uk org is a mismatch', !!checks.replyToMismatch && checks.replyToMismatch.replyToDomain === 'other.co.uk', checks.replyToMismatch);
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);
