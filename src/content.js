@@ -3003,6 +3003,7 @@
     if (verdicts.peopleWarning) return 'warning';
     if (verdicts.auth !== 'trusted') return 'auth-pending';
     if (verdicts.aiDone !== true) return 'ai-pending';
+    if (verdicts.senderUnmatched) return 'sender-unmatched';
     if (verdicts.ai === 'Caution' || verdicts.ai === 'Reject') return 'warning';
     if (verdicts.peopleDone === false) return 'people-pending';
     if (state.shownThisTab) return 'shown-this-tab';
@@ -3153,6 +3154,8 @@
   /**
    * Verdict inputs for the review prompt; delayed is a DELAYED (timestamp anomaly)
    * warning and peopleWarning a failed / unverified-sender / flagged people row.
+   * senderUnmatched: the AI was skipped because the strip's sender could not
+   * be tied to a message, so the email was never fully checked (no prompt).
    */
   function reviewVerdicts(bannerState) {
     return {
@@ -3162,6 +3165,7 @@
       delayed: !!bannerState.delayed,
       peopleWarning: !!bannerState.peopleWarning,
       peopleDone: bannerState.peopleDone,
+      senderUnmatched: !!bannerState.senderUnmatched,
     };
   }
 
@@ -3686,11 +3690,13 @@
         emailData = extractEmailData(envelopeEmail);
       }
       // The strip's sender could not be matched to a message: skip analysis
-      // (treated as unavailable) rather than analyze another sender's mail.
+      // rather than analyze another sender's mail. senderUnmatched keeps the
+      // review prompt hidden: this is not the same as AI being unavailable.
       if (!emailData) {
         geminiIcon.style.display = 'none';
         aiLine.style.display = 'none';
         bannerState.aiUnavailable = true;
+        bannerState.senderUnmatched = true;
         bannerState.aiDone = true;
         if (typeof bannerState.onVerdict === 'function') bannerState.onVerdict();
         syncIntroLine();
