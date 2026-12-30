@@ -14,6 +14,10 @@
  *   - with `window.trustedTypes` absent, the plain string is passed (no policy)
  *   - when `createPolicy` throws, fetchThreadParticipants rejects and the HTML
  *     is never handed to DOMParser as a plain string (fail closed, chip hidden)
+ *   - (audit, step 3) page-fetch.js has no other MAIN-world HTML sink: no
+ *     innerHTML, outerHTML, insertAdjacentHTML or document.write, and every
+ *     DOMParser parse takes its input from toPrintViewHTML(). The audit scans
+ *     comment-stripped source and is self-checked against planted sinks.
  *
  * The sandbox's DOMParser stub enforces Trusted Types like Gmail does: it
  * throws on plain strings and accepts only values made by the
@@ -155,8 +159,79 @@ const EXPECTED = JSON.stringify([
   { from: 'bob@globex.com', to: ['alice@acme.com'], cc: [] },
 ]);
 
+/**
+ * Remove block and line comments so doc text that names a sink is not flagged.
+ * Line comments are matched only at line start or after whitespace, so `//`
+ * inside URL strings (https://...) is kept.
+ * @param {string} src
+ * @returns {string}
+ */
+function stripComments(src) {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n')
+    .map(line => line.replace(/(^|\s)\/\/.*$/, '$1'))
+    .join('\n');
+}
+
+const SINK_RE = /innerHTML|outerHTML|insertAdjacentHTML|document\.write|DOMParser/g;
+
+/**
+ * List every HTML sink in `src` that is not routed through the gsi-print-view
+ * policy. A `DOMParser` hit is allowed only as
+ * `new DOMParser().parseFromString(toPrintViewHTML(...)`. Any innerHTML,
+ * outerHTML, insertAdjacentHTML or document.write is a violation.
+ * @param {string} src
+ * @returns {{violations: string[], parses: number}}
+ */
+function auditSinks(src) {
+  const code = stripComments(src);
+  const violations = [];
+  let parses = 0;
+  let m;
+  SINK_RE.lastIndex = 0;
+  while ((m = SINK_RE.exec(code))) {
+    const lineNo = code.slice(0, m.index).split('\n').length;
+    const line = code.split('\n')[lineNo - 1].trim();
+    if (m[0] === 'DOMParser' &&
+        /new\s+DOMParser\(\)\s*\.parseFromString\(\s*toPrintViewHTML\(/.test(code.slice(m.index - 4, m.index + 120))) {
+      parses++;
+      continue;
+    }
+    violations.push(`${m[0]} at line ${lineNo}: ${line}`);
+  }
+  return { violations, parses };
+}
+
+function runSinkAudit() {
+  console.log('\n-- audit: no other MAIN-world HTML sink in src/page-fetch.js --');
+  const { violations, parses } = auditSinks(pfSrc);
+  assert('every HTML sink in page-fetch.js is policy-routed', violations.length === 0, violations);
+  assert('the print-view DOMParser parse is the one policy-routed sink', parses === 1, parses);
+
+  const policyCreates = (stripComments(pfSrc).match(/createPolicy\(/g) || []).length;
+  assert('createPolicy appears exactly once (single gsi-print-view policy)', policyCreates === 1, policyCreates);
+
+  // Self-check: the audit must flag each kind of unrouted sink.
+  const planted = {
+    innerHTML: 'el.innerHTML = html;',
+    outerHTML: 'el.outerHTML = html;',
+    insertAdjacentHTML: "el.insertAdjacentHTML('beforeend', html);",
+    'document.write': 'document.write(html);',
+    'plain DOMParser': "new DOMParser().parseFromString(html, 'text/html');",
+  };
+  for (const [kind, line] of Object.entries(planted)) {
+    const r = auditSinks(pfSrc + '\nfunction planted() { ' + line + ' }\n');
+    assert(`audit flags a planted ${kind} sink`, r.violations.length === 1, r.violations);
+  }
+  const commented = auditSinks(pfSrc + '\n// el.innerHTML = html;\n/* document.write(html) */\n');
+  assert('audit ignores sinks named only in comments', commented.violations.length === 0, commented.violations);
+}
+
 (async () => {
   console.log('\n=== print-view parse under Trusted Types ===');
+
+  runSinkAudit();
 
   // (a) + (b): enforced Trusted Types, policy created once and reused
   {
