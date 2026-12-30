@@ -157,6 +157,24 @@ console.log('thread participants: failed / unverified-sender / flagged rows are 
   check('reviewVerdicts peopleWarning defaults to false', !!reviewVerdicts && reviewVerdicts({
     authVerdict: 'trusted', aiVerdict: 'Ok', aiDone: true,
   }).peopleWarning === false);
+  check('reviewVerdicts carries senderUnmatched', !!reviewVerdicts && reviewVerdicts({
+    authVerdict: 'trusted', aiVerdict: null, aiDone: true, senderUnmatched: true,
+  }).senderUnmatched === true);
+  check('reviewVerdicts senderUnmatched defaults to false', !!reviewVerdicts && reviewVerdicts({
+    authVerdict: 'trusted', aiVerdict: 'Ok', aiDone: true,
+  }).senderUnmatched === false);
+}
+
+console.log('sender never matched to a message: no prompt (#81 review)');
+{
+  // The AI was skipped because the strip's sender could not be tied to a
+  // message. That is not "AI unavailable": the prompt must not show.
+  check('senderUnmatched skip reason is sender-unmatched',
+    reviewPromptSkipReason(eligible(), now, { auth: 'trusted', ai: null, aiDone: true, senderUnmatched: true }) === 'sender-unmatched');
+  check('senderUnmatched hides a trusted email',
+    shouldShowReviewPrompt(eligible(), now, { auth: 'trusted', ai: null, aiDone: true, senderUnmatched: true }) === false);
+  check('senderUnmatched false does not block',
+    reviewPromptSkipReason(eligible(), now, { auth: 'trusted', ai: null, aiDone: true, senderUnmatched: false }) === null);
 }
 
 console.log('day and count thresholds');

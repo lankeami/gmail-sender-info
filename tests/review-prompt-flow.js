@@ -438,7 +438,7 @@ async function openThread(session, {
     // The strip's sender leaves the DOM while getSenderInfo is in flight, so
     // extractEmailData(envelope) finds no .gD[email] and returns null. The AI
     // must not analyze another message: no gsi-analyze-email is sent, the AI
-    // line is hidden, and the review prompt treats AI as done (unavailable).
+    // line is hidden, and the review prompt is skipped (sender-unmatched).
     const session = boot(eligibleStore());
     const { window, scripted, skips } = session;
     scripted.auth = { rawHeaderBlock: PASS_AR };
@@ -480,11 +480,13 @@ async function openThread(session, {
     check('no-sender: verdict pill settled', !!pill && pill.textContent !== 'Checking');
     const sparkle = banner && banner.querySelector('.gsi-gemini-icon');
     check('no-sender: Gemini sparkle hidden', !sparkle || sparkle.style.display === 'none');
-    // Eligible store + Trusted auth: with AI treated as done (unavailable),
-    // the prompt must show. A pending gate (ai-pending, people-pending,
-    // auth-pending) or any other skip leaves it hidden and fails this check.
-    check('no-sender: review prompt shows once AI is treated as done',
-      !!(banner && banner.querySelector('.gsi-review-prompt')));
+    // Eligible store + Trusted auth, but the sender was never matched to a
+    // message (#81 review): the AI was skipped for that reason, not because
+    // it is unavailable, so the rating prompt must not show.
+    check('no-sender: review prompt does not show when the sender is unmatched',
+      !!banner && !banner.querySelector('.gsi-review-prompt'));
+    check('no-sender: skip logged as sender-unmatched',
+      skips.includes('[GSI review] sender-unmatched'));
   }
 
   console.log('own latest reply confirmed: banner switches once, no refetch loop; expanding another message rebuilds');
