@@ -1574,6 +1574,10 @@
       aiLine.appendChild(lineText);
     }
     lineText.classList.remove('gsi-ai-line-loading');
+    // Keep what the AI line showed, so clearIntroLine() can put it back.
+    if (!lineText.querySelector('.gsi-intro-tag')) {
+      aiLine.gsiPreIntro = { nodes: [...lineText.childNodes], display: aiLine.style.display, hidden: aiLine.hidden };
+    }
     while (lineText.firstChild) lineText.removeChild(lineText.firstChild);
     const tag = document.createElement('span');
     tag.classList.add('gsi-intro-tag');
@@ -1582,6 +1586,23 @@
     lineText.appendChild(document.createTextNode(' ' + text));
     aiLine.hidden = false;
     aiLine.style.display = '';
+    return true;
+  }
+
+  /**
+   * Undo renderIntroLine(): put back the AI line content (and hidden state)
+   * it replaced. Used when introText goes null after a recompute. Returns
+   * true when an INTRO line was showing.
+   */
+  function clearIntroLine(aiLine) {
+    const lineText = aiLine && aiLine.querySelector('.gsi-ai-line-text');
+    if (!lineText || !lineText.querySelector('.gsi-intro-tag')) return false;
+    const saved = aiLine.gsiPreIntro || { nodes: [], display: 'none', hidden: false };
+    while (lineText.firstChild) lineText.removeChild(lineText.firstChild);
+    for (const node of saved.nodes) lineText.appendChild(node);
+    aiLine.style.display = saved.display;
+    aiLine.hidden = saved.hidden;
+    aiLine.gsiPreIntro = null;
     return true;
   }
 
@@ -3018,7 +3039,12 @@
     // INTRO line: takes the AI slot once AI is done and its verdict is Ok,
     // or AI is unavailable (line hidden). Caution/Reject and failures keep it.
     const syncIntroLine = () => {
-      if (!bannerState.introText || !bannerState.aiDone) return;
+      if (!bannerState.introText) {
+        // Rows changed and the thread no longer qualifies: restore the AI line.
+        clearIntroLine(aiLine);
+        return;
+      }
+      if (!bannerState.aiDone) return;
       const aiUnavailable = bannerState.aiVerdict === null && aiLine.style.display === 'none';
       if (bannerState.aiVerdict === 'Ok' || aiUnavailable) {
         renderIntroLine(aiLine, bannerState.introText, bannerState.aiVerdict);
