@@ -64,6 +64,19 @@ console.log('SecurityCache options');
   assert('custom ttl keeps value before expiry', shortTtl.get('a') === 1);
   now = 1000;
   assert('custom ttl expires value', shortTtl.get('a') === undefined);
+
+  // 0 (or any falsy value) is not a valid cap or lifetime: it falls back to
+  // the defaults rather than making a cache that holds nothing.
+  now = 0;
+  const zeroSize = new SecurityCache({ now: () => now, maxSize: 0 });
+  for (let i = 0; i < 25; i++) zeroSize.set('k' + i, i);
+  assert('maxSize 0 falls back to the default cap of 20', zeroSize.size() === 20, zeroSize.size());
+  const zeroTtl = new SecurityCache({ now: () => now, ttlMs: 0 });
+  zeroTtl.set('a', 1);
+  now = 5 * 60 * 1000 - 1;
+  assert('ttlMs 0 falls back to the default 5 min (value kept just before)', zeroTtl.get('a') === 1);
+  now = 5 * 60 * 1000;
+  assert('ttlMs 0 falls back to the default 5 min (value expires at 5 min)', zeroTtl.get('a') === undefined);
 }
 
 console.log('threadCache declaration');

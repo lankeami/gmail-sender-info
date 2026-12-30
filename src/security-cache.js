@@ -20,8 +20,8 @@ class SecurityCache {
    * @param {Object} [options]
    * @param {() => number} [options.now] — clock function, defaults to Date.now.
    *   Exposed so tests can stub time without monkey-patching globals.
-   * @param {number} [options.maxSize] — entry cap, defaults to MAX_SIZE (20).
-   * @param {number} [options.ttlMs] — entry lifetime, defaults to TTL_MS (5 min).
+   * @param {number} [options.maxSize] — entry cap, defaults to MAX_SIZE (20); 0 also uses the default.
+   * @param {number} [options.ttlMs] — entry lifetime, defaults to TTL_MS (5 min); 0 also uses the default.
    */
   constructor(options) {
     /** @type {Map<string, {value: any, ts: number}>} */
