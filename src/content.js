@@ -1886,8 +1886,10 @@
     const hide = () => { chip.style.display = 'none'; list.hidden = true; };
     if (!threadPermId) { hide(); settlePeople(); return; }
 
+    let published = false;
     const publish = (rows, uniqueCount, openerDomain) => {
       if (!chip.isConnected) return;
+      published = true;
       chip.style.display = '';
       renderPeople(chip, list, { rows, uniqueCount });
       if (bannerState) {
@@ -1955,9 +1957,17 @@
       publish(rows, participants.uniqueCount, openerDomain);
     };
 
+    // A failed pass is logged (console.debug, like the review-prompt skips).
+    // Rows already shown (cached or an earlier pass) stay; with none, the chip
+    // is hidden instead of reading "Checking people…" for good.
+    const onPassError = (err) => {
+      console.debug('[GSI people] participants pass failed: ' + (err && err.message ? err.message : String(err)));
+      if (!published && chip.isConnected) hide();
+    };
+
     (async () => {
       // Re-render when the user expands a message and its raw headers arrive.
-      expandedMessageChecks.onChecked = () => { recompute(); };
+      expandedMessageChecks.onChecked = () => { recompute().catch(onPassError); };
       const pendingRaw = checkExpandedMessages(expandedMessageChecks, document, fetchEmailHeaders);
       const [pv] = await Promise.all([fetchThreadParticipantsViaPage(threadPermId), pendingRaw]);
       if (!chip.isConnected) return;
@@ -1967,7 +1977,7 @@
       }
       printView = pv.participants.map(m => ({ ...m, date: normalizePrintViewDate(m.date) }));
       await recompute();
-    })().catch(() => {}).finally(() => settlePeople());
+    })().catch(onPassError).finally(() => settlePeople());
   }
 
   // --- Logo source labels for details panel ---
