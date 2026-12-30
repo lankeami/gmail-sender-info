@@ -2478,7 +2478,10 @@
       const parsed = new URL(href);
       if (parsed.protocol === 'https:' && /^(www\.)?google\.com$/i.test(parsed.hostname) && parsed.pathname === '/url') {
         const q = parsed.searchParams.get('q');
-        const target = q ? new URL(q) : null;
+        // A q= that is not an absolute URL falls through to the redirect
+        // href itself, still serialized and stripped of userinfo.
+        let target = null;
+        try { target = q ? new URL(q) : null; } catch { /* not a URL */ }
         if (target && (target.protocol === 'http:' || target.protocol === 'https:')) return serialize(target);
       }
       if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return serialize(parsed);
@@ -2605,9 +2608,11 @@
       const hiddenText = textNodesOf(a).some(n => !isTextShown(n.parentElement, cache));
       const seen = seenShown.get(key);
       if (seen) {
-        // Shown text leaves out concealed nodes, so a flagged anchor can share
-        // a key with a plain one: carry the flag onto the kept entry.
+        // Shown text leaves out concealed nodes and userinfo is stripped from
+        // the URL, so a flagged anchor can share a key with a plain one: carry
+        // the flags onto the kept entry.
         if (hiddenText) seen.hiddenText = true;
+        if (userinfo) seen.userinfo = true;
         continue;
       }
       const link = { href: url, text };
@@ -2642,11 +2647,13 @@
       }
     }
     const shown = candidates.filter(l => chosen.has(l));
-    // A dropped hidden-text entry still marks a kept entry for its URL.
+    // A dropped userinfo entry still marks the kept entries for its URL.
+    // (A dropped hidden-text entry never leaves a plain one for its URL:
+    // hidden-text entries go first in every pass and eligibility depends only
+    // on the href.)
     for (const l of candidates) {
-      if (chosen.has(l) || !l.hiddenText) continue;
-      const kept = shown.find(k => k.href === l.href);
-      if (kept) kept.hiddenText = true;
+      if (chosen.has(l) || !l.userinfo) continue;
+      for (const k of shown) if (k.href === l.href) k.userinfo = true;
     }
     const visibleLinksOmitted = candidates.length - shown.length;
     const shownOrigins = new Set(shown.map(l => httpOrigin(l.href)).filter(Boolean));
@@ -2666,10 +2673,12 @@
 
   /**
    * Extract structured email data from the DOM for AI analysis.
+   * envelopeEmail selects the message; linkSenderEmail (default: the
+   * envelope) is the sender the AI scores, used to rank link slots.
    * Returns { displayName, senderEmail, subject, bodyText, links,
    * hiddenLinksOmitted, visibleLinksOmitted, isEmptyBody, bodyUnavailable }.
    */
-  function extractEmailData(envelopeEmail) {
+  function extractEmailData(envelopeEmail, linkSenderEmail) {
     // Scope selectors to the specific message container (conversation view
     // safety). With an envelope that matches no sender, return null: the AI
     // must never analyze another sender's message.
@@ -2699,7 +2708,7 @@
     const shownCache = new Map();
     const bodyText = visibleBody ? shownTextOf(visibleBody, shownCache).substring(0, 2000) : '';
     const { links, hiddenLinksOmitted, visibleLinksOmitted } = visibleBody
-      ? collectBodyLinks(visibleBody, shownCache, envelopeEmail)
+      ? collectBodyLinks(visibleBody, shownCache, linkSenderEmail || envelopeEmail)
       : { links: [], hiddenLinksOmitted: 0, visibleLinksOmitted: 0 };
 
     // Body withheld (no body in the resolved container, or not rendered):
@@ -3851,6 +3860,14 @@
           const envDomain = envelopeEmail.split('@')[1];
           if (origDomain && origDomain !== envDomain) {
             emailData.senderEmail = origSender;
+            // Link slots favor origins foreign to the sender: rank them
+            // against the sender the AI scores, not the list's envelope.
+            const relinked = extractEmailData(envelopeEmail, emailData.senderEmail);
+            if (relinked) {
+              emailData.links = relinked.links;
+              emailData.hiddenLinksOmitted = relinked.hiddenLinksOmitted;
+              emailData.visibleLinksOmitted = relinked.visibleLinksOmitted;
+            }
           }
         }
         if (recipientChecks.recipientStatus === 'bcc' || recipientChecks.recipientStatus === 'direct') {
