@@ -1164,7 +1164,7 @@ async function openThread(session, {
   {
     const session = boot(eligibleStore(), { source: spySource });
     const { window, scripted } = session;
-    scripted.auth = { rawHeaderBlock: PASS_AR, originalSender: 'orig@x0.example' };
+    scripted.auth = { rawHeaderBlock: PASS_AR, originalSender: 'orig@x0.example', googleGroup: true };
     scripted.ai = 'Ok';
     const doc = window.document;
     const body = doc.createElement('div');
@@ -1184,6 +1184,28 @@ async function openThread(session, {
     check('mailing list: every extraction gets the envelope and the X-Original-Sender',
       calls.length > 0 && calls.every(([env, linkSender]) => env === 'list@groups.example' && linkSender === 'orig@x0.example'));
     check('mailing list: emailData.senderEmail is the X-Original-Sender', !!sent && sent.senderEmail === 'orig@x0.example');
+  }
+
+  console.log('forged X-Original-Sender with no list evidence: the envelope is scored (#85)');
+  {
+    const session = boot(eligibleStore(), { source: spySource });
+    const { window, scripted } = session;
+    scripted.auth = { rawHeaderBlock: PASS_AR, originalSender: 'ceo@bank.example' };
+    scripted.ai = 'Ok';
+    const doc = window.document;
+    const body = doc.createElement('div');
+    body.className = 'a3s';
+    body.textContent = 'Please wire the funds today.';
+    Object.defineProperty(body, 'innerText', { get() { return this.textContent; } });
+    mountMessage(doc, { id: 'fff777', email: 'ceo@attacker.example', bodyEl: body });
+    const sent = await waitFor(() => scripted.analyzed[0] || false, 4000);
+    const calls = window.__extractCalls || [];
+    check('forged: the AI request is sent', !!sent);
+    check('forged: extraction ranks links against the envelope',
+      calls.length > 0 && calls.every(([env, linkSender]) => env === 'ceo@attacker.example' && linkSender === 'ceo@attacker.example'));
+    check('forged: emailData.senderEmail is the envelope', !!sent && sent.senderEmail === 'ceo@attacker.example');
+    check('forged: envelopeEmail is sent', !!sent && sent.envelopeEmail === 'ceo@attacker.example');
+    check('forged: the claim is sent separately', !!sent && sent.claimedOriginalSender === 'ceo@bank.example');
   }
 
   console.log('banner removed while recipient checks are pending: no extraction, no AI request (#84 review)');
