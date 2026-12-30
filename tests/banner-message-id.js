@@ -189,6 +189,17 @@ console.log('getMessageId — single-message view keeps current behavior');
   const r = getMessageId(EXT);
   assert('URL hash is the last resort', r && r.id === 'FMfcgzQXJWhatever1234' && r.source === 'hash', r);
 }
+{
+  // One message element whose id cannot be parsed: fail closed, never the
+  // thread token from the URL hash (it may authenticate another message)
+  const getMessageId = load(`
+    <div class="adn ads" data-message-id="weird">
+      <div class="gE"><span class="gD" email="${EXT}">Alice</span></div>
+    </div>`, '#inbox/FMfcgzQXJWhatever1234');
+  const r = getMessageId(EXT);
+  assert('single unparseable data-message-id: null, not the URL hash', r === null, r);
+  assert('single unparseable data-message-id, no envelope: null', getMessageId() === null, getMessageId());
+}
 
 console.log('getMessageId — own sent mail first, rendered without an email attribute');
 {
