@@ -2741,6 +2741,19 @@
   }
 
   /**
+   * The X-Original-Sender claim sent to the AI as an unverified field:
+   * recipientChecks.origSender trimmed and lowercased, only when
+   * addressDomain() accepts it and its domain differs from the envelope's;
+   * otherwise null (#85).
+   */
+  function claimedOriginalSender(envelopeEmail, recipientChecks) {
+    const claimed = recipientChecks && recipientChecks.origSender;
+    const claimedDomain = addressDomain(claimed);
+    if (!claimedDomain || claimedDomain === addressDomain(envelopeEmail)) return null;
+    return claimed.trim().toLowerCase();
+  }
+
+  /**
    * Extract structured email data from the DOM for AI analysis.
    * envelopeEmail selects the message; linkSenderEmail (default: the
    * envelope) is the sender the AI scores, used to rank link slots.
@@ -3931,10 +3944,8 @@
       // and any X-Original-Sender claim as separate fields; the claim is
       // always labelled unverified (#85).
       emailData.envelopeEmail = envelopeEmail;
-      const claimed = recipientChecks && recipientChecks.origSender;
-      if (addressDomain(claimed) && addressDomain(claimed) !== addressDomain(envelopeEmail)) {
-        emailData.claimedOriginalSender = claimed.trim().toLowerCase();
-      }
+      const claimed = claimedOriginalSender(envelopeEmail, recipientChecks);
+      if (claimed) emailData.claimedOriginalSender = claimed;
       if (recipientChecks) {
         if (recipientChecks.recipientStatus === 'bcc' || recipientChecks.recipientStatus === 'direct') {
           emailData.recipientStatus = recipientChecks.recipientStatus;
