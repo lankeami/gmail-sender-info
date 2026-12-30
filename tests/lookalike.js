@@ -149,6 +149,8 @@ clean('ups.com', ['usps.com']);                                  // unrelated sh
 flags('appl.com', ['apple.com'], 'apple.com');                   // one deletion from a 5+ char brand still flagged
 flags('xbox1.com', ['xbox.com'], 'xbox.com');                    // one insertion into a short brand → 5 chars: 1 edit
 clean('abcd.com', ['abcxyz.com']);                               // longer label but 3+ edits
+clean('xbox12.com', ['xbox.com']);                               // boundary: shorter label 4 chars, distance 2 → clean (≤1 rule)
+clean('apples.com', ['appl.com']);                               // boundary: reverse direction, distance 2 → clean
 flags('ibm.co', ['ibm.com'], 'ibm.com');                         // short label: TLD swap still flagged
 flags('i-bm.com', ['ibm.com'], 'ibm.com');                       // short label: hyphen still flagged
 flags('rnsn.com', ['msn.com'], 'msn.com');                       // short label: skeleton (rn→m) still flagged
