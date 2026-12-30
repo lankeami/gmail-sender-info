@@ -1185,6 +1185,7 @@ async function openThread(session, {
       calls.length > 0 && calls.every(([env, linkSender]) => env === 'list@googlegroups.com' && linkSender === 'orig@x0.example'));
     check('mailing list: emailData.senderEmail is the X-Original-Sender', !!sent && sent.senderEmail === 'orig@x0.example');
     check('mailing list: envelopeEmail is the group address', !!sent && sent.envelopeEmail === 'list@googlegroups.com');
+    check('mailing list: scoredOriginalSender is true', !!sent && sent.scoredOriginalSender === true);
     check('mailing list: claimedOriginalSender is the X-Original-Sender', !!sent && sent.claimedOriginalSender === 'orig@x0.example');
   }
 
@@ -1208,6 +1209,7 @@ async function openThread(session, {
     check('forged: emailData.senderEmail is the envelope', !!sent && sent.senderEmail === 'ceo@attacker.example');
     check('forged: envelopeEmail is sent', !!sent && sent.envelopeEmail === 'ceo@attacker.example');
     check('forged: the claim is sent separately', !!sent && sent.claimedOriginalSender === 'ceo@bank.example');
+    check('forged: scoredOriginalSender is not set', !!sent && !('scoredOriginalSender' in sent));
   }
 
   console.log('banner removed while recipient checks are pending: no extraction, no AI request (#84 review)');

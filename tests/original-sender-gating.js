@@ -154,7 +154,7 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
     assert('forged: the claim has its own line labelled unverified', !!claimLine && /unverified/i.test(claimLine) && !/^Sender Email:/.test(claimLine), claimLine);
     assert('forged: the claim line says Authentication does not cover it', !!claimLine && /not covered by Authentication/i.test(claimLine), claimLine);
 
-    const group = buildAiUserPrompt({ ...base, senderEmail: 'alice@orig.example', envelopeEmail: 'team@groups.example', claimedOriginalSender: 'alice@orig.example' });
+    const group = buildAiUserPrompt({ ...base, senderEmail: 'alice@orig.example', envelopeEmail: 'team@groups.example', claimedOriginalSender: 'alice@orig.example', scoredOriginalSender: true });
     const groupLines = group.split('\n');
     const envLine = groupLines.find(l => /^Envelope Sender:/.test(l));
     assert('group: an Envelope Sender line carries the envelope', !!envLine && envLine.includes('team@groups.example'), groupLines);
@@ -162,6 +162,14 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
     const senderLine = groupLines.find(l => /^Sender Email:/.test(l));
     assert('group: the scored original sender is labelled an unverified claim', !!senderLine && senderLine.includes('alice@orig.example') && /unverified/i.test(senderLine), senderLine);
     assert('group: the claim equal to the scored sender is not printed twice', !groupLines.some(l => /^Claimed original sender/.test(l)), groupLines);
+
+    assert('group: with scoredOriginalSender the Sender Email line names X-Original-Sender', !!senderLine && /X-Original-Sender/.test(senderLine), senderLine);
+
+    const unflagged = buildAiUserPrompt({ ...base, senderEmail: 'alice@orig.example', envelopeEmail: 'team@groups.example' });
+    const unflaggedSender = unflagged.split('\n').find(l => /^Sender Email:/.test(l));
+    assert('no scoredOriginalSender flag: the label does not assume X-Original-Sender or Google Groups',
+      !!unflaggedSender && !/X-Original-Sender|Google Groups/.test(unflaggedSender) && /unverified/i.test(unflaggedSender), unflaggedSender);
+    assert('no scoredOriginalSender flag: the envelope is still shown', /^Envelope Sender: team@groups\.example/m.test(unflagged), unflagged);
 
     const legacy = buildAiUserPrompt({ ...base, senderEmail: 'a@plain.example' });
     const legacyLines = legacy.split('\n');
