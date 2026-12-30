@@ -366,6 +366,12 @@ console.log('15. Userinfo flag survives dedupe and a dropped duplicate URL');
   const kept = c2.links.filter(l => l.href === 'https://evil.example/login');
   assert('the userinfo entry is over the cap', c2.visibleLinksOmitted === 1 && kept.length === 1 && kept[0].text === 'Sign in', { omitted: c2.visibleLinksOmitted, kept });
   assert('the kept entry for that URL is flagged userinfo: true', kept.length === 1 && kept[0].userinfo === true, kept);
+  // The plain "Sign in" anchor never had userinfo itself: the note must be
+  // about the URL (some link to it had a user@ prefix), not this anchor (#84 review).
+  const p2 = prompt(c2) || '';
+  const line2 = p2.split('\n').find(l => l.includes('https://evil.example/login')) || '';
+  assert('prompt note is about the URL, not the anchor', /a link to this URL in the email had a user@ prefix before the host, removed/.test(line2), line2);
+  assert('prompt never claims this anchor\'s own href had the prefix', !/real href had/.test(p2), line2);
 }
 
 console.log('16. Dropped hidden-text entries never leave a plain entry for their URL');
