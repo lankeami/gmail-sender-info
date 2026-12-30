@@ -378,10 +378,12 @@
    *    of its closest container.
    * 2. Walk up from that sender for data-message-id (#msg-f:DECIMAL, converted
    *    to hex via BigInt; see messageIdHex()).
-   * 3. The single expanded message (one data-legacy-message-id, or one
-   *    data-message-id) only when contradicts() is false — the matched sender
-   *    is inside it and it holds no other sender's .gD[email]. With several
-   *    expanded messages, or a contradicted one, return null (verdict Caution).
+   * 3. The single expanded message — 3a one data-legacy-message-id, else 3b
+   *    one data-message-id — only when contradicts() is false: the matched
+   *    sender is inside it and it holds no other sender's .gD[email]. With
+   *    several expanded messages, a contradicted one, or a sole
+   *    data-message-id that messageIdHex() cannot parse, return null
+   *    (verdict Caution).
    * 4. URL hash — only when no message element exists; a thread token that
    *    may not work with view=om.
    */
@@ -407,7 +409,7 @@
       }
     }
 
-    // Broad fallbacks only when they cannot pick another sender's message:
+    // Strategy 3: broad fallbacks only when they cannot pick another sender's message:
     // exactly one expanded message. With several open, return null (Caution).
     // The sole message is used only when nothing contradicts that it is the
     // strip sender's: the matched sender sits outside it, or it holds a
@@ -421,13 +423,14 @@
     };
     const legacyEls = Array.from(document.querySelectorAll('[data-legacy-message-id]'))
       .filter(el => el.getAttribute('data-legacy-message-id'));
+    // Strategy 3a: the only data-legacy-message-id element (several: fail closed)
     if (legacyEls.length > 1) return null;
     if (legacyEls.length === 1) {
       if (contradicts(legacyEls[0])) return null;
       return { id: legacyEls[0].getAttribute('data-legacy-message-id'), source: 'legacy' };
     }
 
-    // Strategy 2b: the only data-message-id element (several: fail closed)
+    // Strategy 3b: the only data-message-id element (several: fail closed)
     const allMsgEls = Array.from(document.querySelectorAll('[data-message-id]'))
       .filter(el => el.getAttribute('data-message-id'));
     if (allMsgEls.length > 1) return null;
@@ -438,7 +441,8 @@
       return id ? { id, source: 'data-msg-id-broad' } : null;
     }
 
-    // Strategy 3: URL hash (last resort — thread ID, often doesn't work)
+    // Strategy 4: URL hash (last resort, only with no message element — a
+    // thread ID, often doesn't work)
     const hash = window.location.hash;
     const hashMatch = hash.match(/[/#]([A-Za-z0-9_-]{10,})$/);
     if (hashMatch) return { id: hashMatch[1], source: 'hash' };
