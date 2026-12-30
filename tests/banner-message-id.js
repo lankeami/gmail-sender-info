@@ -263,6 +263,21 @@ console.log('getEmailFromView — your own reply is the latest expanded message'
   assert('empty rendered text stays empty (no textContent fallback for hidden text)', d && d.bodyText === '', d && d.bodyText);
 }
 
+console.log('getEmailFromView — your own reply carries only data-message-id');
+{
+  const TITLE = 'NDA - me@mycorp.example - Mycorp Mail';
+  const DEC = '1785000000000000099';
+  const ownDmOnly = `
+    <div class="adn ads" data-message-id="#msg-f:${DEC}">
+      <div class="gs"><div class="gE iv gt"><span class="gD" email="${ME}" name="Me">Me</span></div>
+      <div class="a3s ii">Body from Me</div></div>
+    </div>`;
+  const g = load(thread(EXT_LATEST, ownDmOnly), '', TITLE);
+  assert('unconfirmed data-message-id-only reply is described', g.getEmailFromView() === ME, g.getEmailFromView());
+  g.checks.results.set(BigInt(DEC).toString(16), { headers: 'From: Me <me@mycorp.example>\r\nTo: alice@partner.example\r\n' });
+  assert('confirmation keyed by the hex of data-message-id skips your reply', g.getEmailFromView() === EXT, g.getEmailFromView());
+}
+
 console.log('identity carried through: a spoof from your address is the message checked');
 {
   const TITLE = 'NDA - me@mycorp.example - Mycorp Mail';
