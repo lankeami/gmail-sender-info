@@ -5,14 +5,15 @@
  * the shipped code.
  * Run: node tests/email-body-helpers.js
  *
- *   realLinkUrl(href)       Gmail's www.google.com/url?q= wrapper -> real URL (exact host only)
+ *   realLinkUrl(href, keepUserinfo) Gmail's www.google.com/url?q= wrapper -> real URL (exact host only);
+ *                           http(s) results are WHATWG-serialized, userinfo removed unless keepUserinfo
  *   httpOrigin(url)         http(s) origin, else null
  *   isRendered(el)          strict checkVisibility (opacity/visibility/content-visibility)
  *   hasLayoutBox(el)        plain checkVisibility (has a box)
  *   isTextShown(el, cache)  isRendered and computed font size >= 2px (cached)
  *   textNodesOf(root)       non-blank text nodes
  *   shownTextOf(root, cache) visible text only (innerText when nothing is hidden)
- *   collectBodyLinks(body, cache, senderEmail) { links: visible (<=20, by url+text) then concealed origins (<=5, by origin), hiddenLinksOmitted }
+ *   collectBodyLinks(body, cache, senderEmail) { links: visible (<=20, by url+text) then concealed origins (<=5, by origin), hiddenLinksOmitted, visibleLinksOmitted }
  */
 
 const fs = require('fs');

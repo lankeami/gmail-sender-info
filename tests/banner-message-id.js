@@ -433,6 +433,13 @@ console.log('extractEmailData — hidden links and hidden bodies never reach the
     const oh = od.links.filter(l => l.concealed).map(l => l.href);
     assert('envelope sender\'s own concealed origins are pushed out by foreign ones', oh.every(h => /^https:\/\/x\d\.example$/.test(h)) && oh.length === 5, oh);
     assert('both own origins are counted as omitted', od.hiddenLinksOmitted === 2, od.hiddenLinksOmitted);
+    // Mailing-list mail: the AI scores the original sender (x0.example here),
+    // so link slots must rank against it, not the envelope (#84 review).
+    const ld = new Function('document', 'window', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(ow.document, ow, { results: new Map() })(EXT, 'orig@x0.example');
+    const lh = (ld && ld.links || []).filter(l => l.concealed).map(l => l.href);
+    assert('a link sender override makes its origin own (pushed out)', !lh.includes('https://x0.example') && lh.includes('https://partner.example'), lh);
+    assert('the envelope still selects the message', ld && ld.senderEmail === EXT, ld && ld.senderEmail);
+    assert('the AI flow re-collects links for the sender it scores', /extractEmailData\(envelopeEmail, emailData\.senderEmail\)/.test(src));
   }
   {
     // Two concealed anchors on one origin: deduped to a single entry (#81 review)
@@ -449,6 +456,7 @@ console.log('extractEmailData — hidden links and hidden bodies never reach the
   const d2 = f(EXT);
   assert('a non-rendered body gives empty bodyText and no links', d2 && d2.bodyText === '' && d2.links.length === 0, d2);
   assert('a non-rendered body gives hiddenLinksOmitted 0', d2 && d2.hiddenLinksOmitted === 0, d2);
+  assert('a non-rendered body gives visibleLinksOmitted 0', d2 && d2.visibleLinksOmitted === 0, d2);
 }
 
 console.log('extractEmailData — hidden text inside a rendered body never reaches the AI');
@@ -510,6 +518,7 @@ console.log('extractEmailData — visible dedupe and cap, concealed redirect and
   assert('visible links are deduped on (href, text) and capped at 20', shown.length === 20 && new Set(shown.map(l => l.href)).size === 20, shown.map(l => l.href));
   assert('an exact (href, text) duplicate is kept once', shown.filter(l => l.href === 'https://v0.example/').length === 1, shown[0]);
   assert('a 21st distinct visible link is over the cap', !shown.some(l => l.href === 'https://v20.example/'), shown.length);
+  assert('visibleLinksOmitted counts the over-cap v20', d.visibleLinksOmitted === 1, d.visibleLinksOmitted);
   assert('a concealed www.google.com/url redirect sends the destination origin', hidden.some(l => l.href === 'https://evil.example') && !hidden.some(l => /google\.com/.test(l.href)), hidden);
   assert('concealed javascript: and data: links are dropped', hidden.length === 1 && !d.links.some(l => /^(javascript|data):/.test(l.href)), hidden);
 }

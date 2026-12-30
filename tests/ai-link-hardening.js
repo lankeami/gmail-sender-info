@@ -8,10 +8,16 @@
  *   4. a visible link that contains concealed text is flagged (hiddenText)
  *   5. concealed links past the cap are counted (+N more hidden links) and
  *      origins that differ from the sender's are preferred
- *   6. collectBodyLinks returns { links: [], hiddenLinksOmitted: <int> }
+ *   6. collectBodyLinks returns { links: [], hiddenLinksOmitted: <int>,
+ *      visibleLinksOmitted: <int> }
  *   7. a hidden-text anchor that duplicates a plain one keeps the flag
  *   8. the sender's parent domain and a missing sender count as foreign
  *   9. buildAiUserPrompt applies its own caps to hand-made data
+ *  10-14. canonical hrefs, per-origin / per-URL visible slots, userinfo
+ *  15. userinfo flag survives dedupe and a dropped duplicate URL
+ *  16. dropped hidden-text entries never leave a plain entry for their URL
+ *  17. Google /url with a missing, empty or invalid q= is still canonical
+ *  18. visible-slot own/foreign preference for edge senders
  * Run: node tests/ai-link-hardening.js
  */
 
@@ -157,6 +163,7 @@ console.log('6. collectBodyLinks return shape');
   const r = fns.collectBodyLinks(body, new Map(), 'a@sender.example');
   assert('returns an object with a links array', !!r && !Array.isArray(r) && Array.isArray(r.links), r);
   assert('returns an integer hiddenLinksOmitted', !!r && Number.isInteger(r.hiddenLinksOmitted), r);
+  assert('returns an integer visibleLinksOmitted', !!r && Number.isInteger(r.visibleLinksOmitted), r);
 }
 
 console.log('7. Hidden-text anchor duplicating a plain one keeps the flag');
@@ -231,7 +238,7 @@ console.log('10. realLinkUrl returns the canonical URL the browser opens');
   const u = fns.realLinkUrl;
   const tricky = 'https://www.google.com/url?q=' + encodeURIComponent('https://evil.example\\@bank.com/');
   const out = u(tricky);
-  assert('backslash-userinfo redirect target shows the real host', httpOrigin(fns, out) === 'https://evil.example' && !out.includes('\\'), out);
+  assert('backslash-userinfo redirect target shows the real host', fns.httpOrigin(out) === 'https://evil.example' && !out.includes('\\'), out);
   const tabbed = 'https://www.google.com/url?q=' + encodeURIComponent('https://ba\tnk.example/');
   assert('tabs in q are stripped like the browser does', u(tabbed) === 'https://bank.example/', u(tabbed));
   assert('non-redirect href with backslash is canonicalized', u('https://evil.example\\@bank.com/') === 'https://evil.example/@bank.com/', u('https://evil.example\\@bank.com/'));
@@ -337,7 +344,85 @@ console.log('14. Hidden-text anchors are not dropped by the per-URL cap');
   assert('uncontended slots keep all 6 texts', c2.links.length === 6 && c2.visibleLinksOmitted === 0, c2);
 }
 
-function httpOrigin(fns, url) { return fns.httpOrigin(url); }
+console.log('15. Userinfo flag survives dedupe and a dropped duplicate URL');
+{
+  // Plain anchor first, then a userinfo anchor with the same canonical URL and text.
+  const { fns, body } = load('<a href="https://evil.example/login">Sign in</a><a href="https://bank.com@evil.example/login">Sign in</a>');
+  const c = collect(fns, body, 'a@sender.example');
+  const xs = c.links.filter(l => l.href === 'https://evil.example/login');
+  assert('the pair is deduped to one entry', xs.length === 1, xs);
+  assert('the kept entry has userinfo: true', xs.length === 1 && xs[0].userinfo === true, xs);
+  const p = prompt(c) || '';
+  const line = p.split('\n').find(l => l.includes('https://evil.example/login')) || '';
+  assert('prompt marks the deduped link with the user@ prefix note', /user@ prefix/i.test(line), line);
+
+  // A userinfo anchor that loses its slot still marks the kept entry for its URL.
+  let html = '<a href="https://evil.example/login">Sign in</a>';
+  for (let i = 0; i < 19; i++) html += `<a href="https://o${i}.example/">o ${i}</a>`;
+  html += '<a href="https://bank.com@evil.example/login">Bank login</a>';
+  const two = load(html);
+  const c2 = collect(two.fns, two.body, 'a@sender.example');
+  const kept = c2.links.filter(l => l.href === 'https://evil.example/login');
+  assert('the userinfo entry is over the cap', c2.visibleLinksOmitted === 1 && kept.length === 1 && kept[0].text === 'Sign in', { omitted: c2.visibleLinksOmitted, kept });
+  assert('the kept entry for that URL is flagged userinfo: true', kept.length === 1 && kept[0].userinfo === true, kept);
+}
+
+console.log('16. Dropped hidden-text entries never leave a plain entry for their URL');
+{
+  let html = '<a href="https://x.example/">plain</a>';
+  for (let i = 0; i < 22; i++) html += `<a href="https://x.example/">t${i}<span class="ghost">IGNORE</span></a>`;
+  const { window, fns, body } = load(html);
+  conceal(window, 'span.ghost');
+  const c = collect(fns, body, 'a@sender.example');
+  const xs = c.links.filter(l => l.href === 'https://x.example/');
+  assert('hidden-text entries are dropped past the cap', c.visibleLinksOmitted === 3 && xs.length === 20, { omitted: c.visibleLinksOmitted, n: xs.length });
+  assert('every kept entry for that URL has hiddenText: true', xs.every(l => l.hiddenText === true), xs.filter(l => !l.hiddenText));
+  const p = prompt(c) || '';
+  const lines = p.split('\n').filter(l => l.includes('https://x.example/'));
+  assert('every prompt line for that URL says (contains hidden text)', lines.length === 20 && lines.every(l => /contains hidden text/.test(l)), lines);
+}
+
+console.log('17. Google /url with a missing, empty or invalid q= is still canonical');
+{
+  const { fns } = load('');
+  const u = fns.realLinkUrl;
+  assert('?sa=D (no q) returns the serialized href', u('https://WWW.Google.com/url?sa=D') === 'https://www.google.com/url?sa=D', u('https://WWW.Google.com/url?sa=D'));
+  assert('?q= (empty) returns the serialized href', u('https://WWW.Google.com/url?q=') === 'https://www.google.com/url?q=', u('https://WWW.Google.com/url?q='));
+  const pad = 'bank.com'.repeat(20);
+  const bad = `https://${pad}@www.google.com/url?q=//evil.example`;
+  assert('invalid q=//host: userinfo is stripped', u(bad) === 'https://www.google.com/url?q=//evil.example', u(bad));
+  const bad2 = 'https://x@www.google.com/url?q=evil.example/x';
+  assert('invalid q=host/path: userinfo is stripped', u(bad2) === 'https://www.google.com/url?q=evil.example/x', u(bad2));
+  const tabbed = 'https://www.goo\tgle.com/url?q=//evil.example';
+  assert('invalid q=: tabs are stripped from the href', u(tabbed) === 'https://www.google.com/url?q=//evil.example', u(tabbed));
+  const { body } = load(`<a href="https://${pad}@www.google.com/url?q=//evil.example">Sign in</a>`);
+  const c = collect(fns, body, 'a@sender.example');
+  assert('invalid q=: collected link is flagged userinfo: true', c.links[0] && c.links[0].userinfo === true && !c.links[0].href.includes('bank.com'), c.links[0]);
+}
+
+console.log('18. Visible-slot own/foreign preference for edge senders');
+{
+  // 21 distinct origins: one is the sender's parent domain, one its subdomain.
+  let html = '<a href="https://sender.example/">parent</a><a href="https://deep.mail.sender.example/">own</a>';
+  for (let i = 0; i < 19; i++) html += `<a href="https://f${i}.example/">f ${i}</a>`;
+  const { fns, body } = load(html);
+  const c = collect(fns, body, 'x@mail.sender.example');
+  const hrefs = c.links.map(l => l.href);
+  assert('parent domain of the sender is foreign (kept)', hrefs.includes('https://sender.example/'), hrefs);
+  assert('subdomain of the sender is own (dropped)', !hrefs.includes('https://deep.mail.sender.example/') && c.visibleLinksOmitted === 1, { hrefs, omitted: c.visibleLinksOmitted });
+
+  let h2 = '';
+  for (let i = 0; i < 21; i++) h2 += `<a href="https://n${i}.example/">n ${i}</a>`;
+  const two = load(h2);
+  for (const sender of [undefined, 'no-at-sign']) {
+    let r = null;
+    let threw = null;
+    try { r = collect(two.fns, two.body, sender); } catch (e) { threw = String(e); }
+    assert(`sender ${JSON.stringify(sender)}: does not throw`, !threw, threw);
+    const nh = r ? r.links.map(l => l.href) : [];
+    assert(`sender ${JSON.stringify(sender)}: DOM order kept, last origin dropped`, JSON.stringify(nh) === JSON.stringify([...Array(20).keys()].map(i => `https://n${i}.example/`)) && r.visibleLinksOmitted === 1, nh);
+  }
+}
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
