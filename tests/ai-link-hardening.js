@@ -515,5 +515,30 @@ console.log('21. Link caps match between content.js and page-fetch.js');
   }
 }
 
+console.log('22. selectVisibleSlots is a module-level helper with the pass invariants');
+{
+  const { fns } = load('');
+  const sel = fns.selectVisibleSlots;
+  assert('selectVisibleSlots is a module-level function', typeof sel === 'function', typeof sel);
+  if (typeof sel === 'function') {
+    const own = (l) => /sender\.example/.test(l.href);
+    const c = [
+      { href: 'https://sender.example/a', text: 'own' },
+      { href: 'https://x.example/1', text: 'x1' },
+      { href: 'https://x.example/1', text: 'x1 again' },
+      { href: 'https://x.example/2', text: 'x2' },
+      { href: 'https://y.example/', text: 'y', hiddenText: true },
+      { href: 'tel:+1', text: 't1' },
+      { href: 'tel:+2', text: 't2' },
+    ];
+    const pick = (max, per) => c.filter(l => sel(c, own, max, per).has(l)).map(l => l.text);
+    assert('returns a Set', sel(c, own, 3, 3) instanceof Set);
+    assert('pass 1: foreign origins first, hidden-text first, one non-http(s) bucket', JSON.stringify(pick(3, 3)) === JSON.stringify(['x1', 'y', 't1']), pick(3, 3));
+    assert('pass 2: then the sender\'s own origin', JSON.stringify(pick(4, 3)) === JSON.stringify(['own', 'x1', 'y', 't1']), pick(4, 3));
+    assert('pass 3: then distinct URLs before extra texts', JSON.stringify(pick(6, 3)) === JSON.stringify(['own', 'x1', 'x2', 'y', 't1', 't2']), pick(6, 3));
+    assert('maxPerUrl 1 leaves repeats for the last pass', JSON.stringify(pick(7, 1)) === JSON.stringify(c.map(l => l.text)), pick(7, 1));
+  }
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
