@@ -197,7 +197,7 @@ Shows and checks everyone on the open thread, not just the first sender. Spec: `
 | `verified` | ✓ green | Every checked message from this domain is trusted (`getVerdict()`), at least one checked |
 | `failed` | ✗ red | Any checked message from this domain is dangerous (outranks `own`, so a spoofed own-domain message still shows) |
 | `sender-unchecked` | ○ grey | Sent messages, but none could be checked (all collapsed) |
-| `unverified-sender` | ⚠ amber | A checked message had caution-level auth |
+| `unverified-sender` | ⚠ amber | A checked message had caution-level auth (outranks `own`: an own-domain row with a caution sender gets facts `your org · auth incomplete` and counts as a warning) |
 | `domain-only` | ○ grey | To/Cc only, all domain checks clean |
 | `flagged` | ⚠ amber | To/Cc only with a lookalike match, no MX (`acceptsMail === false`), or a display-name mismatch |
 | `own` | ✓ grey | Your root domain (from `Delivered-To`). Facts say `your org` |

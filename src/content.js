@@ -1271,7 +1271,8 @@
    * { acceptsMail: true|false|null, lookalikeOf, nameMismatches: [email] }.
    * Returns { state, facts } with state one of 'verified', 'failed',
    * 'sender-unchecked', 'unverified-sender', 'domain-only', 'flagged', 'own'.
-   * A failed sender outranks `own`, so a spoofed own-domain message still shows.
+   * Failed and caution senders outrank `own`, so a spoofed own-domain message
+   * (a common BEC vector) still shows as a problem row.
    */
   function classifyOrg(org, checks) {
     const c = checks || {};
@@ -1280,8 +1281,10 @@
     const sentTotal = senders.reduce((n, s) => n + (s.sentCount || 0), 0);
 
     if (verdicts.includes('dangerous')) return { state: 'failed', facts: ['auth failed'] };
+    if (verdicts.includes('caution')) {
+      return { state: 'unverified-sender', facts: org && org.isOwn ? ['your org', 'auth incomplete'] : ['auth incomplete'] };
+    }
     if (org && org.isOwn) return { state: 'own', facts: ['your org'] };
-    if (verdicts.includes('caution')) return { state: 'unverified-sender', facts: ['auth incomplete'] };
     if (verdicts.length > 0) {
       const facts = ['DMARC pass'];
       if (verdicts.length < sentTotal) facts.push(`${verdicts.length} of ${sentTotal} checked`);
