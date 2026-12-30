@@ -140,6 +140,9 @@ console.log('setThreadRows / getThreadRows');
     && cachedFlagged[0].checks.acceptsMail === false && cachedFlagged[0].checks.lookalikeOf === 'acme.com'
     && cachedFlagged[0].checks.nameMismatches[0] === 'x@nomail.test' && !('extra' in cachedFlagged[0].checks), cachedFlagged[0]);
   assert('rows without checks cache checks as null', got[0].checks === null, got[0]);
+  setThreadRows(fcache, ['y1'], [{ domain: 'acme.com', state: 'own', facts: [], isOwn: true, recipients: [],
+    senders: [{ email: 'me@acme.com', name: 'Me', label: 'You', isYou: true, sentCount: 2, checks: [], confirmedSent: 2 }] }]);
+  assert('confirmedSent survives the cache', getThreadRows(fcache, ['y1'])[0].senders[0].confirmedSent === 2);
   assert('unreadable flag survives the cache', cachedFlagged[1].unreadable === true && got[0].unreadable === false, cachedFlagged[1]);
   flaggedRows[0].checks.nameMismatches.push('mutated');
   assert('cached checks are copies', getThreadRows(fcache, ['f1'])[0].checks.nameMismatches.length === 1);

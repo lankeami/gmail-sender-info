@@ -89,7 +89,7 @@ function check(name, cond, detail) {
 const NAMES = [
   'getRootDomain', 'getVerdict', 'buildThreadParticipants', 'groupByOrg', 'classifyOrg',
   'createPeopleChip', 'createPeopleList', 'renderPeople', 'introLineText', 'renderIntroLine',
-  'clearIntroLine', 'unreadableSenderRow',
+  'clearIntroLine', 'unreadableSenderRow', 'peopleRowsWarning',
 ];
 
 function load() {
@@ -385,6 +385,12 @@ console.log('\n=== INTRO line ===');
   unconfirmed.rawMessages.push({ id: 'd', fromEmail: ME, date: 'Mon, 28 Dec 2026 13:00:00 +0000', authResults: null });
   check('intro: none when a message from your address could not be confirmed as sent',
     t.introLineText(rowsFor(t, unconfirmed).rows, 'acme.com') === null);
+  const withFlag = [...rowsFor(t, cleanThread()).rows, { domain: 'look.test', state: 'flagged', senders: [], recipients: [] }];
+  check('intro: none when any row is flagged', t.introLineText(withFlag, 'acme.com') === null);
+  const meOnlyUnchecked = cleanThread();
+  meOnlyUnchecked.printView.push(msg('Me', ME, 'Mon, 28 Dec 2026 13:00:00 +0000', [p('Bob', 'bob@globex.com')]));
+  check('intro: none when a message from your address was never checked',
+    t.introLineText(rowsFor(t, meOnlyUnchecked).rows, 'acme.com') === null);
   const anyUnverified = [...rowsFor(t, cleanThread()).rows, { domain: 'x.test', state: 'unverified-sender', senders: [], recipients: [] }];
   check('intro: none when any row is unverified-sender', t.introLineText(anyUnverified, 'acme.com') === null);
 

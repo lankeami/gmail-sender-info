@@ -234,7 +234,9 @@
       state: r.state,
       facts: [...(r.facts || [])],
       isOwn: !!r.isOwn,
-      senders: (r.senders || []).map(s => ({ ...person(s), sentCount: s.sentCount || 0, checks: [...(s.checks || [])] })),
+      senders: (r.senders || []).map(s => ({
+        ...person(s), sentCount: s.sentCount || 0, checks: [...(s.checks || [])], confirmedSent: s.confirmedSent || 0,
+      })),
       recipients: (r.recipients || []).map(person),
       unreadable: !!r.unreadable,
       // Domain checks feed the AI's flagged reasons on a cached reopen.
@@ -1223,7 +1225,7 @@
       if (!from.email) { unparsedCount++; continue; }
       let sender = senders.get(from.email);
       if (!sender) {
-        sender = { ...from, sentCount: 0, checks: [] };
+        sender = { ...from, sentCount: 0, checks: [], confirmedSent: 0 };
         senders.set(from.email, sender);
       } else if (!sender.name && from.name) {
         sender.name = from.name;
@@ -1262,7 +1264,7 @@
     // a spoof can fail, and an unknown result stays "caution".
     const credit = (s, m) => {
       s.matched = true;
-      if (s.sender.isYou && m.sentByMe === true) return;
+      if (s.sender.isYou && m.sentByMe === true) { s.sender.confirmedSent = (s.sender.confirmedSent || 0) + 1; return; }
       s.sender.checks.push(getVerdict(m.authResults || null));
     };
     const leftover = [];
@@ -1367,9 +1369,10 @@
       // Same partial-check rule as other orgs: an unchecked own-domain message
       // could be a spoof. Your own sent messages are not inbound mail and are
       // left out of the count.
-      const colleagues = senders.filter(s => !s.isYou);
-      const checked = colleagues.reduce((n, s) => n + (s.checks || []).length, 0);
-      const total = colleagues.reduce((n, s) => n + (s.sentCount || 0), 0);
+      // Your own messages count too: each must be checked or confirmed sent
+      // (isSentByMeHeaders), since a collapsed one could spoof your address.
+      const checked = senders.reduce((n, s) => n + (s.checks || []).length + (s.isYou ? (s.confirmedSent || 0) : 0), 0);
+      const total = senders.reduce((n, s) => n + (s.sentCount || 0), 0);
       if (checked < total) {
         return { state: 'sender-unchecked', facts: ['your org', `${checked} of ${total} checked`] };
       }
@@ -1560,17 +1563,19 @@
    */
   function introLineText(rows, openerDomain) {
     const list = rows || [];
-    if (list.some(r => r.state === 'failed' || r.state === 'unverified-sender' || r.unreadable)) return null;
+    if (peopleRowsWarning(list) || list.some(r => r.unreadable)) return null;
     const senderOrgs = list.filter(r => (r.senders || []).length > 0);
     const allVerified = (r) => {
       // Your own sent messages cannot be authenticated and are not a risk:
       // they never block INTRO. An org whose only sender is you counts as
       // verified when it is your own org.
+      const covered = (s) => (s.checks || []).length + (s.isYou ? (s.confirmedSent || 0) : 0) >= (s.sentCount || 0);
+      if (!r.senders.every(covered)) return false;
+      const verdicts = r.senders.flatMap(s => s.checks || []);
+      if (!verdicts.every(v => v === 'trusted')) return false;
       const others = r.senders.filter(s => !s.isYou);
       if (!others.length) return !!r.isOwn;
-      const verdicts = others.flatMap(s => s.checks || []);
-      return verdicts.length > 0 && verdicts.every(v => v === 'trusted')
-        && others.every(s => (s.checks || []).length > 0 && (s.checks || []).length >= (s.sentCount || 0));
+      return others.every(s => (s.checks || []).length > 0);
     };
     if (senderOrgs.length < 2 || !senderOrgs.every(allVerified)) return null;
     const others = senderOrgs.map(r => r.domain).filter(d => d && d !== openerDomain);
@@ -1771,7 +1776,9 @@
     // Same Date choice as detectTimestampAnomaly(): the oldest parseable one,
     // so a prepended unsigned Date is treated the same way everywhere.
     const date = analyzeTimestamps(getTimestampHeaders(result).dates, []).sentTime || '';
-    if (!from || !date) return null;
+    // A readable From with no Date still counts: it is matched by address
+    // when unambiguous, so its auth (or caution) is not silently dropped.
+    if (!from) return null;
     const parsed = resolveAuthResults(result);
     let authResults = null;
     if (parsed) {

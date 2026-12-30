@@ -363,11 +363,14 @@ run('own', () => {
   assert('own domain with no checked colleague message → sender-unchecked', noneOwn.state === 'sender-unchecked', noneOwn);
   assert('unchecked own facts say "your org" and "0 of 2 checked"',
     /your org/.test(facts(noneOwn)) && /0 of 2 checked/.test(facts(noneOwn)), noneOwn);
-  // Your own sent messages are not inbound mail and carry no checks: they
-  // never make your org unchecked.
-  const you = { email: ME, name: 'Me', label: 'You', isYou: true, sentCount: 2, checks: [] };
+  // Your own messages must be checked or confirmed sent (isSentByMeHeaders):
+  // a collapsed message from your address could be a spoof.
+  const you = { email: ME, name: 'Me', label: 'You', isYou: true, sentCount: 2, checks: [], confirmedSent: 0 };
   const mine = classifyOrg(org('acme.com', [you, sender('alice@acme.com', ['trusted'])], [], true), {});
-  assert('your own unchecked sent messages keep the row own', mine.state === 'own', mine);
+  assert('unchecked messages from your address make the own row sender-unchecked', mine.state === 'sender-unchecked', mine);
+  const youSent = { ...you, confirmedSent: 2 };
+  const mineSent = classifyOrg(org('acme.com', [youSent, sender('alice@acme.com', ['trusted'])], [], true), {});
+  assert('messages confirmed as sent by you keep the row own', mineSent.state === 'own', mineSent);
 });
 
 console.log('end to end: intro thread');
@@ -431,6 +434,22 @@ run('own-sent', () => {
   const rs = buildThreadParticipants({ printView: pv, rawMessages: spoof, userEmail: ME });
   const ownSpoof = classifyOrg(groupByOrg(rs, ME).find(o => o.isOwn), {});
   assert('a message "from you" that arrives with failing auth is still checked and fails', ownSpoof.state === 'failed', ownSpoof);
+
+  // Your own messages must be accounted for too: an unchecked (collapsed)
+  // message from your address could be a spoof.
+  const pv2 = [...pv, { from: p('Me', ME), to: [p('Bob B', 'bob@globex.com')], cc: [], date: pvDate(15) }];
+  const rPartial = buildThreadParticipants({ printView: pv2, rawMessages: raw, userEmail: ME });
+  const ownPartial = classifyOrg(groupByOrg(rPartial, ME).find(o => o.isOwn), {});
+  assert('own org with an unchecked message from your address is sender-unchecked, not own',
+    ownPartial.state === 'sender-unchecked' && /1 of 2|2 of 3/.test(ownPartial.facts.join(' ')), ownPartial);
+  const meP = rPartial.senders.find(s => s.isYou);
+  assert('confirmed-sent messages are counted on the sender', meP && meP.confirmedSent === 1, meP);
+
+  // A raw message with a readable From but no Date still counts (caution)
+  const undated = [...introRaw, { id: 'm7', fromEmail: 'bob@globex.com', date: '', authResults: null }];
+  const rUndated = buildThreadParticipants({ printView: introPrintView, rawMessages: undated, userEmail: ME });
+  const bob = rUndated.senders.find(s => s.email === 'bob@globex.com');
+  assert('undated raw message matched by address when unambiguous → caution', bob && bob.checks.includes('caution'), bob);
 
   const unknown = [...introRaw, { id: 'm9', fromEmail: ME, date: rawDate(12), authResults: null }];
   const ru = buildThreadParticipants({ printView: pv, rawMessages: unknown, userEmail: ME });
