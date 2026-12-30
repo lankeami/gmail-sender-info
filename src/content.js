@@ -738,6 +738,17 @@
   }
 
   /**
+   * The header block of raw (non-HTML path) message text: everything before
+   * the first blank line, the same rule page-fetch.js extractRawHeaderBlock()
+   * uses, so header-like lines in the body cannot act as headers.
+   */
+  function rawHeaderBlockOf(text) {
+    if (typeof text !== 'string') return '';
+    const m = text.match(/\r?\n[ \t]*\r?\n/);
+    return m ? text.slice(0, m.index) : text;
+  }
+
+  /**
    * Parse X-Original-Sender from raw email headers (non-HTML path).
    * Returns { originalSender } or null.
    */
@@ -1337,11 +1348,12 @@
    * listForwarded does the AI score origSender.
    */
   function computeRecipientChecks(headerResult, envelopeEmail) {
+    const headerBlock = headerResult.headers ? rawHeaderBlockOf(headerResult.headers) : '';
     let origSender = null;
     if (headerResult.authData?.originalSender) {
       origSender = headerResult.authData.originalSender;
-    } else if (headerResult.headers) {
-      const ml = parseMailingListHeaders(headerResult.headers);
+    } else if (headerBlock) {
+      const ml = parseMailingListHeaders(headerBlock);
       if (ml) origSender = ml.originalSender;
     }
 
@@ -1356,8 +1368,8 @@
         googleGroup: headerResult.authData.googleGroup === true,
         replyTo: headerResult.authData.replyTo || '',
       };
-    } else if (headerResult.headers) {
-      recipientHeaders = parseRecipientHeaders(headerResult.headers);
+    } else if (headerBlock) {
+      recipientHeaders = parseRecipientHeaders(headerBlock);
     }
 
     const isMailingList = !!(recipientHeaders && recipientHeaders.isMailingList);

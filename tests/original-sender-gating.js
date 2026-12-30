@@ -34,7 +34,7 @@ function assert(name, cond, detail) {
   else { console.log(`  FAIL: ${name}${detail !== undefined ? ' — ' + JSON.stringify(detail) : ''}`); failed++; }
 }
 
-const NAMES = ['parseAuthResults', 'resolveAuthResults', 'parseMailingListHeaders', 'parseRecipientHeaders',
+const NAMES = ['rawHeaderBlockOf', 'parseAuthResults', 'resolveAuthResults', 'parseMailingListHeaders', 'parseRecipientHeaders',
   'detectBccStatus', 'detectReplyToMismatch', 'computeRecipientChecks', 'addressDomain', 'aiScoringSender'];
 // The real getRootDomain and MULTI_PART_TLDS, so root-domain comparisons
 // (googlegroups.com envelope, co.uk original senders) match content.js.
