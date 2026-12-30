@@ -141,6 +141,8 @@ The extension extracts key data points from the email DOM and sends them to the 
 
 BCC and Reply-To detection run from the fetched headers whether or not the AI is available; their results are also passed to the AI as signals.
 
+**Prompt trust boundary:** text the sender wrote (display name, subject, body, link text) is placed inside a block marked with a random code that changes for every email, and the AI is told that anything inside that block is data, not fact. Inside it, labels the extension uses (such as "Verified senders in thread") are defanged, so an email cannot claim to be a verified sender by writing that label in its body. Signals the extension computes (authentication results, BCC, empty body, Reply-To mismatch, thread context) come after the block, and any address or domain there that is not well formed is replaced with `(malformed)`.
+
 The AI returns one of three verdicts:
 - **Ok** -- No significant phishing indicators found.
 - **Caution** -- Some suspicious signals that warrant user attention.
@@ -170,7 +172,7 @@ If headers cannot be fetched (timeout, missing message ID, etc.), the verdict de
 
 The banner also shows and checks everyone on the open thread, not just the first sender. A chip at the right end of the strip summarizes the result (`N people · M orgs · all checks pass`, `N people · K to check`, or `N people · K failed`) and opens a list with one row per root domain.
 
-**Who is on the thread:** one same-origin request to Gmail's print view (`view=pt`) returns every message's sender, To and Cc. Only each message's header rows are parsed; the message body is never read, so quoted `From:`/`To:`/`Cc:` lines in a body cannot add people.
+**Who is on the thread:** one same-origin request to Gmail's print view (`view=pt`) returns every message's sender, To and Cc. Only each message's header rows are parsed; the message body is never read, so quoted `From:`/`To:`/`Cc:` lines in a body cannot add people. A display name cannot stand in for an address: in `Patrick <ceo@victim.com> <attacker@evil.com>`, the address is `attacker@evil.com`. If a sender cannot be read, or a To/Cc list cannot be read unambiguously (an unclosed quote, or address-like text the parser could not account for), the list shows an "Unreadable sender" or "Unreadable recipients" warning row instead of dropping it, and the chip never says all checks pass.
 
 **Who is verified:** senders can be authenticated, because each message has its own `Authentication-Results`. The extension fetches raw headers (`view=om`) for the latest message, the first message, and any message you expand, up to the latest 20 messages. It never expands messages for you; a sender row upgrades from "not checked" to verified or failed when you open one of their messages. Values come only from each message's raw header block, as in section 2.
 
@@ -189,7 +191,7 @@ The banner also shows and checks everyone on the open thread, not just the first
 People who are only on To/Cc cannot be identity-checked, since anyone can type any address. For them, only the domain is checked:
 
 - **Accepts mail:** an MX lookup for the recipient root domain at `dns.google` (an A record counts when there is no MX; a null MX or NXDOMAIN means it does not accept mail; a failed lookup is never flagged). Your own domain is never looked up.
-- **Lookalike:** compared with your domain and every sender domain in the thread: small spelling differences, hyphens removed (`guidepoint-security` vs `guidepointsecurity`), the same name with a different TLD (`.co` vs `.com`), and punycode that resolves to a known name. Exact matches are never flagged.
+- **Lookalike:** compared with your domain and every sender domain in the thread: small spelling differences, hyphens removed (`guidepoint-security` vs `guidepointsecurity`), the same name with a different TLD (`.co` vs `.com`), and look-alike characters (Cyrillic letters, `0` for `o`, `1` for `l`, `rn` for `m`) whether written in plain ASCII, Unicode or punycode. Country suffixes such as `com.my` and `com.co` are treated as suffixes, so `maybannk.com.my` is compared with `maybank.com.my` rather than lumped together under `com.my`. Exact matches are never flagged.
 - **Display name:** a display name that contains an email address or a domain from a different organization than the actual address (for example `"ceo@company.com" <x@evil.com>`). Plain personal names are never flagged.
 
 The list stays collapsed unless a row is failed, unverified or flagged; then only those rows show. When senders from more than one organization are all verified, the AI line shows an `INTRO` note ("Replies come from N other orgs … All senders verified.") while the AI verdict is Ok or AI is unavailable. A failed, unverified or flagged row counts as a warning for the review prompt. Domain age, "new to you" history, and SMTP mailbox probing are not used.
