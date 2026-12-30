@@ -125,6 +125,8 @@ function load({ trustedTypes, html = '' }) {
     parse: typeof ctx.parsePrintViewParticipants === 'function' ? ctx.parsePrintViewParticipants : null,
     fetchParticipants: typeof ctx.fetchThreadParticipants === 'function' ? ctx.fetchThreadParticipants : null,
     policyCalls, parseInputs, fetchCalls,
+    // typeof a name as seen by another script in the same (page) global scope
+    pageTypeof: (name) => vm.runInContext(`typeof ${name}`, ctx),
   };
 }
 
@@ -270,6 +272,18 @@ function runSinkAudit() {
       env.parseInputs.map(i => i.kind));
     assert('the TrustedHTML value carried the unmodified HTML',
       env.parseInputs.length > 0 && env.parseInputs.every(i => i.kind === 'trusted' && i.value === PAGE));
+  }
+
+  // (e): the identity policy and its wrapper are not reachable from Gmail's
+  // page scripts (page-fetch.js is a classic MAIN-world script, so a
+  // top-level binding is visible to every script on mail.google.com).
+  {
+    console.log('\n-- scope: the gsi-print-view policy is not a page global --');
+    const env = load({ trustedTypes: 'enforced', html: PAGE });
+    if (env.parse) env.parse(PAGE);
+    assert('(e) toPrintViewHTML is not reachable from page scripts', env.pageTypeof('toPrintViewHTML') === 'undefined', env.pageTypeof('toPrintViewHTML'));
+    assert('(e) printViewPolicy is not reachable from page scripts', env.pageTypeof('printViewPolicy') === 'undefined', env.pageTypeof('printViewPolicy'));
+    assert('(e) parsePrintViewParticipants (returns plain records) is still callable', env.pageTypeof('parsePrintViewParticipants') === 'function');
   }
 
   // (c): no Trusted Types API, plain string fallback
