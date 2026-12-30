@@ -66,14 +66,11 @@
    * The .gD[email] the banner describes: the sender of the latest expanded
    * message ([data-legacy-message-id], last in DOM order), not the first .gD
    * in the DOM, which can sit in a collapsed opener with no message id.
-   * A message from your address (getAccountEmail()) is skipped only once its
-   * raw headers confirm you sent it (confirmedSentByMe: isSentByMeHeaders on
-   * the fetched result), so a thread you replied to last describes the latest
-   * other sender. A From address alone is spoofable: until confirmed (not yet
-   * fetched, fetch failed, inbound markers present) that message is described
-   * so its own auth shows. When every expanded message is yours, the latest
-   * one is used. Falls back to the
-   * first .gD[email] only when no expanded message has one.
+   * A message from your address (getAccountEmail()) is skipped only when
+   * confirmedSentByMe() holds for it, so a thread you replied to last
+   * describes the latest other sender; an unconfirmed one is described. When
+   * every expanded message is yours, the latest one is used. Falls back to
+   * the first .gD[email] only when no expanded message has one.
    */
   function getBannerSenderEl() {
     const me = getAccountEmail();
