@@ -1349,6 +1349,23 @@
   }
 
   /**
+   * Thread context for the AI request (`gsi-analyze-email` data.thread):
+   * verified rows → verifiedSenders [{ domain, count }] (count = messages
+   * sent), flagged rows → flagged [{ domain, reason }] (facts joined).
+   * Returns null when neither list has entries.
+   */
+  function buildAiThreadContext(rows) {
+    if (!Array.isArray(rows)) return null;
+    const verifiedSenders = rows
+      .filter(r => r && r.state === 'verified' && r.domain)
+      .map(r => ({ domain: r.domain, count: (r.senders || []).reduce((n, x) => n + (x.sentCount || 0), 0) || 1 }));
+    const flagged = rows
+      .filter(r => r && r.state === 'flagged' && r.domain)
+      .map(r => ({ domain: r.domain, reason: (r.facts || []).join(', ') }));
+    return verifiedSenders.length || flagged.length ? { verifiedSenders, flagged } : null;
+  }
+
+  /**
    * Render the chip state/text and rebuild the org rows (one per root domain).
    * Collapsed by default; failed / unverified-sender / flagged rows show
    * without a click. Clicking the chip toggles all rows. DOM is built with
@@ -1664,15 +1681,19 @@
    * expands a message. To/Cc-only domains get MX, lookalike and display-name
    * checks. Computed rows are cached in threadCache.
    * @param {{chip: HTMLElement, list: HTMLElement}} people
-   * @param {Object} bannerState - gets `peopleRows` and `introText`; calls `onPeople()`
+   * @param {Object} bannerState - gets `peopleRows`, `introText` and
+   *   `peopleSettled` (resolves once the fresh pass finished or failed, so the
+   *   AI request can carry thread context); calls `onPeople()`
    */
   function checkThreadParticipants(people, bannerState) {
     if (!people || !people.chip || !people.list) return;
     const { chip, list } = people;
+    let settlePeople = () => {};
+    if (bannerState) bannerState.peopleSettled = new Promise((resolve) => { settlePeople = resolve; });
     const subject = document.querySelector('h2.hP');
     const threadPermId = subject ? subject.getAttribute('data-thread-perm-id') : null;
     const hide = () => { chip.style.display = 'none'; list.hidden = true; };
-    if (!threadPermId) { hide(); return; }
+    if (!threadPermId) { hide(); settlePeople(); return; }
 
     const publish = (rows, uniqueCount, openerDomain) => {
       if (!chip.isConnected) return;
@@ -1749,7 +1770,7 @@
       }
       printView = pv.participants.map(m => ({ ...m, date: normalizePrintViewDate(m.date) }));
       await recompute();
-    })();
+    })().catch(() => {}).finally(() => settlePeople());
   }
 
   // --- Logo source labels for details panel ---
@@ -3173,6 +3194,15 @@
           emailData.replyToMismatch = recipientChecks.replyToMismatch;
         }
       }
+
+      // Thread context (criteria 1 and 7): wait for the people pass, capped so
+      // a slow print view or header fetch never stalls the AI line for long.
+      if (bannerState.peopleSettled) {
+        await Promise.race([bannerState.peopleSettled, new Promise(r => setTimeout(r, 12000))]);
+        if (!banner.isConnected) return;
+      }
+      const threadContext = buildAiThreadContext(bannerState.peopleRows);
+      if (threadContext) emailData.thread = threadContext;
 
       function applyAiResult(result) {
         const settled = reviewAiResultSettlement(result, bannerState.aiVerdict);
