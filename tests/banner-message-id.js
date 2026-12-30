@@ -337,14 +337,15 @@ console.log('extractEmailData — hidden links and hidden bodies never reach the
     .replace('Body from Alice', 'Body from Alice <a href="https://shown.example/">shown</a><a id="hid" href="https://hidden.example/">hidden</a>'));
   const { window } = new JSDOM(`<!doctype html><html><body>${html}</body></html>`, { url: 'https://mail.google.com/mail/u/0/' });
   Object.defineProperty(window.HTMLElement.prototype, 'innerText', { configurable: true, get() { return this.textContent; } });
-  let seenOpts = null;
-  window.document.getElementById('hid').checkVisibility = (opts) => { seenOpts = opts; return false; };
+  const calls = [];
+  window.document.getElementById('hid').checkVisibility = (opts) => { calls.push(opts); return false; };
   const f = new Function('document', 'window', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(window.document, window, { results: new Map() });
   const d = f(EXT);
   const hrefs = (d && d.links || []).map(l => l.href);
   assert('rendered link is kept', hrefs.includes('https://shown.example/'), hrefs);
   assert('non-rendered link is dropped', !hrefs.some(h => /hidden\.example/.test(h)), hrefs);
-  assert('a link with no layout box is dropped (plain checkVisibility)', seenOpts === undefined || seenOpts === null, seenOpts);
+  assert('the plain (no-options) layout check is made on the link', calls.some(o => o === undefined), calls);
+  assert('a link with no layout box is dropped before any strict visibility check', calls.every(o => o === undefined), calls);
 }
 {
   // opacity:0 / visibility:hidden anchors still have a box: keep the href,
