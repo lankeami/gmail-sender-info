@@ -1594,6 +1594,9 @@
       label = `${plural(count, 'person', 'people')} · ${plural(rows.length, 'org', 'orgs')} · `
         + (uncheckedN > 0 ? `${uncheckedN} not checked` : 'all checks pass');
     }
+    // The chip may be truncated with an ellipsis in a narrow strip, so the
+    // tooltip always carries the full participant text.
+    chip.title = label;
 
     while (list.firstChild) list.removeChild(list.firstChild);
     for (const row of rows) {
