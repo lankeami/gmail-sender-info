@@ -415,6 +415,29 @@ console.log('extractEmailData — body comes from the sender\'s own container, n
   assert('resolved sender without a container never borrows the first body', d2 && d2.bodyText === '' && d2.links.length === 0, d2 && d2.bodyText);
 }
 
+console.log('extractEmailData — a withheld body is unavailable, not empty');
+{
+  // Resolved sender in no container: body withheld
+  const loose = load(`<div class="ii"><div class="a3s">Other sender body</div></div><span class="gD" email="${EXT}">Alice</span>`);
+  const d = loose.extractEmailData(EXT);
+  assert('no container: bodyUnavailable, not isEmptyBody (no EMPTY pill, no AI empty signal)', d && d.bodyUnavailable === true && d.isEmptyBody === false, d);
+  // Body present but not rendered
+  const g = load(thread(EXT_LATEST));
+  const d2 = (() => {
+    const { window } = new JSDOM(`<!doctype html><html><body>${thread(EXT_LATEST)}</body></html>`, { url: 'https://mail.google.com/mail/u/0/' });
+    Object.defineProperty(window.HTMLElement.prototype, 'innerText', { configurable: true, get() { return this.textContent; } });
+    window.document.querySelector('.a3s').checkVisibility = () => false;
+    return new Function('document', 'window', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(window.document, window, { results: new Map() })(EXT);
+  })();
+  assert('non-rendered body: bodyUnavailable, not isEmptyBody', d2 && d2.bodyUnavailable === true && d2.isEmptyBody === false, d2);
+  // Rendered body from the resolved container that is really empty
+  const empty = load(thread(message({ legacy: '18c00000000000e9', decimal: '1785000000000000309', email: EXT, name: 'Alice' }).replace('Body from Alice', '')));
+  const d3 = empty.extractEmailData(EXT);
+  assert('rendered empty body: isEmptyBody, not bodyUnavailable', d3 && d3.isEmptyBody === true && !d3.bodyUnavailable, d3);
+  const full = g.extractEmailData(EXT);
+  assert('rendered body with text: neither flag', full && full.isEmptyBody === false && !full.bodyUnavailable, full);
+}
+
 console.log('extractEmailData — never analyzes another sender\'s message');
 {
   const g = load(thread(OWN_FIRST, EXT_LATEST));
