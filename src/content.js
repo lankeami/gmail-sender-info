@@ -1046,7 +1046,7 @@
   /**
    * Check whether `domain` looks like (but is not) one of `references`.
    * Compares registrable labels: hyphen removal, TLD swap, edit distance
-   * (≤2 when both labels have 5+ chars; none for shorter labels), and the punycode confusables
+   * (≤2 when both labels have 5+ chars, ≤1 when only the longer does, none when both are short), and the punycode confusables
    * skeleton. Same root domain is never flagged.
    * Returns { lookalikeOf: <reference root domain> } or null.
    */
@@ -1065,11 +1065,14 @@
     for (const ref of refs) {
       if (cand.label === ref.label) return { lookalikeOf: ref.root };
       if (cand.label.replace(/-/g, '') === ref.label.replace(/-/g, '')) return { lookalikeOf: ref.root };
-      // Edit distance only for labels of 5+ chars: short brands (ups/usps,
-      // ibm/ibn) collide too often. Short labels still match on TLD swap,
+      // Edit distance: ≤2 when both labels have 5+ chars, ≤1 when only the
+      // longer one does (appl vs apple), none when both are short (ups/usps,
+      // ibm/ibn collide too often). Short labels still match on TLD swap,
       // hyphens and the confusables skeleton.
-      if (Math.min(cand.label.length, ref.label.length) >= 5
-        && labelEditDistance(cand.label, ref.label) <= 2) return { lookalikeOf: ref.root };
+      const shorter = Math.min(cand.label.length, ref.label.length);
+      const longer = Math.max(cand.label.length, ref.label.length);
+      const maxEdits = shorter >= 5 ? 2 : (longer >= 5 ? 1 : 0);
+      if (maxEdits > 0 && labelEditDistance(cand.label, ref.label) <= maxEdits) return { lookalikeOf: ref.root };
       const refDecoded = punycodeDecodeLabel(ref.label);
       if (candSkeleton && refDecoded && candSkeleton === lookalikeSkeleton(refDecoded)) return { lookalikeOf: ref.root };
     }
@@ -1253,12 +1256,13 @@
     // message from the same address within MATCH_WINDOW minutes, then fall
     // back to the address alone when it has exactly one unmatched message.
     const MATCH_WINDOW = 2;
-    // Messages you sent from Gmail carry no Authentication-Results, so they add
-    // no verdict. A message "from you" that arrives with auth results (a spoof
-    // of your address) is still checked and can fail.
+    // A message you sent (raw headers read, no Authentication-Results and no
+    // Delivered-To: isSentByMeHeaders) adds no verdict. Anything else from
+    // your address, including one whose auth could not be read, is checked:
+    // a spoof can fail, and an unknown result stays "caution".
     const credit = (s, m) => {
       s.matched = true;
-      if (s.sender.isYou && !m.authResults) return;
+      if (s.sender.isYou && m.sentByMe === true) return;
       s.sender.checks.push(getVerdict(m.authResults || null));
     };
     const leftover = [];
@@ -1556,7 +1560,7 @@
    */
   function introLineText(rows, openerDomain) {
     const list = rows || [];
-    if (list.some(r => r.state === 'failed' || r.unreadable)) return null;
+    if (list.some(r => r.state === 'failed' || r.state === 'unverified-sender' || r.unreadable)) return null;
     const senderOrgs = list.filter(r => (r.senders || []).length > 0);
     const allVerified = (r) => {
       // Your own sent messages cannot be authenticated and are not a risk:
@@ -1735,6 +1739,25 @@
    * header block (never the summary table or body).
    * Returns { id, fromEmail, date, authResults } or null.
    */
+  /**
+   * True only when this fetch's raw header block was read and shows a message
+   * you sent rather than one you received: no Authentication-Results and no
+   * Delivered-To header (Gmail adds both to every inbound message). A fetch
+   * error, a missing header block (HTML path without the raw <pre>) or any
+   * inbound marker gives false, so a missing auth result stays "caution".
+   * Only the header block (up to the first blank line) is read.
+   */
+  function isSentByMeHeaders(result) {
+    if (!result || result.error) return false;
+    const text = typeof result.headers === 'string' && result.headers
+      ? result.headers
+      : (result.authData && typeof result.authData.rawHeaderBlock === 'string' ? result.authData.rawHeaderBlock : '');
+    if (!text.trim()) return false;
+    const block = text.split(/\r?\n\r?\n/)[0];
+    const lines = block.replace(/\r?\n[ \t]+/g, ' ').split(/\r?\n/);
+    return !lines.some(l => /^(authentication-results|delivered-to)\s*:/i.test(l));
+  }
+
   function threadRawMessage(id, result) {
     if (!result || result.error) return null;
     let fromValue = '';
@@ -1755,7 +1778,7 @@
       const { spf, dkim, dmarc, gatewaySpf } = parsed;
       authResults = { spf, dkim, dmarc, gatewaySpf };
     }
-    return { id, fromEmail: from.email, date, authResults };
+    return { id, fromEmail: from.email, date, authResults, sentByMe: isSentByMeHeaders(result) };
   }
 
   /**

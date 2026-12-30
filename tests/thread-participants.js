@@ -419,7 +419,7 @@ run('normalizePrintViewDate', () => {
 console.log('your own sent messages (no Authentication-Results)');
 run('own-sent', () => {
   const pv = [...introPrintView, { from: p('Me', ME), to: [p('Bob B', 'bob@globex.com')], cc: [], date: pvDate(12) }];
-  const raw = [...introRaw, { id: 'm9', fromEmail: ME, date: rawDate(12), authResults: null }];
+  const raw = [...introRaw, { id: 'm9', fromEmail: ME, date: rawDate(12), authResults: null, sentByMe: true }];
   const r = buildThreadParticipants({ printView: pv, rawMessages: raw, userEmail: ME });
   const me = r.senders.find(s => s.isYou);
   assert('a message you sent with no auth results adds no caution check', me && !(me.checks || []).includes('caution'), me);
@@ -431,6 +431,12 @@ run('own-sent', () => {
   const rs = buildThreadParticipants({ printView: pv, rawMessages: spoof, userEmail: ME });
   const ownSpoof = classifyOrg(groupByOrg(rs, ME).find(o => o.isOwn), {});
   assert('a message "from you" that arrives with failing auth is still checked and fails', ownSpoof.state === 'failed', ownSpoof);
+
+  const unknown = [...introRaw, { id: 'm9', fromEmail: ME, date: rawDate(12), authResults: null }];
+  const ru = buildThreadParticipants({ printView: pv, rawMessages: unknown, userEmail: ME });
+  const ownUnknown = classifyOrg(groupByOrg(ru, ME).find(o => o.isOwn), {});
+  assert('a message from your address with no auth results that is NOT confirmed sent stays caution (fail closed)',
+    ownUnknown.state === 'unverified-sender', ownUnknown);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

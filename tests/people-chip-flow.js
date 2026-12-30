@@ -375,10 +375,18 @@ console.log('\n=== INTRO line ===');
   // You replied in the thread: your own sent message has no auth results
   const withMe = cleanThread();
   withMe.printView.push(msg('Me', ME, 'Mon, 28 Dec 2026 13:00:00 +0000', [p('Bob', 'bob@globex.com')]));
-  withMe.rawMessages.push({ id: 'd', fromEmail: ME, date: 'Mon, 28 Dec 2026 13:00:00 +0000', authResults: null });
+  withMe.rawMessages.push({ id: 'd', fromEmail: ME, date: 'Mon, 28 Dec 2026 13:00:00 +0000', authResults: null, sentByMe: true });
   check('intro: your own reply does not block the INTRO line',
     t.introLineText(rowsFor(t, withMe).rows, 'acme.com') === 'Replies come from 2 other orgs (globex.com, initech.com). All senders verified.',
     t.introLineText(rowsFor(t, withMe).rows, 'acme.com'));
+
+  const unconfirmed = cleanThread();
+  unconfirmed.printView.push(msg('Me', ME, 'Mon, 28 Dec 2026 13:00:00 +0000', [p('Bob', 'bob@globex.com')]));
+  unconfirmed.rawMessages.push({ id: 'd', fromEmail: ME, date: 'Mon, 28 Dec 2026 13:00:00 +0000', authResults: null });
+  check('intro: none when a message from your address could not be confirmed as sent',
+    t.introLineText(rowsFor(t, unconfirmed).rows, 'acme.com') === null);
+  const anyUnverified = [...rowsFor(t, cleanThread()).rows, { domain: 'x.test', state: 'unverified-sender', senders: [], recipients: [] }];
+  check('intro: none when any row is unverified-sender', t.introLineText(anyUnverified, 'acme.com') === null);
 
   const makeAiLine = (resultText) => {
     const aiLine = t.document.createElement('div');

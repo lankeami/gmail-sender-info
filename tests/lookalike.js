@@ -146,6 +146,9 @@ console.log('labels shorter than 5 chars: no edit-distance matches');
 clean('ibn.com', ['ibm.com']);                                   // short labels: no edit-distance match
 clean('acne.com', ['acme.com']);
 clean('ups.com', ['usps.com']);                                  // unrelated short brands
+flags('appl.com', ['apple.com'], 'apple.com');                   // one deletion from a 5+ char brand still flagged
+flags('xbox1.com', ['xbox.com'], 'xbox.com');                    // one insertion into a short brand → 5 chars: 1 edit
+clean('abcd.com', ['abcxyz.com']);                               // longer label but 3+ edits
 flags('ibm.co', ['ibm.com'], 'ibm.com');                         // short label: TLD swap still flagged
 flags('i-bm.com', ['ibm.com'], 'ibm.com');                       // short label: hyphen still flagged
 flags('rnsn.com', ['msn.com'], 'msn.com');                       // short label: skeleton (rn→m) still flagged
