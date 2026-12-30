@@ -1196,13 +1196,29 @@
       .map(m => ({ m, t: minuteOf(m && m.date) }))
       .sort((a, b) => (b.t === null ? -Infinity : b.t) - (a.t === null ? -Infinity : a.t));
     const kept = dated.slice(0, RAW_CAP);
+    // Print view shows Gmail's receive time with no offset (read as local
+    // time); the raw Date is the sender's clock. Match the closest unmatched
+    // message from the same address within MATCH_WINDOW minutes, then fall
+    // back to the address alone when it has exactly one unmatched message.
+    const MATCH_WINDOW = 2;
+    const credit = (s, m) => { s.matched = true; s.sender.checks.push(getVerdict(m.authResults || null)); };
+    const leftover = [];
     for (const { m, t } of kept) {
-      if (t === null) continue;
       const email = norm(m.fromEmail);
-      const match = sentMessages.find(s => !s.matched && s.email === email && s.minute === t);
-      if (!match) continue;
-      match.matched = true;
-      match.sender.checks.push(getVerdict(m.authResults || null));
+      let best = null;
+      if (t !== null) {
+        for (const s of sentMessages) {
+          if (s.matched || s.email !== email || s.minute === null) continue;
+          const delta = Math.abs(s.minute - t);
+          if (delta <= MATCH_WINDOW && (!best || delta < Math.abs(best.minute - t))) best = s;
+        }
+      }
+      if (best) credit(best, m);
+      else leftover.push({ m, email });
+    }
+    for (const { m, email } of leftover) {
+      const open = sentMessages.filter(s => !s.matched && s.email === email);
+      if (open.length === 1) credit(open[0], m);
     }
 
     return {

@@ -112,7 +112,7 @@ banner insert
    - the first message (`data-legacy-thread-id`)
    - any message the user has expanded. The existing MutationObserver sees new `data-legacy-message-id` nodes and checks them as they appear, so a row upgrades from "not checked" to ✓/✗ when the user opens that message.
 
-The two sources are matched by sender address and `Date` (print-view date vs raw `Date` header, to the minute).
+The two sources are matched by sender address and `Date` (print-view date vs raw `Date` header, closest within 2 minutes), falling back to the address alone when it has exactly one unmatched print-view message.
 
 ### Sender row states (revised)
 
