@@ -502,5 +502,36 @@ run('consumer-own', () => {
   assert('To/Cc-only org: domain checks', orgNeedsDomainChecks(corp.find(o => o.domain === 'umbrella.org')) === true);
 });
 
+
+console.log('undated raw records: ambiguity and the raw cap');
+run('undated-ambiguous', () => {
+  const pv = [
+    { from: p('Bob B', 'bob@globex.com'), to: [p('Me', ME)], cc: [], date: pvDate(1) },
+    { from: p('Bob B', 'bob@globex.com'), to: [p('Me', ME)], cc: [], date: pvDate(5) },
+  ];
+  const raw = [{ id: 'u1', fromEmail: 'bob@globex.com', date: '', authResults: PASS }];
+  const r = buildThreadParticipants({ printView: pv, rawMessages: raw, userEmail: ME });
+  const bob = r.senders.find(s => s.email === 'bob@globex.com');
+  assert('undated record is not credited when the sender has 2 unmatched messages', bob && bob.checks.length === 0, bob);
+  const res = classifyOrg(groupByOrg(r, ME).find(o => o.domain === 'globex.com'), {});
+  assert('that org stays sender-unchecked', res.state === 'sender-unchecked', res);
+
+  // 20 dated records fill RAW_CAP; the undated one sorts last and is dropped.
+  const pvCap = [];
+  const rawCap = [];
+  for (let m = 0; m < 20; m++) {
+    pvCap.push({ from: p('Alice', 'alice@acme.com'), to: [p('Bob B', 'bob@globex.com')], cc: [], date: pvDate(m) });
+    rawCap.push({ id: `a${m}`, fromEmail: 'alice@acme.com', date: rawDate(m), authResults: PASS });
+  }
+  pvCap.push({ from: p('Bob B', 'bob@globex.com'), to: [p('Alice', 'alice@acme.com')], cc: [], date: pvDate(30) });
+  rawCap.push({ id: 'u2', fromEmail: 'bob@globex.com', date: '', authResults: FAIL });
+  const rc = buildThreadParticipants({ printView: pvCap, rawMessages: rawCap, userEmail: ME });
+  const bobCap = rc.senders.find(s => s.email === 'bob@globex.com');
+  assert('undated record past RAW_CAP adds no check', bobCap && bobCap.checks.length === 0, bobCap);
+  assert('undated record past RAW_CAP counts toward olderCount', rc.olderCount === 1, rc.olderCount);
+  const alice = rc.senders.find(s => s.email === 'alice@acme.com');
+  assert('the 20 dated records are all credited', alice && alice.checks.length === 20, alice && alice.checks.length);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);
