@@ -1765,12 +1765,6 @@
   }
 
   /**
-   * Turn a fetchEmailHeaders() result into the raw-message shape
-   * buildThreadParticipants() expects. From/Date come only from the raw
-   * header block (never the summary table or body).
-   * Returns { id, fromEmail, date, authResults } or null.
-   */
-  /**
    * True only when this fetch's raw header block was read and shows a message
    * you sent rather than one you received: no Authentication-Results and no
    * Delivered-To header (Gmail adds both to every inbound message). A fetch
@@ -1789,6 +1783,13 @@
     return !lines.some(l => /^(authentication-results|delivered-to)\s*:/i.test(l));
   }
 
+  /**
+   * Turn a fetchEmailHeaders() result into the raw-message shape
+   * buildThreadParticipants() expects. From/Date come only from the raw
+   * header block (never the summary table or body).
+   * Returns { id, fromEmail, date, authResults, sentByMe } or null; `date`
+   * is '' when no Date header parses (the record is still kept).
+   */
   function threadRawMessage(id, result) {
     if (!result || result.error) return null;
     let fromValue = '';
