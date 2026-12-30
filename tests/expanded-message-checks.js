@@ -226,13 +226,36 @@ const newState = () => ({ threadId: null, results: new Map(), pending: new Set()
     const checkBody = extractFunction(src, 'checkExpandedMessages');
     assert('checkExpandedMessages never clicks or dispatches events',
       !/\.click\(|dispatchEvent/.test(checkBody) && !/\.click\(|dispatchEvent/.test(scanBody));
-    const removeBody = extractFunction(src, 'removeBanner');
-    assert('removeBanner() resets expanded-message state', /expandedMessageChecks/.test(removeBody), removeBody);
-    assert('removeBanner({ keepChecks: true }) keeps the checked results',
-      /keepChecks/.test(removeBody) && /if \(keepChecks\) return;/.test(removeBody), removeBody);
     const insertBody = extractFunction(src, 'insertBanner');
     assert('insertBanner keeps checks when rebuilding in the same thread (no confirm/reset/refetch loop)',
       /removeBanner\(\{ keepChecks: true \}\)/.test(insertBody));
+  }
+
+  console.log('removeBanner() — keepChecks behavior');
+  {
+    const removeBanner = (doc, checks) => new Function('document', 'expandedMessageChecks',
+      `let currentBannerEmail = 'x@y.example';\n${extractFunction(src, 'removeBanner')}\nreturn removeBanner;`)(doc, checks);
+    const filled = () => ({
+      threadId: 'th1',
+      results: new Map([['m1', { headers: 'From: me@x.example\r\n' }]]),
+      pending: new Set(['m2']),
+      failures: new Map([['m3', { count: 1, nextAt: 0 }]]),
+    });
+    const doc = () => new JSDOM('<div id="gsi-banner"></div>').window.document;
+
+    const d1 = doc();
+    const kept = filled();
+    removeBanner(d1, kept)({ keepChecks: true });
+    assert('keepChecks: true removes the banner', !d1.getElementById('gsi-banner'));
+    assert('keepChecks: true keeps results, pending, failures and threadId',
+      kept.threadId === 'th1' && kept.results.has('m1') && kept.pending.has('m2') && kept.failures.has('m3'), kept);
+
+    const d2 = doc();
+    const reset = filled();
+    removeBanner(d2, reset)();
+    assert('removeBanner() with no args removes the banner', !d2.getElementById('gsi-banner'));
+    assert('removeBanner() with no args clears results, pending and failures, and nulls threadId',
+      reset.threadId === null && reset.results.size === 0 && reset.pending.size === 0 && reset.failures.size === 0, reset);
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);
