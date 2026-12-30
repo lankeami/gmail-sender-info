@@ -433,6 +433,58 @@ async function openThread(session, {
     check('Trusted+OK shows when this tab has not shown the prompt yet', afterUnseen.prompt === true);
   }
 
+  console.log('envelope matches no sender: AI is skipped (unavailable), the banner settles');
+  {
+    // The strip's sender leaves the DOM while getSenderInfo is in flight, so
+    // extractEmailData(envelope) finds no .gD[email] and returns null. The AI
+    // must not analyze another message: no gsi-analyze-email is sent, the AI
+    // line is hidden, and the review prompt treats AI as done (unavailable).
+    const session = boot(eligibleStore());
+    const { window, scripted, skips } = session;
+    scripted.auth = { rawHeaderBlock: PASS_AR };
+    scripted.ai = 'Ok';
+    const runtime = window.chrome.runtime;
+    const realSend = runtime.sendMessage;
+    runtime.sendMessage = (msg, cb) => {
+      if (msg && msg.action === 'getSenderInfo') {
+        for (const g of window.document.querySelectorAll('.gD[email]')) g.remove();
+      }
+      return realSend(msg, cb);
+    };
+    const doc = window.document;
+    doc.body.textContent = '';
+    const subject = doc.createElement('div');
+    subject.className = 'hP';
+    subject.textContent = 'Subject';
+    const msgEl = doc.createElement('div');
+    msgEl.setAttribute('data-legacy-message-id', 'eee555');
+    const sender = doc.createElement('span');
+    sender.className = 'gD';
+    sender.setAttribute('email', 'gone@epsilon.test');
+    msgEl.appendChild(sender);
+    doc.body.append(subject, msgEl);
+
+    const banner = await waitFor(() => {
+      const b = doc.getElementById('gsi-banner');
+      if (!b) return false;
+      const pill = b.querySelector('.gsi-pill-verdict');
+      const aiLine = b.querySelector('.gsi-ai-line');
+      if (!pill || pill.textContent === 'Checking') return false;
+      if (!aiLine || aiLine.style.display !== 'none') return false;
+      return b;
+    }, 4000);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    check('no-sender: banner settles with the AI line hidden', !!banner);
+    check('no-sender: no gsi-analyze-email request was sent', scripted.analyzed.length === 0);
+    const pill = banner && banner.querySelector('.gsi-pill-verdict');
+    check('no-sender: verdict pill settled', !!pill && pill.textContent !== 'Checking');
+    const sparkle = banner && banner.querySelector('.gsi-gemini-icon');
+    check('no-sender: Gemini sparkle hidden', !sparkle || sparkle.style.display === 'none');
+    const lastSkip = skips[skips.length - 1] || '';
+    check('no-sender: review prompt was evaluated with AI done (not blocked on ai-pending)',
+      !!(banner && banner.querySelector('.gsi-review-prompt')) || (skips.length > 0 && lastSkip.indexOf('ai-pending') === -1));
+  }
+
   console.log('HTML path: spoofed pass values on authData are ignored by the banner');
   {
     const session = boot(eligibleStore());
