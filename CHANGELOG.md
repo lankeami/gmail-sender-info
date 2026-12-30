@@ -2,6 +2,7 @@
 
 ## 2026-12-30
 
+- [c469a84](https://github.com/lankeami/gmail-sender-info/commit/c469a8492ee7091f10096049dca5cd019c3e2e9e) Document hardened print-view parsing, lookalike suffixes and AI prompt trust boundary (#79)
 - [e3ec6b7](https://github.com/lankeami/gmail-sender-info/commit/e3ec6b7662b5c47d9bf691a6deb46f32b27416dd) Fail closed on ambiguous print-view recipient lists; align root domains; harden AI prompt values (#79)
   - parsePrintViewAddressList: a quote opens a quoted name only at the start of a token and closes only right before <address>; other quotes are literal. A list is ambiguous when a quote is left open or the text holds more "@" than addresses parsed; ambiguous lists emit only the strict parse and the record is marked ambiguous - buildThreadParticipants counts ambiguousCount; unreadableSenderRow turns unparsed senders and ambiguous recipient lists into a warning row - background.js getRootDomain applies the same GENERIC_SLDS rule as content.js; tests/root-domain-parity.js keeps the two copies in step - AI prompt: Sender Email, Reply-To and thread domains printed after the untrusted block must be strict addresses/domains or become "(malformed)"; "Body: (empty)" moves after the closing marker
 - [74e8f07](https://github.com/lankeami/gmail-sender-info/commit/74e8f0793a8f5d8ebe26ff65c0f4a34ffe289730) Stop sender-written text from forging trusted AI prompt labels (#79)
