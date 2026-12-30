@@ -8,6 +8,9 @@
  *   - no latest-20 cap: every message in the print view is returned
  *   - an invalid thread perm id makes no request and rejects
  *   - a non-OK response rejects with an "HTTP <status>" error
+ *   - the 'gsi-fetch-thread-participants' listener answers only events whose
+ *     source is window, and always posts { type: 'gsi-thread-participants-result',
+ *     requestId, participants } or { ..., requestId, error }
  *
  * Run: node tests/fetch-thread-participants.js
  */
@@ -29,10 +32,12 @@ function assert(name, cond, detail) {
 function load({ pathname = '/mail/u/2/', ik = 'abc123def0', response }) {
   const { window: domWin } = new JSDOM('<!doctype html><html><body></body></html>');
   const calls = [];
+  const listeners = [];
+  const posted = [];
   const win = {
     location: { origin: 'https://mail.google.com', pathname },
-    addEventListener: () => {},
-    postMessage: () => {},
+    addEventListener: (type, fn) => { if (type === 'message') listeners.push(fn); },
+    postMessage: (data, origin) => { posted.push({ data, origin }); },
     DOMParser: domWin.DOMParser,
     GLOBALS: ik ? [null, ik] : [],
   };
@@ -45,7 +50,11 @@ function load({ pathname = '/mail/u/2/', ik = 'abc123def0', response }) {
     fetch: async (url, opts) => { calls.push({ url, opts }); return response; },
   });
   vm.runInContext(pfSrc, ctx);
-  return { fn: ctx.fetchThreadParticipants, calls };
+  // Deliver a message event to every 'message' listener and wait for them.
+  const dispatch = async (data, source = win) => {
+    await Promise.all(listeners.map(fn => fn({ source, data })));
+  };
+  return { fn: ctx.fetchThreadParticipants, calls, posted, dispatch, win };
 }
 
 function messageTable(fromName, fromEmail, to, body) {
@@ -111,6 +120,48 @@ const PAGE = `<html><body><div class="bodycontainer">${tables.join('\n<hr>\n')}<
     let err = null;
     try { await fn('thread-f:1'); } catch (e) { err = e; }
     assert('non-OK response rejects with HTTP status', err && /HTTP 403/.test(err.message), err && err.message);
+  }
+
+  console.log('gsi-fetch-thread-participants listener');
+
+  {
+    const { posted, dispatch } = load({ response: { ok: true, status: 200, text: async () => PAGE } });
+    await dispatch({ type: 'gsi-fetch-thread-participants', threadPermId: 'thread-f:1852345678901234567', requestId: 'req-ok' });
+    const replies = posted.filter(p => p.data && p.data.type === 'gsi-thread-participants-result');
+    assert('valid id posts exactly one result', replies.length === 1, posted.map(p => p.data && p.data.type));
+    const r = replies[0] || { data: {} };
+    assert('result carries the same requestId', r.data.requestId === 'req-ok', r.data.requestId);
+    assert('result carries every participant record', Array.isArray(r.data.participants) && r.data.participants.length === MESSAGE_COUNT,
+      r.data.participants && r.data.participants.length);
+    assert('result has no error field', !('error' in r.data), r.data.error);
+    assert('result posted to the page origin only', r.origin === 'https://mail.google.com', r.origin);
+  }
+
+  {
+    const { posted, dispatch, calls } = load({ response: { ok: true, status: 200, text: async () => PAGE } });
+    await dispatch({ type: 'gsi-fetch-thread-participants', threadPermId: 'thread-f:1&view=om', requestId: 'req-bad' });
+    const replies = posted.filter(p => p.data && p.data.type === 'gsi-thread-participants-result');
+    const r = replies[0] || { data: {} };
+    assert('invalid id posts one error result', replies.length === 1 && typeof r.data.error === 'string' && r.data.error.length > 0, r.data);
+    assert('invalid id error keeps the requestId', r.data.requestId === 'req-bad', r.data.requestId);
+    assert('invalid id error has no participants', !('participants' in r.data), r.data);
+    assert('invalid id makes no request', calls.length === 0, calls.length);
+  }
+
+  {
+    const { posted, dispatch } = load({ response: { ok: false, status: 403, text: async () => 'nope' } });
+    await dispatch({ type: 'gsi-fetch-thread-participants', threadPermId: 'thread-f:1', requestId: 'req-403' });
+    const replies = posted.filter(p => p.data && p.data.type === 'gsi-thread-participants-result');
+    const r = replies[0] || { data: {} };
+    assert('HTTP 403 posts one error result with that requestId',
+      replies.length === 1 && r.data.requestId === 'req-403' && /HTTP 403/.test(r.data.error || ''), r.data);
+  }
+
+  {
+    const { posted, dispatch, calls } = load({ response: { ok: true, status: 200, text: async () => PAGE } });
+    await dispatch({ type: 'gsi-fetch-thread-participants', threadPermId: 'thread-f:1', requestId: 'req-x' }, { other: true });
+    assert('event from another source posts nothing', posted.length === 0, posted);
+    assert('event from another source makes no request', calls.length === 0, calls.length);
   }
 
   finish();
