@@ -40,8 +40,9 @@ const NAMES = ['rawHeaderBlockOf', 'parseAuthResults', 'resolveAuthResults', 'pa
 // (googlegroups.com envelope, co.uk original senders) match content.js.
 const tldMatch = contentSrc.match(/const MULTI_PART_TLDS = new Set\(\[[\s\S]*?\]\);/);
 if (!tldMatch) throw new Error('MULTI_PART_TLDS not found');
+const relayMatch = contentSrc.match(/const GOOGLE_GROUPS_RELAY_DOMAIN = [^;]+;/);
 const fns = new Function(
-  `${tldMatch[0]}\n${extractFunction(contentSrc, 'getRootDomain')}\n${NAMES.map(n => extractFunction(contentSrc, n)).join('\n')}\nreturn { getRootDomain, ${NAMES.join(', ')} };`
+  `${relayMatch ? relayMatch[0] : ''}\n${tldMatch[0]}\n${extractFunction(contentSrc, 'getRootDomain')}\n${NAMES.map(n => extractFunction(contentSrc, n)).join('\n')}\nreturn { getRootDomain, ${NAMES.join(', ')} };`
 )();
 
 const sanitizeForPrompt = eval('(' + extractFunction(pageSrc, 'sanitizeForPrompt') + ')');

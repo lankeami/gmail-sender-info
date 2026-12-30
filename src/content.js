@@ -1347,6 +1347,9 @@
    * envelope is scored, the claim is sent as unverified). Only when
    * listForwarded does the AI score origSender.
    */
+  /** The only list relay whose DMARC pass lets X-Original-Sender be scored (#85). */
+  const GOOGLE_GROUPS_RELAY_DOMAIN = 'googlegroups.com';
+
   function computeRecipientChecks(headerResult, envelopeEmail) {
     const headerBlock = headerResult.headers ? rawHeaderBlockOf(headerResult.headers) : '';
     let origSender = null;
@@ -1373,11 +1376,10 @@
     }
 
     const isMailingList = !!(recipientHeaders && recipientHeaders.isMailingList);
-    const envelopeDomain = typeof envelopeEmail === 'string' && envelopeEmail.includes('@')
-      ? getRootDomain(envelopeEmail.trim().toLowerCase().split('@').pop())
-      : '';
+    const envelopeHost = addressDomain(envelopeEmail);
+    const envelopeDomain = envelopeHost ? getRootDomain(envelopeHost) : '';
     const auth = origSender && recipientHeaders && recipientHeaders.googleGroup === true
-      && envelopeDomain === 'googlegroups.com'
+      && envelopeDomain === GOOGLE_GROUPS_RELAY_DOMAIN
       ? resolveAuthResults(headerResult)
       : null;
     const listForwarded = !!(auth && auth.dmarc === 'pass');
