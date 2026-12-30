@@ -1,0 +1,47 @@
+/**
+ * Documentation checks for the live-Gmail fixes (issue #81).
+ * Structural facts only (identifiers, file names, rule keywords), no
+ * phrase-level wording, so copy edits do not break the suite.
+ * Run: node tests/docs-live-gmail-fixes.js
+ */
+const fs = require('fs');
+const path = require('path');
+
+const root = path.join(__dirname, '..');
+const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
+
+let failures = 0;
+let passes = 0;
+function check(cond, msg) {
+  if (cond) { passes++; console.log('  PASS: ' + msg); } else { failures++; console.log('  FAIL: ' + msg); }
+}
+
+const claude = read('CLAUDE.md');
+const readme = read('README.md');
+
+// Architecture tree lists the issue #81 tests
+for (const f of ['print-view-trusted-types.js', 'banner-message-id.js', 'people-chip-style.js', 'docs-live-gmail-fixes.js']) {
+  check(claude.includes(f), `CLAUDE.md architecture tree lists tests/${f}`);
+}
+
+// Trusted Types rule for MAIN-world HTML parsing
+check(/Trusted Types/.test(claude) && claude.includes('gsi-print-view') && claude.includes('trustedTypes.createPolicy'),
+  'CLAUDE.md has a Trusted Types rule naming the gsi-print-view policy and trustedTypes.createPolicy');
+check(/MAIN[- ]world HTML parsing/i.test(claude), 'CLAUDE.md states the rule for MAIN-world HTML parsing');
+
+// Banner message id resolution
+const midIdx = claude.indexOf('getMessageId()');
+const midSection = midIdx >= 0 ? claude.slice(midIdx, midIdx + 1200) : '';
+check(midIdx >= 0 && /\.gD\[email\]/.test(midSection) && /last expanded/i.test(midSection),
+  'CLAUDE.md documents getMessageId(): .gD[email] container, then last expanded message');
+check(/data-legacy-message-id/.test(midSection), 'CLAUDE.md getMessageId docs name data-legacy-message-id');
+
+// People chip shrink/ellipsis/title
+check(/gsi-people-chip[^\n]*text-overflow: ellipsis[^\n]*title/.test(claude), 'CLAUDE.md documents chip ellipsis and title');
+
+// README: participant fetching and verdict sourcing
+check(/Trusted Types/.test(readme) && readme.includes('gsi-print-view'), 'README explains the gsi-print-view Trusted Types policy for the print view');
+check(/last expanded/i.test(readme), 'README says which message the verdict is read from (strip sender, else last expanded)');
+
+console.log(`\n${passes} passed, ${failures} failed`);
+process.exit(failures ? 1 : 0);
