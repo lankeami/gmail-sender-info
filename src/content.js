@@ -44,12 +44,21 @@
     return normEmail(el && el.getAttribute('email'));
   }
 
-  /** Hex id from a data-message-id ("#msg-f:<decimal>") element, or null. */
+  /**
+   * Hex id from an element's data-message-id, or null. The only parser of
+   * that attribute: "#msg-f:<decimal>" / "#msg-a:r<decimal>" (10+ digits) is
+   * converted to hex; a value that already looks like hex (10+ chars) is
+   * returned as-is. Shared by getMessageId, getThreadMessageIds and
+   * getBannerSenderEl so every caller keys a message the same way.
+   */
   function messageIdHex(el) {
     const v = el && el.getAttribute('data-message-id');
-    const m = v && v.match(/(\d{10,})/);
-    if (!m) return null;
-    try { return BigInt(m[1]).toString(16); } catch { return null; }
+    if (!v) return null;
+    const m = v.match(/(\d{10,})/);
+    if (m) {
+      try { return BigInt(m[1]).toString(16); } catch { /* fall through */ }
+    }
+    return /^[0-9a-f]{10,}$/i.test(v) ? v : null;
   }
 
   /**
@@ -384,18 +393,8 @@
     if (senderEl) {
       let el = senderEl;
       while (el && el !== document.body) {
-        const msgId = el.getAttribute('data-message-id');
-        if (msgId) {
-          // May be "#msg-f:1234567890" or "#msg-a:r1234567890" — extract decimal → hex
-          const decMatch = msgId.match(/(\d{10,})/);
-          if (decMatch) {
-            try {
-              return { id: BigInt(decMatch[1]).toString(16), source: 'data-msg-id' };
-            } catch { /* fall through */ }
-          }
-          // If already hex-looking
-          if (/^[0-9a-f]{10,}$/i.test(msgId)) return { id: msgId, source: 'data-msg-id-hex' };
-        }
+        const id = messageIdHex(el);
+        if (id) return { id, source: 'data-msg-id' };
         el = el.parentElement;
       }
     }
@@ -426,15 +425,8 @@
     if (allMsgEls.length > 1) return null;
     if (allMsgEls.length === 1 && contradicts(allMsgEls[0])) return null;
     for (const el of allMsgEls) {
-      const msgId = el.getAttribute('data-message-id');
-      if (!msgId) continue;
-      const decMatch = msgId.match(/(\d{10,})/);
-      if (decMatch) {
-        try {
-          return { id: BigInt(decMatch[1]).toString(16), source: 'data-msg-id-broad' };
-        } catch { /* fall through */ }
-      }
-      if (/^[0-9a-f]{10,}$/i.test(msgId)) return { id: msgId, source: 'data-msg-id-hex-broad' };
+      const id = messageIdHex(el);
+      if (id) return { id, source: 'data-msg-id-broad' };
     }
 
     // Strategy 3: URL hash (last resort — thread ID, often doesn't work)
