@@ -419,6 +419,21 @@ console.log('extractEmailData — hidden links and hidden bodies never reach the
   assert('concealed links carry no path, query or fragment', d.links.filter(l => l.text === '(hidden link)').every(l => /^https:\/\/f\d+\.example$/.test(l.href)), hrefs);
   assert('display:contents anchor with a visible child is kept', hrefs.includes('https://contents.example/'), hrefs);
   assert('visible links come first', d.links[0].text !== '(hidden link)', d.links[0]);
+  assert('hiddenLinksOmitted counts the 20 concealed origins past the cap', d.hiddenLinksOmitted === 20, d.hiddenLinksOmitted);
+  {
+    // The envelope sender (partner.example) drives which concealed origins are
+    // preferred: its own origins come first in the DOM but are pushed out.
+    let own = '<a class="o" href="https://partner.example/a">o</a><a class="o" href="https://mail.partner.example/b">o</a>';
+    for (let i = 0; i < 5; i++) own += `<a class="o" href="https://x${i}.example/">x</a>`;
+    const oHtml = thread(message({ legacy: '18c00000000000cb', decimal: '1785000000000000091', email: EXT, name: 'Alice' }).replace('Body from Alice', 'Body ' + own));
+    const ow = new JSDOM(`<!doctype html><html><body>${oHtml}</body></html>`, { url: 'https://mail.google.com/mail/u/0/' }).window;
+    Object.defineProperty(ow.HTMLElement.prototype, 'innerText', { configurable: true, get() { return this.textContent; } });
+    for (const a of ow.document.querySelectorAll('a.o')) a.checkVisibility = (o) => !(o && (o.opacityProperty || o.visibilityProperty));
+    const od = new Function('document', 'window', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(ow.document, ow, { results: new Map() })(EXT);
+    const oh = od.links.filter(l => l.concealed).map(l => l.href);
+    assert('envelope sender\'s own concealed origins are pushed out by foreign ones', oh.every(h => /^https:\/\/x\d\.example$/.test(h)) && oh.length === 5, oh);
+    assert('both own origins are counted as omitted', od.hiddenLinksOmitted === 2, od.hiddenLinksOmitted);
+  }
   {
     // Two concealed anchors on one origin: deduped to a single entry (#81 review)
     const dupHtml = thread(message({ legacy: '18c00000000000ca', decimal: '1785000000000000090', email: EXT, name: 'Alice' })
@@ -433,6 +448,7 @@ console.log('extractEmailData — hidden links and hidden bodies never reach the
   window.document.querySelector('.a3s').checkVisibility = () => false;
   const d2 = f(EXT);
   assert('a non-rendered body gives empty bodyText and no links', d2 && d2.bodyText === '' && d2.links.length === 0, d2);
+  assert('a non-rendered body gives hiddenLinksOmitted 0', d2 && d2.hiddenLinksOmitted === 0, d2);
 }
 
 console.log('extractEmailData — hidden text inside a rendered body never reaches the AI');
