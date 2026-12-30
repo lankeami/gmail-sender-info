@@ -163,6 +163,10 @@ const isGoogleDefaultAvatarUrl = eval(
 // The full dependency set of getBannerSenderEl is loaded, so a fixture whose
 // account matches a sender exercises the sent-by-you skip instead of throwing.
 const expandedMessageChecks = { results: new Map() };
+const MESSAGE_CONTAINER_SEL = (fs.readFileSync(srcFile, 'utf8').match(/const MESSAGE_CONTAINER_SEL = '([^']+)';/) || [])[1];
+if (!MESSAGE_CONTAINER_SEL) throw new Error('MESSAGE_CONTAINER_SEL not found in src/content.js');
+const normEmail = eval('(' + extractFunction(srcFile, 'normEmail') + ')');
+const senderAddr = eval('(' + extractFunction(srcFile, 'senderAddr') + ')');
 const isSentByMeHeaders = eval('(' + extractFunction(srcFile, 'isSentByMeHeaders') + ')');
 const messageIdHex = eval('(' + extractFunction(srcFile, 'messageIdHex') + ')');
 const confirmedSentByMe = eval('(' + extractFunction(srcFile, 'confirmedSentByMe') + ')');

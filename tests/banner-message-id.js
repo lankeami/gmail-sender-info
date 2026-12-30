@@ -57,8 +57,8 @@ function assert(name, cond, detail) {
 // jsdom has no CSS.escape; a minimal stand-in is enough for email addresses.
 const CSSStub = { escape: (s) => String(s).replace(/["\\]/g, '\\$&') };
 
-const fnSource = ['isSentByMeHeaders', 'messageIdHex', 'confirmedSentByMe', 'getAccountEmail', 'findSenderEl', 'getBannerSenderEl', 'resolveSenderEl', 'getEmailFromView', 'getMessageId', 'extractEmailData', 'bannerKey']
-  .map(n => extractFunction(src, n)).join('\n');
+const fnSource = [(src.match(/const MESSAGE_CONTAINER_SEL = '[^']+';/) || [''])[0]].concat(['normEmail', 'senderAddr', 'isSentByMeHeaders', 'messageIdHex', 'confirmedSentByMe', 'getAccountEmail', 'findSenderEl', 'getBannerSenderEl', 'resolveSenderEl', 'getEmailFromView', 'getMessageId', 'extractEmailData', 'bannerKey']
+  .map(n => extractFunction(src, n))).join('\n');
 
 function load(html, hash = '', title = '') {
   const { window } = new JSDOM(`<!doctype html><html><head><title>${title}</title></head><body>${html}</body></html>`, {

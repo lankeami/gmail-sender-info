@@ -50,6 +50,10 @@ const document = {
 
 const src = path.join(__dirname, '..', 'src', 'content.js');
 // eval is safe here: input is this repo's own committed source.
+const MESSAGE_CONTAINER_SEL = (fs.readFileSync(src, 'utf8').match(/const MESSAGE_CONTAINER_SEL = '([^']+)';/) || [])[1];
+if (!MESSAGE_CONTAINER_SEL) throw new Error('MESSAGE_CONTAINER_SEL not found in src/content.js');
+const normEmail = eval('(' + extractFunction(src, 'normEmail') + ')');
+const senderAddr = eval('(' + extractFunction(src, 'senderAddr') + ')');
 const findSenderEl = eval('(' + extractFunction(src, 'findSenderEl') + ')');
 
 let passed = 0;

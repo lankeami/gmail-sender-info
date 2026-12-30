@@ -31,6 +31,19 @@
     return null;
   }
 
+  /** An expanded message container: carries a legacy (hex) or data-message-id. */
+  const MESSAGE_CONTAINER_SEL = '[data-legacy-message-id], [data-message-id]';
+
+  /** Normalized (lowercased, trimmed) address; '' for null/undefined. */
+  function normEmail(v) {
+    return String(v || '').toLowerCase().trim();
+  }
+
+  /** Normalized `email` attribute of a sender element (.gD[email]); '' when absent. */
+  function senderAddr(el) {
+    return normEmail(el && el.getAttribute('email'));
+  }
+
   /** Hex id from a data-message-id ("#msg-f:<decimal>") element, or null. */
   function messageIdHex(el) {
     const v = el && el.getAttribute('data-message-id');
@@ -64,12 +77,12 @@
    */
   function getBannerSenderEl() {
     const me = getAccountEmail();
-    const expanded = document.querySelectorAll('[data-legacy-message-id], [data-message-id]');
+    const expanded = document.querySelectorAll(MESSAGE_CONTAINER_SEL);
     let latestOwn = null;
     for (let i = expanded.length - 1; i >= 0; i--) {
       const el = expanded[i].querySelector('.gD[email]');
       if (!el) continue;
-      if (me && (el.getAttribute('email') || '').toLowerCase().trim() === me
+      if (me && senderAddr(el) === me
         && confirmedSentByMe(expanded[i].getAttribute('data-legacy-message-id') || messageIdHex(expanded[i]))) {
         if (!latestOwn) latestOwn = el;
         continue;
@@ -85,12 +98,12 @@
    * inside a message container, then any match. Null when none matches.
    */
   function findSenderEl(email) {
-    const want = String(email || '').toLowerCase().trim();
+    const want = normEmail(email);
     if (!want) return null;
     const all = Array.from(document.querySelectorAll('.gD[email]'))
-      .filter(el => (el.getAttribute('email') || '').toLowerCase().trim() === want);
+      .filter(el => senderAddr(el) === want);
     for (let i = all.length - 1; i >= 0; i--) {
-      if (all[i].closest('[data-legacy-message-id], [data-message-id]')) return all[i];
+      if (all[i].closest(MESSAGE_CONTAINER_SEL)) return all[i];
     }
     return all[0] || null;
   }
@@ -102,12 +115,12 @@
    * case-insensitive findSenderEl() match.
    */
   function resolveSenderEl(envelopeEmail) {
-    const want = String(envelopeEmail || '').toLowerCase().trim();
+    const want = normEmail(envelopeEmail);
     if (!want) return getBannerSenderEl();
     const bannerEl = getBannerSenderEl();
     // Trusted only when it sits in an expanded message container.
-    if (bannerEl && bannerEl.closest('[data-legacy-message-id], [data-message-id]')
-      && (bannerEl.getAttribute('email') || '').toLowerCase().trim() === want) return bannerEl;
+    if (bannerEl && bannerEl.closest(MESSAGE_CONTAINER_SEL)
+      && senderAddr(bannerEl) === want) return bannerEl;
     return findSenderEl(want);
   }
 
@@ -395,12 +408,12 @@
     // The sole message is used only when nothing contradicts that it is the
     // strip sender's: the matched sender sits outside it, or it holds a
     // different sender's .gD[email] -> null (Caution).
-    const want = String(envelopeEmail || '').toLowerCase().trim();
+    const want = normEmail(envelopeEmail);
     const contradicts = (container) => {
       if (senderEl && !container.contains(senderEl)) return true;
       if (!want) return false;
       return Array.from(container.querySelectorAll('.gD[email]'))
-        .some(g => (g.getAttribute('email') || '').toLowerCase().trim() !== want);
+        .some(g => senderAddr(g) !== want);
     };
     const legacyEls = Array.from(document.querySelectorAll('[data-legacy-message-id]'))
       .filter(el => el.getAttribute('data-legacy-message-id'));
@@ -521,7 +534,7 @@
     const ordered = [];
     // A message with only data-message-id is emitted as its hex id
     // (messageIdHex), the same key getBannerSenderEl looks up.
-    const expanded = Array.from(root.querySelectorAll('[data-legacy-message-id], [data-message-id]'))
+    const expanded = Array.from(root.querySelectorAll(MESSAGE_CONTAINER_SEL))
       .map(el => el.getAttribute('data-legacy-message-id') || messageIdHex(el));
     for (let i = expanded.length - 1; i >= 0 && ordered.length < room; i--) {
       const v = String(expanded[i] || '').trim();
@@ -4111,7 +4124,7 @@
    */
   function bannerKey(email) {
     const msg = getMessageId(email);
-    return `${String(email || '').toLowerCase().trim()}|${msg ? msg.id : ''}`;
+    return `${normEmail(email)}|${msg ? msg.id : ''}`;
   }
 
   async function processEmailView() {

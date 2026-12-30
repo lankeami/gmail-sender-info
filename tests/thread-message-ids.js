@@ -60,6 +60,7 @@ function assert(name, cond, detail) {
 
 const factory = new Function('fetchEmailHeaders', `
   ${(src.match(/const THREAD_MESSAGE_CAP = \d+;/) || (() => { throw new Error('THREAD_MESSAGE_CAP not found in src/content.js'); })())[0]}
+  ${(src.match(/const MESSAGE_CONTAINER_SEL = '[^']+';/) || (() => { throw new Error('MESSAGE_CONTAINER_SEL not found in src/content.js'); })())[0]}
   ${extractFunction(src, 'messageIdHex')}
   ${extractFunction(src, 'getThreadMessageIds')}
   ${extractFunction(src, 'fetchThreadMessageHeaders')}
