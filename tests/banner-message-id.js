@@ -304,7 +304,24 @@ console.log('extractEmailData — hidden links and hidden bodies never reach the
   const hrefs = (d && d.links || []).map(l => l.href);
   assert('rendered link is kept', hrefs.includes('https://shown.example/'), hrefs);
   assert('non-rendered link is dropped', !hrefs.some(h => /hidden\.example/.test(h)), hrefs);
-  assert('visibility check covers opacity and visibility:hidden', !!seenOpts && seenOpts.opacityProperty === true && seenOpts.visibilityProperty === true, seenOpts);
+  assert('a link with no layout box is dropped (plain checkVisibility)', seenOpts === undefined || seenOpts === null, seenOpts);
+}
+{
+  // opacity:0 / visibility:hidden anchors still have a box: keep the href,
+  // label it as a hidden link, never send its text
+  const html = thread(message({ legacy: '18c00000000000c8', decimal: '1785000000000000088', email: EXT, name: 'Alice' })
+    .replace('Body from Alice', 'Body <a id="faint" href="https://faint.example/">secret words</a> <a id="parent" href="https://parent.example/"><span>child shown</span></a>'));
+  const { window } = new JSDOM(`<!doctype html><html><body>${html}</body></html>`, { url: 'https://mail.google.com/mail/u/0/' });
+  Object.defineProperty(window.HTMLElement.prototype, 'innerText', { configurable: true, get() { return this.textContent; } });
+  const strictFalse = (opts) => !(opts && (opts.opacityProperty || opts.visibilityProperty));
+  window.document.getElementById('faint').checkVisibility = strictFalse;   // opacity:0
+  window.document.getElementById('parent').checkVisibility = strictFalse;  // visibility:hidden, child visible
+  const f = new Function('document', 'window', 'CSS', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(window.document, window, CSSStub, { results: new Map() });
+  const d = f(EXT);
+  const byHref = Object.fromEntries((d && d.links || []).map(l => [l.href, l.text]));
+  assert('opacity:0 anchor keeps its href', 'https://faint.example/' in byHref, d && d.links);
+  assert('concealed anchor text is replaced with a fixed label', byHref['https://faint.example/'] === '(hidden link)', byHref);
+  assert('visibility:hidden anchor with a visible child keeps its href', 'https://parent.example/' in byHref, d && d.links);
   window.document.querySelector('.a3s').checkVisibility = () => false;
   const d2 = f(EXT);
   assert('a non-rendered body gives empty bodyText and no links', d2 && d2.bodyText === '' && d2.links.length === 0, d2);

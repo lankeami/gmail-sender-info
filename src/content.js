@@ -2458,6 +2458,7 @@
     // Not rendered (checkVisibility false): treat as no body at all.
     const rendered = (el) => !el || typeof el.checkVisibility !== 'function'
       || el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true });
+    const hasBox = (el) => !el || typeof el.checkVisibility !== 'function' || el.checkVisibility();
     const visibleBody = bodyEl && rendered(bodyEl) ? bodyEl : null;
     const bodyText = visibleBody && typeof visibleBody.innerText === 'string' ? visibleBody.innerText.substring(0, 2000) : '';
 
@@ -2467,10 +2468,13 @@
       const anchors = visibleBody.querySelectorAll('a[href]');
       for (const a of anchors) {
         if (links.length >= 20) break;
-        // Hidden anchors are dropped; link text is rendered text only.
-        if (!rendered(a)) continue;
+        // No layout box (display:none etc.): dropped. A boxed anchor that is
+        // transparent or visibility:hidden keeps its href (it may still be
+        // clickable, e.g. a visible child) but its text is replaced with a
+        // fixed label, so concealed wording never reaches the AI.
+        if (!hasBox(a)) continue;
         const href = a.getAttribute('href');
-        const text = (typeof a.innerText === 'string' ? a.innerText : '').trim();
+        const text = rendered(a) ? (typeof a.innerText === 'string' ? a.innerText : '').trim() : '(hidden link)';
         if (href && !href.startsWith('mailto:')) {
           // Gmail rewrites links through google.com/url?q= — extract actual URL
           let actualUrl = href;
