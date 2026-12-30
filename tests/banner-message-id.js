@@ -143,5 +143,34 @@ console.log('getMessageId — single-message view keeps current behavior');
   assert('URL hash is the last resort', r && r.id === 'FMfcgzQXJWhatever1234' && r.source === 'hash', r);
 }
 
+console.log('getMessageId — own sent mail first, rendered without an email attribute');
+{
+  const html = `
+    <h2 class="hP" data-legacy-thread-id="aaa0001">Subject</h2>
+    <div class="gs"><div class="adn" data-legacy-message-id="aaa0001">
+      <span class="gD" name="me">me</span><div class="a3s">my sent mail</div>
+    </div></div>
+    <div class="gs"><div class="adn" data-legacy-message-id="ccc0003">
+      <div class="gE"><span class="gD" email="news@external.com" name="External">External</span></div>
+    </div></div>`;
+  const withEnv = load(html)('news@external.com');
+  assert('with envelope: id owns the strip .gD[email]', withEnv && withEnv.id === 'ccc0003', withEnv);
+  const noEnv = load(html)();
+  assert('no envelope: id owns the first .gD[email]', noEnv && noEnv.id === 'ccc0003', noEnv);
+}
+{
+  // A matching .gD[email] outside any message container falls back to the last.
+  const html = `
+    <span class="gD" email="news@external.com">outside</span>
+    <div class="adn" data-legacy-message-id="aaa0001"></div>
+    <div class="adn" data-legacy-message-id="ccc0003"></div>`;
+  const r = load(html)('news@external.com');
+  assert('sender outside a container falls back to the last expanded message', r && r.id === 'ccc0003', r);
+}
+{
+  const r = load('<div>nothing here</div>', '#inbox')(EXT);
+  assert('null when nothing resolves', r === null, r);
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

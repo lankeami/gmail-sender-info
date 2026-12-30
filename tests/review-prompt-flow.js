@@ -336,14 +336,19 @@ async function openThread(session, {
   const sender = doc.createElement('span');
   sender.className = 'gD';
   sender.setAttribute('email', messages[0].email);
-  doc.body.append(subject, sender);
+  doc.body.append(subject);
   // collapsed: message ids left out of the DOM (not expanded, so not fetched).
+  // The strip's sender (.gD) lives inside its own message container, as in
+  // Gmail, so getMessageId() resolves the banner to that message (issue #81).
+  let senderPlaced = false;
   for (const m of messages) {
     if (collapsed.indexOf(m.id) !== -1) continue;
     const el = doc.createElement('div');
     el.setAttribute('data-legacy-message-id', m.id);
+    if (!senderPlaced && m.id === messages[0].id) { el.appendChild(sender); senderPlaced = true; }
     doc.body.appendChild(el);
   }
+  if (!senderPlaced) doc.body.insertBefore(sender, subject.nextSibling);
 
   const settled = await waitFor(() => {
     const banner = doc.getElementById('gsi-banner');

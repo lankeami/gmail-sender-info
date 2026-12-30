@@ -54,6 +54,8 @@ gmail-sender-info/
 │   ├── bimi-https.js             # lookupBimi returns only https .svg logo URLs (node tests/bimi-https.js)
 │   ├── cache-key-domain.js       # Background cache keyed by sender domain with 24h TTL, cleared on install (node tests/cache-key-domain.js)
 │   ├── docs-thread-participants.js # Structural doc checks only: spec/sketch present, CLAUDE.md lists the thread-participant classes, states, functions and every test file, README and privacy policy disclose dns.google MX and the print view (node tests/docs-thread-participants.js)
+│   ├── print-view-trusted-types.js # Print-view DOMParser parse goes through one cached gsi-print-view Trusted Types policy, so it works under enforced Trusted Types (node tests/print-view-trusted-types.js)
+│   ├── banner-message-id.js      # getMessageId() resolves the id of the message owning the strip's .gD[email], else the last expanded message, never the first (node tests/banner-message-id.js)
 │   └── ws-version.js             # Lockfile ws (jsdom test dep) is >= 8.23.0 and dev-only; enforced by the `overrides` entry in package.json (node tests/ws-version.js)
 └── CLAUDE.md
 ```
