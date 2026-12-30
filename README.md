@@ -166,6 +166,8 @@ The extension combines the authentication results into a single verdict:
 
 The verdict appears in two places: an **inline badge** in the banner top row (between the logo and the domain text, icon only) and the **accordion summary column** (icon + label). Both are hidden when the verdict is "Trusted".
 
+**Which message is checked:** in a thread, the verdict comes from the message the banner strip describes: the extension finds that message's sender element in Gmail's view and reads the headers of the message that contains it. If that cannot be found, it uses the last expanded message (the latest), never the first, so your own sent reply at the top of a thread cannot leave the pills grey and the verdict at Use Caution when the latest sender passed.
+
 If headers cannot be fetched (timeout, missing message ID, etc.), the verdict defaults to **Use Caution**.
 
 ### 6. Thread Participants
@@ -173,6 +175,10 @@ If headers cannot be fetched (timeout, missing message ID, etc.), the verdict de
 The banner also shows and checks everyone on the open thread, not just the first sender. A chip at the right end of the strip summarizes the result (`N people · M orgs · all checks pass`, `N people · K to check`, or `N people · K failed`) and opens a list with one row per root domain.
 
 **Who is on the thread:** one same-origin request to Gmail's print view (`view=pt`) returns every message's sender, To and Cc. Only each message's header rows are parsed; the message body is never read, so quoted `From:`/`To:`/`Cc:` lines in a body cannot add people. A display name cannot stand in for an address: in `Patrick <ceo@victim.com> <attacker@evil.com>`, the address is `attacker@evil.com`. If a sender cannot be read, or a To/Cc list cannot be read unambiguously (an unclosed quote, or address-like text the parser could not account for), the list shows an "Unreadable sender" or "Unreadable recipients" warning row instead of dropping it, and the chip never says all checks pass. If Gmail is in a language whose To/Cc labels the extension does not recognize, recipients are not checked and a neutral grey "Recipients not checked" row says so (not a warning). Only English `To:`/`Cc:` labels in the print view are recognized: in a Gmail interface set to another language, the recipient lists are treated as unreadable ("Unreadable recipients") rather than empty, and print-view dates may not match raw message dates, so more senders can show as Not checked.
+
+**Trusted Types:** Gmail enforces Trusted Types in its page context, where `page-fetch.js` runs, so a plain HTML string cannot be parsed there. The print view is parsed with `DOMParser` through a dedicated Trusted Types policy named `gsi-print-view`, created once and used only for that inert parse (nothing is inserted into Gmail's page). If the policy cannot be created, the participant check fails closed and the people chip stays hidden.
+
+**Narrow reading pane:** the people chip shrinks first and truncates with an ellipsis (its tooltip shows the full text), so the banner never scrolls sideways and the expand arrow stays visible.
 
 **Who is verified:** senders can be authenticated, because each message has its own `Authentication-Results`. The extension fetches raw headers (`view=om`) for the latest message, the first message, and any message you expand, up to 20 messages (the first message always keeps a slot; the rest are the latest). It never expands messages for you; a sender row upgrades from "not checked" to verified or failed when you open one of their messages. Values come only from each message's raw header block, as in section 2.
 

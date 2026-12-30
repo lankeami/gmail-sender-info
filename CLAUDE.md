@@ -57,6 +57,7 @@ gmail-sender-info/
 │   ├── print-view-trusted-types.js # Print-view DOMParser parse goes through one cached gsi-print-view Trusted Types policy, so it works under enforced Trusted Types (node tests/print-view-trusted-types.js)
 │   ├── banner-message-id.js      # getMessageId() resolves the id of the message owning the strip's .gD[email], else the last expanded message, never the first (node tests/banner-message-id.js)
 │   ├── people-chip-style.js      # .gsi-people-chip shrinks with ellipsis (min-width 0, overflow hidden), .gsi-strip-row is capped to the banner, .gsi-strip-expand never shrinks, chip title carries the full label (node tests/people-chip-style.js)
+│   ├── docs-live-gmail-fixes.js  # Structural doc checks for issue #81: Trusted Types rule, getMessageId() resolution, chip shrink/title, README coverage (node tests/docs-live-gmail-fixes.js)
 │   └── ws-version.js             # Lockfile ws (jsdom test dep) is >= 8.23.0 and dev-only; enforced by the `overrides` entry in package.json (node tests/ws-version.js)
 └── CLAUDE.md
 ```
@@ -101,6 +102,10 @@ gmail-sender-info/
 - `storage` — Cache BIMI/favicon results (24h TTL)
 - `https://dns.google/*` — BIMI DNS-over-HTTPS lookups, and MX lookups for To/Cc-only recipient root domains (thread participants; no new permission). Every query sends `edns_client_subnet=0.0.0.0/0`, so no client IP prefix is forwarded to a sender-chosen nameserver
 - `https://*.gstatic.com/*` — Fetch Google's faviconV2 image to detect the generic globe icon
+
+## Trusted Types (MAIN world)
+
+Gmail enforces Trusted Types in the page main world, where `src/page-fetch.js` runs (manifest `world: MAIN`). Any MAIN-world HTML parsing must go through the `gsi-print-view` Trusted Types policy: passing a plain string to `DOMParser.parseFromString()` or `innerHTML` throws `This document requires TrustedHTML assignment`. `toPrintViewHTML()` creates the policy lazily once with `trustedTypes.createPolicy('gsi-print-view', { createHTML: (s) => s })` and caches it; the identity policy is used only for the inert `DOMParser` parse of the print view in `parsePrintViewParticipants()`, never for a live DOM sink. It returns the plain string only when `window.trustedTypes` is absent. If `createPolicy` throws, the error propagates (fail closed): `fetchThreadParticipants()` rejects and the people chip stays hidden. page-fetch.js has no other HTML sink. Tested by `tests/print-view-trusted-types.js` (a `DOMParser` stub that throws on plain strings).
 
 ## Documentation
 
@@ -150,6 +155,8 @@ The banner (`#gsi-banner`) is a compact horizontal strip with three sections sta
 | People chip | `.gsi-people-chip` | Thread participants summary at the right end of the strip (before the sparkle). Shrinks first in a narrow reading pane (`flex: 0 1 auto`, `min-width: 0`, `overflow: hidden`, `text-overflow: ellipsis`); `renderPeople()` sets `title` to the full label so truncated text stays readable. `.gsi-strip-row` is capped to the banner (`box-sizing: border-box`, `min-width: 0`, `max-width: 100%`) and `.gsi-strip-expand` keeps `flex-shrink: 0`, so the expand arrow stays visible. Tested by `tests/people-chip-style.js`. See **Thread Participants** below |
 | Gemini sparkle | `.gsi-gemini-icon` | 24×24 circle, color matches verdict |
 | Expand arrow | `.gsi-strip-expand` | `▼`/`▲` toggles details panel |
+
+**Banner message id:** `getMessageId(envelopeEmail)` in content.js picks the message whose headers feed the SPF/DKIM/DMARC pills and verdict: the message the strip describes. It finds the envelope sender element `.gD[email]` (matching `envelopeEmail` when given, else the first `.gD[email]`), walks up to its message container (`closest('[data-legacy-message-id]')`) and returns that `data-legacy-message-id`. If there is no such sender or container, it falls back to the last expanded message (the last `[data-legacy-message-id]` in DOM order, the latest), never the first, so a thread whose first expanded message is your own sent mail (no `Authentication-Results`) no longer shows grey pills and a Caution verdict for a sender that passed. Tested by `tests/banner-message-id.js`.
 
 **Auth results source:** SPF/DKIM/DMARC/gateway SPF come only from the topmost `Authentication-Results` header, parsed by `parseAuthResults()` in content.js. `resolveAuthResults(result)` handles both paths: raw headers, or on the HTML path `authData.rawHeaderBlock` (any `spf`/`dkim`/`dmarc`/`gatewaySpf` already on `authData` is ignored). page-fetch.js does not read auth values from the page text, so the summary-table Subject and the body cannot set them. With no raw-message `<pre>` or no `Authentication-Results` in the block, auth is null and the verdict is Use Caution. Tested by `tests/auth-html-spoofing.js`.
 

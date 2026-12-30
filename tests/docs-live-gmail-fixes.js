@@ -30,9 +30,12 @@ check(/Trusted Types/.test(claude) && claude.includes('gsi-print-view') && claud
 check(/MAIN[- ]world HTML parsing/i.test(claude), 'CLAUDE.md states the rule for MAIN-world HTML parsing');
 
 // Banner message id resolution
-const midIdx = claude.indexOf('getMessageId()');
-const midSection = midIdx >= 0 ? claude.slice(midIdx, midIdx + 1200) : '';
-check(midIdx >= 0 && /\.gD\[email\]/.test(midSection) && /last expanded/i.test(midSection),
+const midSections = [];
+for (let i = claude.indexOf('getMessageId('); i >= 0; i = claude.indexOf('getMessageId(', i + 1)) {
+  midSections.push(claude.slice(i, i + 1200));
+}
+const midSection = midSections.find(t => /\.gD\[email\]/.test(t) && /last expanded/i.test(t) && /data-legacy-message-id/.test(t)) || '';
+check(/\.gD\[email\]/.test(midSection) && /last expanded/i.test(midSection),
   'CLAUDE.md documents getMessageId(): .gD[email] container, then last expanded message');
 check(/data-legacy-message-id/.test(midSection), 'CLAUDE.md getMessageId docs name data-legacy-message-id');
 
