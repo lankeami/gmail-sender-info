@@ -4235,24 +4235,22 @@
 
       debugLines.push(`BIMI: ${info.logoSource === 'bimi' ? 'pass (DNS)' : 'none'}`);
 
-      // Reply-To diagnostics
+      // Reply-To diagnostics. Same rule as the pill: X-Original-Sender counts
+      // only when list-forwarded (computeRecipientChecks()).
+      const debugChecks = computeRecipientChecks(result, envelopeEmail);
       let replyToHeader = null;
-      let debugOrigSender = null;
-      if (result.headers) {
-        const rh = parseRecipientHeaders(result.headers);
-        if (rh) replyToHeader = rh.replyTo;
-        const ml = parseMailingListHeaders(result.headers);
-        if (ml) debugOrigSender = ml.originalSender;
-      } else if (result.authData) {
+      if (result.authData) {
         replyToHeader = result.authData.replyTo || null;
-        debugOrigSender = result.authData.originalSender || null;
+      } else if (result.headers) {
+        const rh = parseRecipientHeaders(rawHeaderBlockOf(result.headers));
+        if (rh) replyToHeader = rh.replyTo;
       }
-      // Same rule as the pill: X-Original-Sender counts only when list-forwarded.
-      const replyToMismatch = computeRecipientChecks(result, envelopeEmail).replyToMismatch;
+      const replyToMismatch = debugChecks.replyToMismatch;
       debugLines.push('--- Reply-To ---');
       debugLines.push(`From: ${envelopeEmail || '(none)'}`);
       debugLines.push(`Reply-To: ${replyToHeader || '(not set)'}`);
-      if (debugOrigSender) debugLines.push(`X-Original-Sender: ${debugOrigSender}`);
+      if (debugChecks.origSender) debugLines.push(`X-Original-Sender: ${debugChecks.origSender}`);
+      debugLines.push(`List-forwarded: ${debugChecks.listForwarded ? 'yes (X-Original-Sender honored)' : 'no'}`);
       debugLines.push(`Mismatch: ${replyToMismatch ? `YES — replies go to ${replyToMismatch.replyToDomain} instead of ${replyToMismatch.senderDomain}` : 'no'}`);
 
       // BCC detection diagnostics (compute here since the other IIFE may not have finished)
