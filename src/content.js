@@ -2464,17 +2464,24 @@
    * Any http(s) result is returned in its WHATWG-serialized form (`.href`),
    * so the AI sees the host the browser actually opens: tabs/newlines are
    * stripped and `\` reads as `/` (e.g. `https://evil.example\@bank.com`
-   * becomes `https://evil.example/@bank.com`). Other schemes are left as-is.
+   * becomes `https://evil.example/@bank.com`). Userinfo (`user:pass@`) is
+   * removed, so a long fake `bank.com…@` prefix can never push the real host
+   * past a length cap; pass keepUserinfo to see whether there was any.
+   * Other schemes are left as-is.
    */
-  function realLinkUrl(href) {
+  function realLinkUrl(href, keepUserinfo) {
+    const serialize = (u) => {
+      if (!keepUserinfo) { u.username = ''; u.password = ''; }
+      return u.href;
+    };
     try {
       const parsed = new URL(href);
       if (parsed.protocol === 'https:' && /^(www\.)?google\.com$/i.test(parsed.hostname) && parsed.pathname === '/url') {
         const q = parsed.searchParams.get('q');
         const target = q ? new URL(q) : null;
-        if (target && (target.protocol === 'http:' || target.protocol === 'https:')) return target.href;
+        if (target && (target.protocol === 'http:' || target.protocol === 'https:')) return serialize(target);
       }
-      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.href;
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return serialize(parsed);
     } catch { /* invalid URL, use as-is */ }
     return href;
   }
@@ -2547,9 +2554,13 @@
    *
    * Visible links (text a reader can see, or a rendered image) fill up to 20
    * slots first, deduped on (real URL, shown text) so differing anchor texts
-   * for one destination reach the AI. Each distinct URL gets a slot before
-   * any URL gets a second text, and one URL keeps at most 3 texts;
-   * visibleLinksOmitted counts the visible entries left out. Their text is
+   * for one destination reach the AI. Slots go, in passes: one per distinct
+   * http(s) origin (origins other than the sender's first), then one per
+   * distinct URL, then up to 3 texts per URL, then anything left. Within each
+   * pass, entries with hiddenText go first, so repeating one origin or URL
+   * cannot push other destinations (or a hidden-text anchor) out.
+   * visibleLinksOmitted counts the visible entries left out. Userinfo is
+   * stripped from hrefs and flagged with userinfo: true. Their text is
    * built from rendered text nodes only; a visible link that also contains
    * concealed text gets hiddenText: true.
    *
@@ -2577,12 +2588,18 @@
       const href = a.getAttribute('href');
       return href && !href.startsWith('mailto:') && isLaidOut(a);
     });
+    const senderDomain = typeof senderEmail === 'string' && senderEmail.includes('@')
+      ? senderEmail.split('@').pop().trim().toLowerCase() : '';
+    const isSenderHost = (host) => !!senderDomain
+      && (host === senderDomain || host.endsWith('.' + senderDomain));
     const candidates = [];
     const seenShown = new Map();
     const concealedAnchors = [];
     for (const a of anchors) {
       if (!isVisible(a)) { concealedAnchors.push(a); continue; }
-      const url = realLinkUrl(a.getAttribute('href'));
+      const rawHref = a.getAttribute('href');
+      const url = realLinkUrl(rawHref);
+      const userinfo = realLinkUrl(rawHref, true) !== url;
       const text = shownTextOf(a, cache).trim().substring(0, 100);
       const key = url + '\n' + text;
       const hiddenText = textNodesOf(a).some(n => !isTextShown(n.parentElement, cache));
@@ -2595,32 +2612,44 @@
       }
       const link = { href: url, text };
       if (hiddenText) link.hiddenText = true;
+      if (userinfo) link.userinfo = true;
       seenShown.set(key, link);
       candidates.push(link);
     }
-    // Slot selection: one entry per distinct URL first (document order), then
-    // extra anchor texts up to MAX_TEXTS_PER_URL each, so repeating one URL
-    // with varied text cannot push other destinations out. Output keeps
-    // document order; visibleLinksOmitted counts what did not fit.
+    // Slot selection (see the doc comment). Output keeps document order.
+    const originKey = (l) => httpOrigin(l.href) || l.href;
+    const isOwn = (l) => { const o = httpOrigin(l.href); return !!o && isSenderHost(new URL(o).hostname.toLowerCase()); };
+    const byPriority = candidates.filter(l => l.hiddenText).concat(candidates.filter(l => !l.hiddenText));
     const chosen = new Set();
+    const perOrigin = new Map();
     const perUrl = new Map();
-    for (const pass of [0, 1]) {
-      for (const link of candidates) {
+    const take = (link) => {
+      chosen.add(link);
+      perOrigin.set(originKey(link), (perOrigin.get(originKey(link)) || 0) + 1);
+      perUrl.set(link.href, (perUrl.get(link.href) || 0) + 1);
+    };
+    const passes = [
+      (l) => !isOwn(l) && !perOrigin.has(originKey(l)),
+      (l) => !perOrigin.has(originKey(l)),
+      (l) => !perUrl.has(l.href),
+      (l) => (perUrl.get(l.href) || 0) < MAX_TEXTS_PER_URL,
+      () => true,
+    ];
+    for (const eligible of passes) {
+      for (const link of byPriority) {
         if (chosen.size >= MAX_VISIBLE_LINKS) break;
-        if (chosen.has(link)) continue;
-        const n = perUrl.get(link.href) || 0;
-        if (pass === 0 ? n > 0 : n >= MAX_TEXTS_PER_URL) continue;
-        chosen.add(link);
-        perUrl.set(link.href, n + 1);
+        if (!chosen.has(link) && eligible(link)) take(link);
       }
     }
     const shown = candidates.filter(l => chosen.has(l));
+    // A dropped hidden-text entry still marks a kept entry for its URL.
+    for (const l of candidates) {
+      if (chosen.has(l) || !l.hiddenText) continue;
+      const kept = shown.find(k => k.href === l.href);
+      if (kept) kept.hiddenText = true;
+    }
     const visibleLinksOmitted = candidates.length - shown.length;
     const shownOrigins = new Set(shown.map(l => httpOrigin(l.href)).filter(Boolean));
-    const senderDomain = typeof senderEmail === 'string' && senderEmail.includes('@')
-      ? senderEmail.split('@').pop().trim().toLowerCase() : '';
-    const isSenderHost = (host) => !!senderDomain
-      && (host === senderDomain || host.endsWith('.' + senderDomain));
     const foreign = [];
     const own = [];
     const seenConcealed = new Set();

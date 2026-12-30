@@ -577,7 +577,8 @@ function buildAiUserPrompt(data) {
     for (const link of visibleLinks.concat(concealedLinks.slice(0, MAX_CONCEALED_LINKS))) {
       const text = untrusted(link.text, 200).replace(/\n\| /g, ' ');
       const href = untrusted(link.href, 500).replace(/\n\| /g, ' ');
-      const flag = link.concealed !== true && link.hiddenText === true ? ' (contains hidden text)' : '';
+      let flag = link.concealed !== true && link.hiddenText === true ? ' (contains hidden text)' : '';
+      if (link.concealed !== true && link.userinfo === true) flag += ' (real href had a user@ prefix before the host, removed)';
       lines.push(`  - text: "${text}" → href: ${href}${flag}`);
     }
     if (visibleOmitted > 0) lines.push(`  - (+${visibleOmitted} more visible links)`);
