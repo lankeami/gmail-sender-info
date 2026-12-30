@@ -485,6 +485,71 @@ async function openThread(session, {
       !!(banner && banner.querySelector('.gsi-review-prompt')) || (skips.length > 0 && lastSkip.indexOf('ai-pending') === -1));
   }
 
+  console.log('own latest reply confirmed: banner switches once, no refetch loop; expanding another message rebuilds');
+  {
+    const session = boot(eligibleStore()); // account me@mine.test (ACCOUNT_TITLE)
+    const { window, scripted } = session;
+    const doc = window.document;
+    scripted.ai = 'Ok';
+    // External message: inbound (Authentication-Results). Your reply: no
+    // Authentication-Results and no Delivered-To, so isSentByMeHeaders confirms it.
+    scripted.authById = {
+      ext001: { rawHeaderBlock: 'From: Ann <ann@alpha.test>\nDelivered-To: me@mine.test\n' + PASS_AR },
+      own002: { rawHeaderBlock: 'From: Me <me@mine.test>\nTo: ann@alpha.test\nDate: Mon, 28 Dec 2026 13:00:00 +0000' },
+      ext003: { rawHeaderBlock: 'From: Cy <cy@gamma.test>\nDelivered-To: me@mine.test\n' + PASS_AR },
+    };
+    scripted.auth = scripted.authById.ext001;
+    const fetches = {};
+    window.addEventListener('message', (event) => {
+      const d = event.data || {};
+      if (d.type === 'gsi-fetch-headers') fetches[d.messageId] = (fetches[d.messageId] || 0) + 1;
+    });
+    let bannersInserted = 0;
+    new window.MutationObserver((records) => {
+      for (const r of records) for (const n of r.addedNodes) if (n.id === 'gsi-banner') bannersInserted++;
+    }).observe(doc.body, { childList: true, subtree: true });
+
+    const msg = (id, email, name) => {
+      const el = doc.createElement('div');
+      el.setAttribute('data-legacy-message-id', id);
+      const g = doc.createElement('span');
+      g.className = 'gD';
+      g.setAttribute('email', email);
+      g.textContent = name;
+      el.appendChild(g);
+      return el;
+    };
+    doc.body.textContent = '';
+    const subject = doc.createElement('h2');
+    subject.className = 'hP';
+    subject.setAttribute('data-legacy-thread-id', 'ext001');
+    subject.textContent = 'Thread subject';
+    doc.body.append(subject, msg('ext001', 'ann@alpha.test', 'Ann'), msg('own002', 'me@mine.test', 'Me'));
+
+    const domainText = () => {
+      const b = doc.getElementById('gsi-banner');
+      const d = b && b.querySelector('.gsi-strip-domain');
+      return d ? d.textContent : '';
+    };
+    const switched = await waitFor(() => /alpha\.test/.test(domainText()), 4000);
+    check('own reply confirmed: banner switches to the external sender', !!switched, domainText());
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const afterSettle = { ...fetches };
+    const bannersAfterSettle = bannersInserted;
+    check('own reply confirmed: each message id fetched at most twice (no confirm/rebuild/refetch loop)',
+      Object.values(afterSettle).every((n) => n <= 2), afterSettle);
+    check('own reply confirmed: banner rebuilt a bounded number of times (<= 2)', bannersAfterSettle <= 2, bannersAfterSettle);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    check('own reply confirmed: no further fetches once settled', JSON.stringify(fetches) === JSON.stringify(afterSettle), fetches);
+    check('own reply confirmed: no further rebuilds once settled', bannersInserted === bannersAfterSettle, bannersInserted);
+
+    // Expanding a newer message from another sender changes the banner key.
+    doc.body.appendChild(msg('ext003', 'cy@gamma.test', 'Cy'));
+    const moved = await waitFor(() => /gamma\.test/.test(domainText()), 4000);
+    check('expanding another sender\'s message rebuilds the banner for it', !!moved, domainText());
+    check('that rebuild added exactly one banner', bannersInserted === bannersAfterSettle + 1, bannersInserted - bannersAfterSettle);
+  }
+
   console.log('HTML path: spoofed pass values on authData are ignored by the banner');
   {
     const session = boot(eligibleStore());
