@@ -270,20 +270,33 @@
    * Gmail's view=om endpoint needs a hex message ID.
    *
    * Strategies:
-   * 1. data-legacy-message-id — hex format, works directly
+   * 1. data-legacy-message-id of the message container that owns the strip's
+   *    sender (.gD[email] matching envelopeEmail, else the first .gD[email]).
+   *    In a thread the first expanded message may be the user's own sent
+   *    mail, so a broad first match would describe the wrong message.
+   * 1b. Last expanded [data-legacy-message-id] (the latest), never the first
    * 2. data-message-id — may be #msg-f:DECIMAL, convert to hex via BigInt
    * 3. URL hash — thread ID, may not work with view=om
    */
-  function getMessageId() {
-    // Strategy 1: data-legacy-message-id (broad search — hex format)
-    const legacyEl = document.querySelector('[data-legacy-message-id]');
-    if (legacyEl) {
-      const id = legacyEl.getAttribute('data-legacy-message-id');
+  function getMessageId(envelopeEmail) {
+    const senderEl = (envelopeEmail && document.querySelector(`.gD[email="${CSS.escape(envelopeEmail)}"]`))
+      || document.querySelector('.gD[email]');
+
+    // Strategy 1: walk up from the strip's sender to its message container
+    if (senderEl) {
+      const container = senderEl.closest('[data-legacy-message-id]');
+      const id = container && container.getAttribute('data-legacy-message-id');
+      if (id) return { id, source: 'legacy-sender' };
+    }
+
+    // Strategy 1b: last expanded message (DOM order puts the latest last)
+    const legacyEls = document.querySelectorAll('[data-legacy-message-id]');
+    for (let i = legacyEls.length - 1; i >= 0; i--) {
+      const id = legacyEls[i].getAttribute('data-legacy-message-id');
       if (id) return { id, source: 'legacy' };
     }
 
     // Strategy 2: Walk up from sender to find data-message-id
-    const senderEl = document.querySelector('.gD[email]');
     if (senderEl) {
       let el = senderEl;
       while (el && el !== document.body) {
@@ -2115,7 +2128,7 @@
     };
 
     (async () => {
-      const msgResult = getMessageId();
+      const msgResult = getMessageId(envelopeEmail);
       if (!msgResult) {
         finish('caution');
         return;
@@ -3456,7 +3469,7 @@
         emailData = extractEmailData(envelopeEmail);
       }
 
-      const msgResult = getMessageId();
+      const msgResult = getMessageId(envelopeEmail);
       if (msgResult) {
         emailData.messageId = msgResult.id;
         const cached = securityCache.get(msgResult.id);
@@ -3621,7 +3634,7 @@
 
     // Detect original sender for Google Groups / mailing list emails
     (async () => {
-      const msgResult = getMessageId();
+      const msgResult = getMessageId(envelopeEmail);
       if (!msgResult) return;
 
       const result = await fetchEmailHeaders(msgResult.id);
