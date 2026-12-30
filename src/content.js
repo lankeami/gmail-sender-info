@@ -399,22 +399,25 @@
    * the last in DOM order) and the thread's first message
    * (h2.hP[data-legacy-thread-id]). Never expands collapsed messages.
    * Returns { ids }: newest first, deduped, at most THREAD_MESSAGE_CAP.
+   * The first message always keeps one slot, so on a long thread the result
+   * is the latest THREAD_MESSAGE_CAP - 1 expanded messages plus the first.
    */
   function getThreadMessageIds(root = document) {
+    const subject = root.querySelector('h2.hP[data-legacy-thread-id]');
+    const threadId = subject ? String(subject.getAttribute('data-legacy-thread-id') || '').trim() : '';
+    const room = threadId ? THREAD_MESSAGE_CAP - 1 : THREAD_MESSAGE_CAP;
     const seen = new Set();
     const ordered = [];
-    const add = (id) => {
-      const v = String(id || '').trim();
-      if (!v || seen.has(v)) return;
-      seen.add(v);
-      ordered.push(v);
-    };
     const expanded = Array.from(root.querySelectorAll('[data-legacy-message-id]'))
       .map(el => el.getAttribute('data-legacy-message-id'));
-    for (let i = expanded.length - 1; i >= 0; i--) add(expanded[i]);
-    const subject = root.querySelector('h2.hP[data-legacy-thread-id]');
-    if (subject) add(subject.getAttribute('data-legacy-thread-id'));
-    return { ids: ordered.slice(0, THREAD_MESSAGE_CAP) };
+    for (let i = expanded.length - 1; i >= 0 && ordered.length < room; i--) {
+      const v = String(expanded[i] || '').trim();
+      if (!v || v === threadId || seen.has(v)) continue;
+      seen.add(v);
+      ordered.push(v);
+    }
+    if (threadId) ordered.push(threadId);
+    return { ids: ordered };
   }
 
   /**
@@ -455,8 +458,8 @@
 
   /**
    * Fetch raw headers for thread message IDs that have not been checked yet.
-   * Candidates come from getThreadMessageIds() (latest 20 plus the first
-   * message). Resets when the thread ID changes. Returns null when nothing is
+   * Candidates come from getThreadMessageIds() (the latest 19 expanded
+   * messages plus the first message, 20 in all). Resets when the thread ID changes. Returns null when nothing is
    * new, otherwise a promise of the newly checked [{ id, result }].
    * Reads the DOM only: it never clicks or expands a message.
    */

@@ -166,7 +166,7 @@ const newState = () => ({ threadId: null, results: new Map(), pending: new Set()
     const s = newState();
     const c = [];
     await checkExpandedMessages(s, d, async (id) => { c.push(id); return { headers: id }; });
-    assert('at most 20 fetched (latest 20)', c.length === 20 && !c.includes('m1') && !c.includes('first'), c);
+    assert('at most 20 fetched (latest 19 plus the first message)', c.length === 20 && c.includes('first') && c.includes('m7') && !c.includes('m6'), c);
   }
 
   // A failed fetch is not cached; it is retried with backoff, at most 3 tries.
