@@ -2,6 +2,8 @@
 
 ## 2026-12-30
 
+- [585965d](https://github.com/lankeami/gmail-sender-info/commit/585965da715b0e62d752bae3a688a8b98538f5b7) Single AI extraction with the scored sender; slot-pass and cap-sync tests (#84 review round 2)
+  - aiScoringSender() resolves X-Original-Sender vs envelope; the AI flow awaits recipient checks first and extracts once with that sender, so no second extraction can read a re-rendered body after the await. - Behavioral tests for aiScoringSender and single-extraction ranking replace the source regex in tests/banner-message-id.js. - Discriminating tests for the distinct-URL and 3-texts-per-URL slot passes, a content.js/page-fetch.js link-cap parity check, and the prompt() helper now forwards visibleLinksOmitted.
 - [f05878c](https://github.com/lankeami/gmail-sender-info/commit/f05878c361a118c0033e60bb3394f4fd641fe346) Select AI link slots by origin, strip userinfo, keep hidden-text anchors (#83)
   - realLinkUrl removes user:pass@ before the host; collectBodyLinks flags such links (userinfo: true) and the prompt marks them, so a long fake prefix cannot push the real host past the href length cap. - Visible slots fill by passes: distinct origins (non-sender first), distinct URLs, up to 3 texts per URL, then leftovers, with hiddenText entries first in each pass; a dropped hidden-text entry marks the kept entry for its URL.
 - [4a67603](https://github.com/lankeami/gmail-sender-info/commit/4a67603b32932c357e99e7b4c0b83114f59e2c55) Canonicalize AI link hrefs and cap anchor texts per URL (#83)
