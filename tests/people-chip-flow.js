@@ -89,7 +89,7 @@ function check(name, cond, detail) {
 const NAMES = [
   'getRootDomain', 'getVerdict', 'buildThreadParticipants', 'groupByOrg', 'classifyOrg',
   'createPeopleChip', 'createPeopleList', 'renderPeople', 'introLineText', 'renderIntroLine',
-  'unreadableSenderRow',
+  'clearIntroLine', 'unreadableSenderRow',
 ];
 
 function load() {
@@ -402,6 +402,23 @@ console.log('\n=== INTRO line ===');
   unavailable.style.display = 'none'; // AI unavailable: line hidden
   check('intro: renders on its own when AI is unavailable', t.renderIntroLine(unavailable, text, null) === true);
   check('intro: unavailable line now visible with tag', shown(unavailable) && !!unavailable.querySelector('.gsi-intro-tag'));
+
+  // introText becomes null after a recompute: the INTRO line must not linger.
+  const back = makeAiLine('OK Sender mismatch, potential phishing');
+  t.renderIntroLine(back, text, 'Ok');
+  t.renderIntroLine(back, text + ' again', 'Ok'); // a second render must not stash the INTRO itself
+  check('clear: returns true when an INTRO line was showing', t.clearIntroLine(back) === true);
+  check('clear: INTRO tag removed', !back.querySelector('.gsi-intro-tag'));
+  check('clear: previous AI one-liner restored', back.textContent === 'OK Sender mismatch, potential phishing', back.textContent);
+  check('clear: second call is a no-op', t.clearIntroLine(back) === false && back.textContent === 'OK Sender mismatch, potential phishing');
+  const hiddenAgain = makeAiLine('');
+  hiddenAgain.style.display = 'none';
+  t.renderIntroLine(hiddenAgain, text, null);
+  check('clear: AI-unavailable line', t.clearIntroLine(hiddenAgain) === true);
+  check('clear: AI-unavailable line is hidden again', hiddenAgain.style.display === 'none' && !hiddenAgain.querySelector('.gsi-intro-tag'));
+  const neverIntro = makeAiLine('CAUTION Urgent payment request');
+  check('clear: a line that never showed INTRO is untouched',
+    t.clearIntroLine(neverIntro) === false && neverIntro.textContent === 'CAUTION Urgent payment request');
 
   const noText = makeAiLine('OK Looks fine');
   check('intro: null text never renders', t.renderIntroLine(noText, null, 'Ok') === false && !noText.querySelector('.gsi-intro-tag'));
