@@ -161,6 +161,10 @@ function parsePrintViewSender(cell) {
  * everything after it is never read, and `table.message` elements nested in a
  * body are skipped, so quoted or injected header lines cannot add people.
  * This is Gmail's rendering of the headers, not authentication.
+ * Only English `To:`/`Cc:` labels are recognized. When the thread has
+ * recipient header rows but no message has a recognized label (a localized
+ * Gmail UI, e.g. German "An:"), every record is marked `ambiguous` so the
+ * banner shows "Unreadable recipients" instead of a falsely clean list.
  * @param {string} html
  * @returns {Array<{from: {name: string, email: string}, date: string,
  *   to: Array<{name: string, email: string}>, cc: Array<{name: string, email: string}>}>}
@@ -170,6 +174,8 @@ function parsePrintViewParticipants(html) {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
   const messages = [];
+  let sawLabel = false;
+  let sawHeaderText = false;
   for (const table of doc.querySelectorAll('table.message')) {
     if (table.parentElement && table.parentElement.closest('table.message')) continue;
     const rows = Array.from(table.rows);
@@ -192,8 +198,11 @@ function parsePrintViewParticipants(html) {
       const divs = Array.from(row.querySelectorAll('div')).filter(d => !d.querySelector('div'));
       const lines = divs.length ? divs.map(d => d.textContent) : row.textContent.split(/\r?\n/);
       for (const line of lines) {
-        const m = clean(line).match(/^(To|Cc)\s*:\s*(.*)$/i);
+        const text = clean(line);
+        if (text) sawHeaderText = true;
+        const m = text.match(/^(To|Cc)\s*:\s*(.*)$/i);
         if (!m) continue;
+        sawLabel = true;
         const parsedList = parsePrintViewAddressList(m[2]);
         if (parsedList.ambiguous) ambiguous = true;
         (m[1].toLowerCase() === 'to' ? to : cc).push(...parsedList.addresses);
@@ -203,6 +212,9 @@ function parsePrintViewParticipants(html) {
     if (ambiguous) record.ambiguous = true;
     messages.push(record);
   }
+  // Recipient rows but no recognized label anywhere: labels are probably
+  // localized, so fail closed rather than report no To/Cc people.
+  if (sawHeaderText && !sawLabel) for (const record of messages) record.ambiguous = true;
   return messages;
 }
 
