@@ -1064,8 +1064,9 @@
   /**
    * Check whether a display name claims a different domain than its address.
    * Looks for an email address or a `something.tld` domain inside the name and
-   * compares root domains. A plain personal name ("Dr. Jane Doe", "A.J. Smith")
-   * has no 2+ letter TLD and is never flagged.
+   * compares root domains. A bare domain counts only when its last label is a
+   * 2-letter ccTLD or a common gTLD, so a plain personal name ("Dr. Jane Doe",
+   * "A.J. Smith", "john.smith") is never flagged.
    * Returns { claimedDomain, actualDomain } (lowercase root domains) or null.
    */
   function displayNameMismatch(name, email) {
@@ -1080,7 +1081,15 @@
     while ((m = emailRe.exec(text))) claimed.push(m[1]);
     text = text.replace(emailRe, ' ');
     const domainRe = /(?:^|[^a-z0-9.@-])((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24})(?![a-z0-9-]|\.[a-z0-9])/g;
-    while ((m = domainRe.exec(text))) claimed.push(m[1]);
+    // A first.last local-part ("john.smith") is not a domain claim: the TLD
+    // must be a 2-letter ccTLD or a common gTLD.
+    const GTLDS = new Set(['com', 'net', 'org', 'edu', 'gov', 'mil', 'int', 'info', 'biz',
+      'xyz', 'app', 'dev', 'online', 'site', 'shop', 'store', 'tech', 'cloud', 'email',
+      'live', 'top', 'club', 'link', 'click', 'support', 'services', 'company', 'pro', 'mobi']);
+    while ((m = domainRe.exec(text))) {
+      const tld = m[1].slice(m[1].lastIndexOf('.') + 1);
+      if (tld.length === 2 || GTLDS.has(tld)) claimed.push(m[1]);
+    }
     for (const domain of claimed) {
       const claimedDomain = getRootDomain(domain.replace(/\.$/, ''));
       if (claimedDomain !== actualDomain) return { claimedDomain, actualDomain };
