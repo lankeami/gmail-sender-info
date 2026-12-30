@@ -279,6 +279,28 @@ const store = () => ({});
       !!sent && !!sent.replyToMismatch && sent.replyToMismatch.replyToDomain === 'evil.test');
   }
 
+  console.log('cached auth entry: reopening keeps the BCC / Reply-To pills and AI signals');
+  {
+    const session = boot(store());
+    const first = await openEmail(session, {
+      email: 'a@alpha.test', messageId: 'cache444', auth: suspiciousAuth(), aiAvailable: true,
+    });
+    check('first open shows the BCC pill', !!(await waitVisible(first, 'BCC', 2000)));
+    await waitFor(() => session.scripted.lastAnalyze || false, 2000);
+    // A fresh header fetch would now return clean headers (pills hidden), so
+    // visible pills on the reopen can only come from the cached recipientChecks.
+    session.scripted.lastAnalyze = null;
+    const again = await openEmail(session, {
+      email: 'a@alpha.test', messageId: 'cache444', auth: cleanAuth(), aiAvailable: true,
+    });
+    check('reopen: BCC pill comes from the cached entry', !!(await waitVisible(again, 'BCC', 2000)));
+    check('reopen: Reply-To pill comes from the cached entry', !!(await waitVisible(again, 'REPLY-TO', 2000)));
+    const sent = await waitFor(() => session.scripted.lastAnalyze || false, 2000);
+    check('reopen: AI request still carries recipientStatus bcc', !!sent && sent.recipientStatus === 'bcc');
+    check('reopen: AI request still carries the Reply-To mismatch',
+      !!sent && !!sent.replyToMismatch && sent.replyToMismatch.replyToDomain === 'evil.test');
+  }
+
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
   process.exit(failed ? 1 : 0);
 })().catch((err) => {
