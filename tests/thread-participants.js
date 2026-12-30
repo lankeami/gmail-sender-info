@@ -533,5 +533,24 @@ run('undated-ambiguous', () => {
   assert('the 20 dated records are all credited', alice && alice.checks.length === 20, alice && alice.checks.length);
 });
 
+// One shared cap for the thread lists: message ids, raw messages and MX
+// lookups in content.js; the AI prompt lists in page-fetch.js (MAIN world,
+// so it keeps its own constant that points back at THREAD_MESSAGE_CAP).
+{
+  const capDefs = src.match(/const THREAD_MESSAGE_CAP = (\d+);/g) || [];
+  assert('content.js defines THREAD_MESSAGE_CAP once', capDefs.length === 1, capDefs);
+  assert('THREAD_MESSAGE_CAP is 20', /const THREAD_MESSAGE_CAP = 20;/.test(src));
+  for (const fn of ['getThreadMessageIds', 'buildThreadParticipants', 'checkThreadParticipants']) {
+    const body = extractFunction(src, fn);
+    assert(`${fn} uses THREAD_MESSAGE_CAP`, /THREAD_MESSAGE_CAP/.test(body));
+    assert(`${fn} has no separate cap of 20`, !/(?:CAP|cap)\s*=\s*20\b/.test(body));
+  }
+  const pf = fs.readFileSync(path.join(__dirname, '..', 'src', 'page-fetch.js'), 'utf8');
+  const prompt = extractFunction(pf, 'buildAiUserPrompt');
+  assert('buildAiUserPrompt thread lists use a named cap that references THREAD_MESSAGE_CAP',
+    /const THREAD_LIST_CAP = 20;[^\n]*THREAD_MESSAGE_CAP/.test(prompt)
+    && /verified\.slice\(0, THREAD_LIST_CAP\)/.test(prompt) && /flagged\.slice\(0, THREAD_LIST_CAP\)/.test(prompt));
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);
