@@ -62,20 +62,40 @@ function installImageOnload(window) {
 // HTML-path auth comes only from Authentication-Results in rawHeaderBlock.
 const PASS_AR = 'Authentication-Results: mx.google.com; spf=pass; dkim=pass; dmarc=pass';
 
-function boot(store) {
-  const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+// Gmail's tab title carries the signed-in account (the subject comes first).
+const ACCOUNT_TITLE = 'Thread subject - me@mine.test - Gmail';
+
+function boot(store, { title = ACCOUNT_TITLE, source = contentSource } = {}) {
+  const dom = new JSDOM('<!doctype html><html><head><title></title></head><body></body></html>', {
     url: 'https://mail.google.com/mail/u/0/',
     pretendToBeVisual: true,
     runScripts: 'dangerously',
   });
   const window = dom.window;
+  window.document.title = title;
   const skips = [];
+  // Errors the participants pipeline logs ('[GSI people] ...'). openThread
+  // fails any flow that logs one unless it expects it, so negative checks
+  // (no INTRO, chip hidden, prompt not shown) cannot pass because the
+  // pipeline threw partway through.
+  const pipelineErrors = [];
   window.console.debug = (...args) => {
     const line = args.map(String).join(' ');
     if (line.indexOf('[GSI review]') === 0) skips.push(line);
+    if (line.indexOf('[GSI people]') === 0) pipelineErrors.push(line);
   };
 
-  const scripted = { auth: null, ai: 'Ok' };
+  // authById: per-message authData (thread cases); participants: print-view
+  // reply for gsi-fetch-thread-participants; noMail: root domains whose
+  // checkDomain MX lookup answers acceptsMail false.
+  // domainChecks: every root domain sent to the background checkDomain (MX) lookup.
+  // aiUnavailable: gsi-check-ai answers available:false, hasApi:false (the
+  // AI line is hidden). holdDomainChecks: checkDomain replies queue in
+  // heldDomainChecks until the test calls them.
+  const scripted = {
+    auth: null, ai: 'Ok', authById: null, participants: null, noMail: [], domainChecks: [], analyzed: [],
+    aiUnavailable: false, holdDomainChecks: false, heldDomainChecks: [],
+  };
   function reply(data) {
     // jsdom's postMessage does not set event.source, and the content script
     // ignores messages whose source is not this window.
@@ -89,20 +109,36 @@ function boot(store) {
   window.addEventListener('message', (event) => {
     const data = event.data || {};
     if (data.type === 'gsi-fetch-headers') {
+      if (scripted.headersError) {
+        reply({ type: 'gsi-headers-result', requestId: data.requestId, error: scripted.headersError });
+        return;
+      }
       reply({
         type: 'gsi-headers-result',
         requestId: data.requestId,
-        authData: scripted.auth,
+        authData: (scripted.authById && scripted.authById[data.messageId]) || scripted.auth,
       });
+    } else if (data.type === 'gsi-fetch-thread-participants') {
+      if (scripted.participantsNoReply) return; // page-fetch never answers: content-side timeout fires
+      reply(scripted.participantsError
+        ? { type: 'gsi-thread-participants-result', requestId: data.requestId, participants: null, error: scripted.participantsError }
+        : {
+          type: 'gsi-thread-participants-result',
+          requestId: data.requestId,
+          participants: scripted.participants || [],
+        });
     } else if (data.type === 'gsi-check-ai') {
-      reply({
-        type: 'gsi-ai-available-result',
-        requestId: data.requestId,
-        available: true,
-        hasApi: true,
-        status: 'available',
-      });
+      reply(scripted.aiUnavailable
+        ? { type: 'gsi-ai-available-result', requestId: data.requestId, available: false, hasApi: false, status: 'unavailable' }
+        : {
+          type: 'gsi-ai-available-result',
+          requestId: data.requestId,
+          available: true,
+          hasApi: true,
+          status: 'available',
+        });
     } else if (data.type === 'gsi-analyze-email') {
+      scripted.analyzed.push(data.data);
       reply({
         type: 'gsi-ai-analysis-result',
         requestId: data.requestId,
@@ -120,6 +156,31 @@ function boot(store) {
       getURL: (p) => 'chrome-extension://gsi-test/' + p,
       getManifest: () => ({ version: 'test' }),
       sendMessage: (msg, cb) => {
+        if (msg && msg.action === 'checkDomain') {
+          scripted.domainChecks.push(msg.domain);
+          // checkDomainMode scripts the transport failures requestDomainCheck maps to null.
+          const mode = scripted.checkDomainMode;
+          if (mode === 'throw') throw new Error('Extension context invalidated.');
+          if (mode === 'lastError') {
+            setTimeout(() => {
+              window.chrome.runtime.lastError = { message: 'Could not establish connection.' };
+              try { if (cb) cb(undefined); } finally { window.chrome.runtime.lastError = undefined; }
+            }, 0);
+            return;
+          }
+          const acceptsMail = scripted.noMail.indexOf(msg.domain) === -1;
+          const answer = mode === 'undefined' ? undefined
+            : mode === 'error' ? { error: 'Invalid domain' }
+            : mode === 'null' ? { acceptsMail: null }
+            : mode === 'string' ? { acceptsMail: 'false' }
+            : { acceptsMail };
+          if (scripted.holdDomainChecks) {
+            scripted.heldDomainChecks.push(() => { if (cb) cb(answer); });
+            return;
+          }
+          setTimeout(() => { if (cb) cb(answer); }, 0);
+          return;
+        }
         if (!msg || msg.action !== 'getSenderInfo') {
           if (cb) cb(undefined);
           return;
@@ -166,8 +227,8 @@ function boot(store) {
     },
   };
   vm.runInContext(cacheSource, context);
-  vm.runInContext(contentSource, context);
-  return { window, skips, scripted };
+  vm.runInContext(source, context);
+  return { window, skips, scripted, pipelineErrors };
 }
 
 function waitFor(fn, ms) {
@@ -183,7 +244,7 @@ function waitFor(fn, ms) {
   });
 }
 
-async function openEmail(session, { email, messageId, auth, ai }) {
+async function openEmail(session, { email, messageId, auth, ai, noMessageId = false }) {
   const { window, skips, scripted } = session;
   const before = skips.length;
   scripted.auth = auth;
@@ -196,9 +257,12 @@ async function openEmail(session, { email, messageId, auth, ai }) {
   const sender = doc.createElement('span');
   sender.className = 'gD';
   sender.setAttribute('email', email);
-  const msg = doc.createElement('div');
-  msg.setAttribute('data-legacy-message-id', messageId);
-  doc.body.append(subject, sender, msg);
+  doc.body.append(subject, sender);
+  if (!noMessageId) {
+    const msg = doc.createElement('div');
+    msg.setAttribute('data-legacy-message-id', messageId);
+    doc.body.appendChild(msg);
+  }
 
   const settled = await waitFor(() => {
     const banner = doc.getElementById('gsi-banner');
@@ -215,6 +279,107 @@ async function openEmail(session, { email, messageId, auth, ai }) {
     return false;
   }, 4000);
   return settled || { prompt: false, skips: skips.slice(before), banner: doc.getElementById('gsi-banner') };
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+/** Gmail print-view date ("Mon, Dec 28, 2026 at 10:15 AM", local time). */
+function printViewDate(d) {
+  const h = d.getHours();
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return WEEKDAYS[d.getDay()] + ', ' + MONTHS[d.getMonth()] + ' ' + d.getDate() + ', ' + d.getFullYear()
+    + ' at ' + ((h % 12) || 12) + ':' + mm + ' ' + (h < 12 ? 'AM' : 'PM');
+}
+
+/**
+ * Open a thread: every message is expanded in the DOM (so its raw headers are
+ * fetched), the print view lists the same messages plus To/Cc, and the banner
+ * sender is the first message. Waits for the banner, the AI line and the
+ * people chip to settle, then reports the final prompt state.
+ * messages: [{ id, email, name, date: Date, ar: 'Authentication-Results: ...' }]
+ * pvDate: formats a message Date as the print view shows it (default printViewDate).
+ */
+async function openThread(session, {
+  messages, to, cc, ai, noMail, participantsError = null, participantsNoReply = false, noPermId = false,
+  expectRows = true, pvDate = printViewDate, collapsed = [], expectPipelineError = false, settleMs = 4000,
+}) {
+  const { window, skips, scripted, pipelineErrors } = session;
+  const before = skips.length;
+  const errorsBefore = pipelineErrors.length;
+  scripted.ai = ai;
+  scripted.participantsError = participantsError;
+  scripted.participantsNoReply = participantsNoReply;
+  scripted.noMail = noMail || [];
+  scripted.authById = {};
+  for (const m of messages) {
+    scripted.authById[m.id] = {
+      rawHeaderBlock: 'From: ' + m.name + ' <' + m.email + '>\nDate: ' + m.date.toUTCString() + '\n' + m.ar,
+      fromHeader: m.name + ' <' + m.email + '>',
+      deliveredTo: m.deliveredTo || '',
+    };
+  }
+  scripted.auth = scripted.authById[messages[0].id];
+  scripted.participants = messages.map((m) => ({
+    from: { name: m.name, email: m.email },
+    date: pvDate(m.date),
+    to: to || [],
+    cc: cc || [],
+  }));
+
+  const doc = window.document;
+  doc.body.textContent = '';
+  const subject = doc.createElement('h2');
+  subject.className = 'hP';
+  if (!noPermId) subject.setAttribute('data-thread-perm-id', 'thread-f:' + messages[0].id);
+  subject.textContent = 'Thread subject';
+  const sender = doc.createElement('span');
+  sender.className = 'gD';
+  sender.setAttribute('email', messages[0].email);
+  doc.body.append(subject, sender);
+  // collapsed: message ids left out of the DOM (not expanded, so not fetched).
+  for (const m of messages) {
+    if (collapsed.indexOf(m.id) !== -1) continue;
+    const el = doc.createElement('div');
+    el.setAttribute('data-legacy-message-id', m.id);
+    doc.body.appendChild(el);
+  }
+
+  const settled = await waitFor(() => {
+    const banner = doc.getElementById('gsi-banner');
+    if (!banner) return false;
+    const pill = banner.querySelector('.gsi-pill-verdict');
+    if (!pill || pill.textContent === 'Checking') return false;
+    const aiLine = banner.querySelector('.gsi-ai-line-text');
+    const aiText = aiLine ? aiLine.textContent : '';
+    if (!aiText || /Analyz|Retrying/.test(aiText)) return false;
+    if (!expectRows) return banner;
+    const chip = banner.querySelector('.gsi-people-chip');
+    if (!chip || chip.classList.contains('gsi-people-chip-loading')) return false;
+    if (!banner.querySelector('.gsi-people-row')) return false;
+    return banner;
+  }, settleMs);
+  // Let any warning raised by the people rows reach the review prompt.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const newErrors = pipelineErrors.slice(errorsBefore);
+  if (!expectPipelineError) check('openThread: participants pipeline logged no error', newErrors.length === 0);
+  const banner = settled || doc.getElementById('gsi-banner');
+  const rowEls = banner ? Array.from(banner.querySelectorAll('.gsi-people-row')) : [];
+  const rowStates = rowEls.map((r) => r.getAttribute('data-state'));
+  const rowByDomain = {};
+  for (const r of rowEls) {
+    const d = r.querySelector('.gsi-people-domain');
+    if (d) rowByDomain[d.textContent] = r.getAttribute('data-state');
+  }
+  return {
+    settled: !!settled,
+    prompt: !!(banner && banner.querySelector('.gsi-review-prompt')),
+    rowStates,
+    rowByDomain,
+    skips: skips.slice(before),
+    banner,
+    pipelineErrors: newErrors,
+  };
 }
 
 (async () => {
@@ -274,6 +439,72 @@ async function openEmail(session, { email, messageId, auth, ai }) {
     const failPills = spoofed.banner ? spoofed.banner.querySelectorAll('.gsi-pill-fail').length : 0;
     check('SPF, DKIM and DMARC pills show fail', failPills >= 3);
     check('no review prompt on the spoofed email', spoofed.prompt === false);
+  }
+
+  console.log('review prompt waits for the people pass (AI unavailable, late flagged row)');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const replyMsg = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    const session = boot(eligibleStore());
+    session.scripted.aiUnavailable = true;
+    session.scripted.holdDomainChecks = true;
+    const r = await openThread(session, {
+      messages: [opener, replyMsg], to: [{ name: 'Me', email: 'me@mine.test' }],
+      cc: [{ name: 'Ghost', email: 'ghost@nomail.test' }], noMail: ['nomail.test'], ai: 'Ok',
+      expectRows: false, settleMs: 800,
+    });
+    const banner = r.banner;
+    check('late row: MX lookup is held open', session.scripted.heldDomainChecks.length > 0);
+    check('late row: no review prompt while the people pass is pending',
+      !!banner && !banner.querySelector('.gsi-review-prompt'));
+    check('late row: skip reason people-pending was logged', session.skips.some((l) => l.indexOf('people-pending') !== -1), session.skips);
+    for (const deliver of session.scripted.heldDomainChecks.splice(0)) deliver();
+    await waitFor(() => banner && banner.querySelector('.gsi-people-row[data-state="flagged"]'), 2000);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    check('late row: the flagged row arrives', !!banner && !!banner.querySelector('.gsi-people-row[data-state="flagged"]'));
+    check('late row: the tab\'s one ask was not used up (no prompt shown)', !!banner && !banner.querySelector('.gsi-review-prompt'));
+  }
+
+  console.log('people pass error after rows came only from the cache');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const replyMsg = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    const to = [{ name: 'Me', email: 'me@mine.test' }];
+    const GROUP = 'const orgs = groupByOrg(participants, userEmail);';
+    const throwing = contentSource.replace(GROUP,
+      "if (typeof window.__gsiTestThrow === 'function' && window.__gsiTestThrow()) throw new Error('injected pipeline failure');\n      " + GROUP);
+    const session = boot(eligibleStore(), { source: throwing });
+    let throwNow = false;
+    session.window.__gsiTestThrow = () => throwNow;
+    const warm = await openThread(session, { messages: [opener, replyMsg], to, ai: 'Ok' });
+    const warmRows = warm.rowStates.length;
+    throwNow = true;
+    const cachedOpen = await openThread(session, { messages: [opener, replyMsg], to, ai: 'Ok', expectRows: false, expectPipelineError: true, settleMs: 1500 });
+    await waitFor(() => session.pipelineErrors.some((l) => /injected pipeline failure/.test(l)), 2000);
+    const chip = cachedOpen.banner && cachedOpen.banner.querySelector('.gsi-people-chip');
+    check('cached-only error: the error is logged', session.pipelineErrors.some((l) => /injected pipeline failure/.test(l)), session.pipelineErrors);
+    check('cached-only error: cached rows stay visible',
+      warmRows > 0 && !!cachedOpen.banner && cachedOpen.banner.querySelectorAll('.gsi-people-row').length === warmRows);
+    check('cached-only error: the chip stays shown', !!chip && chip.style.display !== 'none');
+    check('cached-only error: no INTRO line from cached rows',
+      !!cachedOpen.banner && !cachedOpen.banner.querySelector('.gsi-ai-line .gsi-intro-tag'));
+  }
+
+  console.log('AI request still goes out when the header fetch fails or there is no message id');
+  for (const variant of ['headers-error', 'no-message-id']) {
+    const session = boot(eligibleStore());
+    if (variant === 'headers-error') session.scripted.headersError = 'HTTP 500';
+    const before = session.scripted.analyzed.length;
+    const res = await openEmail(session, {
+      email: 'h@hdr.test', messageId: 'hhh888', ai: 'Ok', auth: null, noMessageId: variant === 'no-message-id',
+    });
+    const sent = session.scripted.analyzed[session.scripted.analyzed.length - 1];
+    check(variant + ': the AI request is still sent', session.scripted.analyzed.length > before && !!sent);
+    check(variant + ': no recipientStatus or replyToMismatch in the AI request',
+      !!sent && sent.recipientStatus === undefined && sent.replyToMismatch === undefined, sent);
+    const lineText = res.banner && res.banner.querySelector('.gsi-ai-line-text');
+    check(variant + ': the AI line settles', !!lineText && lineText.textContent !== '' && !/Analyz|Retrying/.test(lineText.textContent),
+      lineText && lineText.textContent);
   }
 
   console.log('HTML path: Debug says auth is unknown when Authentication-Results is missing');
@@ -377,6 +608,498 @@ async function openEmail(session, { email, messageId, auth, ai }) {
       .find((el) => el.textContent.indexOf('DELAYED') === 0);
     check('1h delay keeps the DELAYED pill hidden', !!hiddenPill && hiddenPill.style.display === 'none');
     check('on-time Trusted email still shows the review prompt', onTime.prompt === true);
+  }
+
+  console.log('thread participants: failed / unverified-sender / flagged rows block the prompt');
+  {
+    // The banner sender (first message) always passes and AI says Ok, so only
+    // the people rows can block the prompt. No gsi_warned_at yet (first use
+    // 40 days ago keeps the store otherwise eligible).
+    const noWarnStore = () => {
+      const store = eligibleStore();
+      delete store.gsi_warned_at;
+      return store;
+    };
+    const FAIL_AR = 'Authentication-Results: mx.google.com; spf=fail; dkim=fail; dmarc=fail';
+    const NEUTRAL_AR = 'Authentication-Results: mx.google.com; spf=neutral; dkim=none; dmarc=none';
+    const opener = {
+      id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha',
+      date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR,
+    };
+    const reply = (ar) => ({
+      id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta',
+      date: new Date(2026, 11, 28, 11, 40), ar,
+    });
+    const to = [{ name: 'Me', email: 'me@mine.test' }];
+    const cc = [{ name: 'Cat Gamma', email: 'cat@gamma.test' }];
+
+    const cleanStore = noWarnStore();
+    const clean = await openThread(boot(cleanStore), {
+      messages: [opener, reply(PASS_AR)], to, cc, ai: 'Ok',
+    });
+    check('clean thread settles with people rows', clean.settled);
+    check('clean thread has no failed / unverified-sender / flagged row',
+      clean.rowStates.length > 0
+      && !clean.rowStates.some((s) => s === 'failed' || s === 'unverified-sender' || s === 'flagged'));
+    check('clean thread: the reply org is verified (print-view / raw Date join works)', clean.rowByDomain['beta.test'] === 'verified');
+    const cleanChip = clean.banner && clean.banner.querySelector('.gsi-people-chip');
+    check('clean thread: chip reads "all checks pass"', !!cleanChip && cleanChip.textContent.indexOf('all checks pass') !== -1);
+    const introTag = clean.banner && clean.banner.querySelector('.gsi-ai-line .gsi-intro-tag');
+    check('clean thread: INTRO tag takes the AI line (two verified orgs, AI Ok)', !!introTag && introTag.textContent === 'INTRO');
+    check('clean thread: INTRO text names the other org',
+      !!introTag && /Replies come from 1 other org \(beta\.test\)\. All senders verified\./.test(introTag.parentNode.textContent));
+    check('clean thread still shows the review prompt', clean.prompt === true);
+    check('clean thread does not set gsi_warned_at', cleanStore.gsi_warned_at == null);
+
+    const cases = [
+      { label: 'failed', state: 'failed', messages: [opener, reply(FAIL_AR)], cc },
+      { label: 'unverified-sender', state: 'unverified-sender', messages: [opener, reply(NEUTRAL_AR)], cc },
+      {
+        label: 'flagged', state: 'flagged', messages: [opener, reply(PASS_AR)],
+        cc: [{ name: 'Ghost', email: 'ghost@nomail.test' }], noMail: ['nomail.test'],
+      },
+    ];
+    for (const c of cases) {
+      const store = noWarnStore();
+      const result = await openThread(boot(store), {
+        messages: c.messages, to, cc: c.cc, ai: 'Ok', noMail: c.noMail,
+      });
+      check(c.label + ' thread settles with people rows', result.settled);
+      check(c.label + ' thread has a ' + c.state + ' row', result.rowStates.indexOf(c.state) !== -1);
+      check(c.label + ' row keeps the banner verdict Trusted (warning comes from people only)',
+        !!result.banner && result.banner.querySelector('.gsi-pill-verdict').classList.contains('gsi-pill-trusted'));
+      check(c.label + ' row blocks the review prompt', result.prompt === false);
+      check(c.label + ' row is logged as a warning skip',
+        result.skips.some((line) => line.indexOf('warning') !== -1));
+      check(c.label + ' row sets gsi_warned_at', store.gsi_warned_at != null);
+    }
+  }
+
+  console.log('thread participants: INTRO stays hidden when AI says Caution');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const replyMsg = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    const r = await openThread(boot(eligibleStore()), {
+      messages: [opener, replyMsg], to: [{ name: 'Me', email: 'me@mine.test' }], ai: 'Caution',
+    });
+    check('AI Caution thread settles with people rows', r.settled);
+    check('AI Caution keeps the slot: no INTRO tag', !!r.banner && !r.banner.querySelector('.gsi-intro-tag'));
+    const verdict = r.banner && r.banner.querySelector('.gsi-ai-line .gsi-ai-verdict');
+    check('AI Caution verdict stays in the AI line', !!verdict);
+  }
+
+  console.log('thread participants: INTRO with AI unavailable (hidden AI line) follows people updates');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const replyMsg = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    const catMsg = { id: 'c3c3c3', email: 'cat@gamma.test', name: 'Cat Gamma', date: new Date(2026, 11, 28, 13, 15), ar: PASS_AR };
+    const to = [{ name: 'Me', email: 'me@mine.test' }];
+    const introOf = (banner) => banner && banner.querySelector('.gsi-ai-line .gsi-intro-tag');
+
+    const clean = boot(eligibleStore());
+    clean.scripted.aiUnavailable = true;
+    const r = await openThread(clean, { messages: [opener, replyMsg], to, ai: 'Ok' });
+    check('AI unavailable: clean two-org thread settles', r.settled);
+    const tag = introOf(r.banner);
+    check('AI unavailable: INTRO tag renders in the (previously hidden) AI line', !!tag && tag.textContent === 'INTRO');
+    check('AI unavailable: INTRO text names the other org',
+      !!tag && /Replies come from 1 other org \(beta\.test\)\. All senders verified\./.test(tag.parentNode.textContent));
+    check('AI unavailable: the AI line is shown for INTRO',
+      !!r.banner && r.banner.querySelector('.gsi-ai-line').style.display !== 'none');
+    check('AI unavailable: no AI request was sent', clean.scripted.analyzed.length === 0);
+
+    // gamma.test's only message is collapsed: its row is sender-unchecked, so
+    // the first pass has no INTRO. Expanding it re-runs the pass (onChecked)
+    // and the INTRO line must follow the new rows.
+    const later = boot(eligibleStore());
+    later.scripted.aiUnavailable = true;
+    const first = await openThread(later, {
+      messages: [opener, replyMsg, catMsg], to, ai: 'Ok', collapsed: ['c3c3c3'], settleMs: 1500,
+    });
+    check('AI unavailable: collapsed gamma message leaves its row sender-unchecked', first.rowByDomain['gamma.test'] === 'sender-unchecked', first.rowByDomain);
+    check('AI unavailable: no INTRO while a sender is unchecked', !!first.banner && !introOf(first.banner));
+    const expanded = later.window.document.createElement('div');
+    expanded.setAttribute('data-legacy-message-id', 'c3c3c3');
+    later.window.document.body.appendChild(expanded);
+    const updated = await waitFor(() => {
+      const t = introOf(first.banner);
+      return t && /2 other orgs/.test(t.parentNode.textContent) ? t : false;
+    }, 3000);
+    check('AI unavailable: expanding the message updates INTRO to the new rows',
+      !!updated && /Replies come from 2 other orgs \(beta\.test, gamma\.test\)\. All senders verified\./.test(updated.parentNode.textContent),
+      updated && updated.parentNode.textContent);
+    check('AI unavailable: gamma row is verified after the expand',
+      !!first.banner && Array.from(first.banner.querySelectorAll('.gsi-people-row'))
+        .some((row) => row.querySelector('.gsi-people-domain').textContent === 'gamma.test' && row.getAttribute('data-state') === 'verified'));
+    check('AI unavailable: still exactly one INTRO tag', !!first.banner && first.banner.querySelectorAll('.gsi-intro-tag').length === 1);
+    check('AI unavailable: expand pass logged no pipeline error', later.pipelineErrors.length === 0);
+  }
+
+  console.log('thread participants: a pipeline error is logged and never leaves the chip loading');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const replyMsg = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    const catMsg = { id: 'c3c3c3', email: 'cat@gamma.test', name: 'Cat Gamma', date: new Date(2026, 11, 28, 13, 15), ar: PASS_AR };
+    const to = [{ name: 'Me', email: 'me@mine.test' }];
+    const GROUP = 'const orgs = groupByOrg(participants, userEmail);';
+    check('content.js recompute calls groupByOrg (injection point)', contentSource.indexOf(GROUP) !== -1);
+    const throwing = contentSource.replace(GROUP,
+      "if (typeof window.__gsiTestThrow === 'function' && window.__gsiTestThrow()) throw new Error('injected pipeline failure');\n      " + GROUP);
+    const unhandled = [];
+    const onUnhandled = (reason) => { unhandled.push(String(reason && reason.message || reason)); };
+    process.on('unhandledRejection', onUnhandled);
+
+    // First pass throws with no cached rows: the chip must not keep saying
+    // "Checking people…".
+    const failing = boot(eligibleStore(), { source: throwing });
+    failing.window.__gsiTestThrow = () => true;
+    const r = await openThread(failing, {
+      messages: [opener, replyMsg], to, ai: 'Ok', expectRows: false, expectPipelineError: true, settleMs: 1500,
+    });
+    const chip = r.banner && r.banner.querySelector('.gsi-people-chip');
+    await waitFor(() => chip && chip.style.display === 'none', 2000);
+    check('pipeline error: chip is hidden, not stuck on "Checking people…"', !!chip && chip.style.display === 'none',
+      chip && chip.textContent);
+    check('pipeline error: the error is logged as [GSI people]',
+      failing.pipelineErrors.some((line) => /injected pipeline failure/.test(line)), failing.pipelineErrors);
+    check('pipeline error: review prompt is unaffected', r.prompt === true);
+
+    // First pass works; the pass run by expanding a message (onChecked) throws.
+    const later = boot(eligibleStore(), { source: throwing });
+    let throwNow = false;
+    later.window.__gsiTestThrow = () => throwNow;
+    const first = await openThread(later, {
+      messages: [opener, replyMsg, catMsg], to, ai: 'Ok', collapsed: ['c3c3c3'], settleMs: 1500,
+    });
+    const rowsBefore = first.rowStates.length;
+    throwNow = true;
+    const expanded = later.window.document.createElement('div');
+    expanded.setAttribute('data-legacy-message-id', 'c3c3c3');
+    later.window.document.body.appendChild(expanded);
+    const logged = await waitFor(() => later.pipelineErrors.some((line) => /injected pipeline failure/.test(line)), 2000);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    check('onChecked error: the error is logged as [GSI people]', !!logged, later.pipelineErrors);
+    check('onChecked error: no unhandled rejection', unhandled.length === 0, unhandled);
+    const laterChip = first.banner && first.banner.querySelector('.gsi-people-chip');
+    check('onChecked error: rows from the earlier pass stay visible',
+      rowsBefore > 0 && first.banner.querySelectorAll('.gsi-people-row').length === rowsBefore
+      && !!laterChip && laterChip.style.display !== 'none');
+    process.removeListener('unhandledRejection', onUnhandled);
+  }
+
+  console.log('thread participants: navigating away while MX lookups are pending');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const replyMsg = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    const otherA = { id: 'd4d4d4', email: 'dan@delta.test', name: 'Dan Delta', date: new Date(2026, 11, 28, 9, 30), ar: PASS_AR };
+    const otherB = { id: 'e5e5e5', email: 'eve@epsilon.test', name: 'Eve Epsilon', date: new Date(2026, 11, 28, 12, 0), ar: PASS_AR };
+    const to = [{ name: 'Me', email: 'me@mine.test' }];
+    const session = boot(eligibleStore());
+    session.scripted.holdDomainChecks = true;
+    // Thread A: gamma.test is CC-only, so its MX lookup is held open.
+    const a = await openThread(session, {
+      messages: [opener, replyMsg], to, cc: [{ name: 'Cat Gamma', email: 'cat@gamma.test' }], ai: 'Ok',
+      expectRows: false, settleMs: 800,
+    });
+    check('race: thread A has a pending MX lookup', session.scripted.heldDomainChecks.length > 0, session.scripted.domainChecks);
+    const chipA = a.banner && a.banner.querySelector('.gsi-people-chip');
+    check('race: thread A chip is still loading', !!chipA && chipA.classList.contains('gsi-people-chip-loading'));
+    // Open thread B (different message ids). Its print view fails, so B
+    // writes no rows of its own.
+    const b = await openThread(session, {
+      messages: [otherA, otherB], to, ai: 'Ok', participantsError: 'HTTP 500', expectRows: false, settleMs: 800,
+    });
+    check('race: thread A banner is detached', !!a.banner && !a.banner.isConnected);
+    // Release thread A's MX lookup now that thread B is open.
+    for (const deliver of session.scripted.heldDomainChecks.splice(0)) deliver();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    check('race: detached thread A chip was not updated', !!chipA && chipA.classList.contains('gsi-people-chip-loading')
+      && chipA.parentNode && chipA.parentNode.querySelectorAll('.gsi-people-row').length === 0);
+    const bRows = b.banner ? Array.from(b.banner.querySelectorAll('.gsi-people-domain')).map((d) => d.textContent) : [];
+    check('race: thread B banner shows no rows from thread A', bRows.length === 0, bRows);
+    // Reopen thread B (print view still failing): only cached rows could show.
+    const again = await openThread(session, {
+      messages: [otherA, otherB], to, ai: 'Ok', participantsError: 'HTTP 500', expectRows: false, settleMs: 800,
+    });
+    const againDomains = again.banner ? Array.from(again.banner.querySelectorAll('.gsi-people-domain')).map((d) => d.textContent) : [];
+    check('race: thread A rows were not cached under thread B',
+      !againDomains.some((d) => d === 'alpha.test' || d === 'beta.test' || d === 'gamma.test'), againDomains);
+  }
+
+  console.log('thread participants: print-view failure paths');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const replyMsg = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    const to = [{ name: 'Me', email: 'me@mine.test' }];
+    const chipOf = (r) => r.banner && r.banner.querySelector('.gsi-people-chip');
+
+    const errored = await openThread(boot(eligibleStore()), {
+      messages: [opener, replyMsg], to, ai: 'Ok', participantsError: 'HTTP 500', expectRows: false,
+    });
+    await waitFor(() => chipOf(errored) && chipOf(errored).style.display === 'none', 2000);
+    check('print-view error: chip is hidden', !!chipOf(errored) && chipOf(errored).style.display === 'none');
+    check('print-view error: no people rows (re-queried after the chip settles)',
+      !!errored.banner && errored.banner.querySelectorAll('.gsi-people-row').length === 0);
+    check('print-view error: review prompt is unaffected', errored.prompt === true);
+
+    const noPerm = await openThread(boot(eligibleStore()), {
+      messages: [opener, replyMsg], to, ai: 'Ok', noPermId: true, expectRows: false,
+    });
+    check('no data-thread-perm-id: chip is hidden', !!chipOf(noPerm) && chipOf(noPerm).style.display === 'none');
+    check('no data-thread-perm-id: review prompt is unaffected', noPerm.prompt === true);
+
+    // Warm the thread cache, then reopen while the print view fails.
+    const session = boot(eligibleStore());
+    const warm = await openThread(session, { messages: [opener, replyMsg], to, ai: 'Ok' });
+    check('warm open renders rows', warm.settled && warm.rowStates.length > 0);
+    const cachedOpen = await openThread(session, {
+      messages: [opener, replyMsg], to, ai: 'Ok', participantsError: 'timeout',
+    });
+    check('cached rows stay visible when the fresh print-view fetch fails',
+      cachedOpen.settled && cachedOpen.rowStates.length === warm.rowStates.length
+      && !!chipOf(cachedOpen) && chipOf(cachedOpen).style.display !== 'none');
+  }
+
+  console.log('thread participants: print-view dates with U+202F / nbsp still join');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const replyMsg = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    // Newer Gmail/ICU output: narrow no-break space before AM/PM, nbsp elsewhere, relative suffix.
+    const unicodeDate = (d) => printViewDate(d).replace(' AM', ' AM').replace(' PM', ' PM')
+      .replace(' at ', ' at ') + ' (2 days ago)';
+    const r = await openThread(boot(eligibleStore()), {
+      messages: [opener, replyMsg], to: [{ name: 'Me', email: 'me@mine.test' }], ai: 'Ok', pvDate: unicodeDate,
+    });
+    check('U+202F print-view dates: thread settles', r.settled);
+    check('U+202F print-view dates: reply org is verified', r.rowByDomain['beta.test'] === 'verified', r.rowByDomain);
+  }
+
+  console.log('thread participants: MX lookups are capped per thread');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const manyCc = [];
+    for (let i = 0; i < 30; i++) manyCc.push({ name: 'Cc ' + i, email: 'x@cc' + i + '-org.test' });
+    const session = boot(eligibleStore());
+    const allNoMail = manyCc.map((c) => c.email.split('@')[1]);
+    const r = await openThread(session, { messages: [opener], to: [{ name: 'Me', email: 'me@mine.test' }], cc: manyCc, ai: 'Ok', noMail: allNoMail });
+    check('30 CC domains: thread settles', r.settled);
+    const looked = session.scripted.domainChecks;
+    check('exactly 20 CC-only domains are sent to the MX lookup', looked.length === 20, looked.length);
+    check('no domain is looked up twice', new Set(looked).size === looked.length);
+    const flaggedN = r.rowStates.filter((s) => s === 'flagged').length;
+    const domainOnlyN = r.rowStates.filter((s) => s === 'domain-only').length;
+    check('every looked-up no-MX domain is flagged (20 rows)', flaggedN === 20, r.rowStates);
+    check('the 10 domains past the cap stay unflagged (acceptsMail unknown)', domainOnlyN === 10, r.rowStates);
+  }
+
+  console.log('thread participants: checkDomain transport failures map to unknown, never flagged');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const replyMsg = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    for (const mode of ['undefined', 'error', 'null', 'string', 'lastError', 'throw']) {
+      const session = boot(eligibleStore());
+      session.scripted.checkDomainMode = mode;
+      // noMail would flag gamma.test if a failure were read as "no MX".
+      const r = await openThread(session, {
+        messages: [opener, replyMsg], to: [{ name: 'Me', email: 'me@mine.test' }],
+        cc: [{ name: 'Cat Gamma', email: 'cat@gamma.test' }], noMail: ['gamma.test'], ai: 'Ok',
+      });
+      check('checkDomain ' + mode + ': thread settles', r.settled);
+      check('checkDomain ' + mode + ': lookup was attempted', session.scripted.domainChecks.indexOf('gamma.test') !== -1);
+      check('checkDomain ' + mode + ': CC-only org is domain-only, not flagged', r.rowByDomain['gamma.test'] === 'domain-only', r.rowByDomain);
+      check('checkDomain ' + mode + ': review prompt is not blocked', r.prompt === true);
+    }
+  }
+
+  console.log('thread participants: print-view fetch that never replies times out');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const replyMsg = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    const TIMEOUT_RE = /const THREAD_FETCH_TIMEOUT_MS = \d+;/;
+    check('content.js names the print-view timeout THREAD_FETCH_TIMEOUT_MS', TIMEOUT_RE.test(contentSource));
+    const fast = contentSource.replace(TIMEOUT_RE, 'const THREAD_FETCH_TIMEOUT_MS = 150;');
+    const session = boot(eligibleStore(), { source: fast });
+    const r = await openThread(session, {
+      messages: [opener, replyMsg], to: [{ name: 'Me', email: 'me@mine.test' }], ai: 'Ok',
+      participantsNoReply: true, expectRows: false,
+    });
+    const chip = r.banner && r.banner.querySelector('.gsi-people-chip');
+    await waitFor(() => chip && chip.style.display === 'none', 2000);
+    check('no reply: chip is hidden after the timeout', !!chip && chip.style.display === 'none');
+    check('no reply: no people rows', !!r.banner && r.banner.querySelectorAll('.gsi-people-row').length === 0);
+    // peopleSettled resolved, so the AI request was not held back.
+    const sent = await waitFor(() => session.scripted.analyzed.length > 0, 2000);
+    check('no reply: the AI request is still sent', !!sent);
+    check('no reply: AI request carries no thread context', !!sent && !session.scripted.analyzed[0].thread);
+    check('no reply: review prompt is unaffected', r.prompt === true);
+  }
+
+  console.log('AI thread-context wait: cap fires while the people pass hangs');
+  {
+    // Review round 1: peopleSettled never resolves within the wait (print-view
+    // timeout left at 10s, page never answers). The AI request must still go
+    // out once PEOPLE_CONTEXT_WAIT_MS passes, with no thread field.
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const replyMsg = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    const WAIT_RE = /const PEOPLE_CONTEXT_WAIT_MS = [^;]+;/;
+    check('content.js names the AI wait cap PEOPLE_CONTEXT_WAIT_MS', WAIT_RE.test(contentSource));
+    const shortWait = contentSource.replace(WAIT_RE, 'const PEOPLE_CONTEXT_WAIT_MS = 150;');
+    const session = boot(eligibleStore(), { source: shortWait });
+    const started = Date.now();
+    await openThread(session, {
+      messages: [opener, replyMsg], to: [{ name: 'Me', email: 'me@mine.test' }], ai: 'Ok',
+      participantsNoReply: true, expectRows: false,
+    });
+    const sent = await waitFor(() => session.scripted.analyzed.length > 0, 3000);
+    check('wait cap: AI request is sent while the people pass is still pending', !!sent && Date.now() - started < 9000);
+    check('wait cap: AI request carries no thread context', !!sent && !session.scripted.analyzed[0].thread);
+  }
+
+  console.log('AI thread-context wait: banner removed during the wait sends nothing');
+  {
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const WAIT_RE = /const PEOPLE_CONTEXT_WAIT_MS = [^;]+;/;
+    const midWait = contentSource.replace(WAIT_RE, 'const PEOPLE_CONTEXT_WAIT_MS = 800;');
+    const session = boot(eligibleStore(), { source: midWait });
+    const { window, scripted } = session;
+    scripted.ai = 'Ok';
+    scripted.participantsNoReply = true;
+    scripted.authById = {
+      [opener.id]: {
+        rawHeaderBlock: 'From: ' + opener.name + ' <' + opener.email + '>\nDate: ' + opener.date.toUTCString() + '\n' + opener.ar,
+        fromHeader: opener.name + ' <' + opener.email + '>',
+        deliveredTo: '',
+      },
+    };
+    scripted.auth = scripted.authById[opener.id];
+    const doc = window.document;
+    doc.body.textContent = '';
+    const subject = doc.createElement('h2');
+    subject.className = 'hP';
+    subject.setAttribute('data-thread-perm-id', 'thread-f:' + opener.id);
+    subject.textContent = 'Thread subject';
+    const sender = doc.createElement('span');
+    sender.className = 'gD';
+    sender.setAttribute('email', opener.email);
+    const msg = doc.createElement('div');
+    msg.setAttribute('data-legacy-message-id', opener.id);
+    // A non-empty body, so the empty-body retry (its own isConnected guard)
+    // is skipped and only the thread-context wait can stop the request.
+    const body = doc.createElement('div');
+    body.className = 'ii';
+    const bodyText = doc.createElement('div');
+    bodyText.className = 'a3s';
+    bodyText.textContent = 'Hello, here is the agenda for tomorrow.';
+    // jsdom has no innerText; extractEmailData reads it.
+    Object.defineProperty(bodyText, 'innerText', { get() { return this.textContent; } });
+    body.appendChild(bodyText);
+    doc.body.append(subject, sender, msg, body);
+    const analyzing = await waitFor(() => {
+      const t = doc.querySelector('#gsi-banner .gsi-ai-line-text');
+      return t && /Analyz/.test(t.textContent) ? t : false;
+    }, 3000);
+    check('disconnect: AI line is waiting (Analyzing) before navigation', !!analyzing);
+    doc.body.textContent = ''; // user navigates away: banner leaves the DOM
+    await new Promise((resolve) => setTimeout(resolve, 1300));
+    check('disconnect: no gsi-analyze-email is posted after the banner is gone', scripted.analyzed.length === 0);
+  }
+
+  console.log('thread participants: Gmail display timezone differs from the browser timezone');
+  {
+    // Print view shows Gmail-account local time, raw Date is the sender's
+    // clock. Shift the print view 5h: no minute join is possible, and a
+    // sender with two messages cannot fall back to the address-only match.
+    const shifted = (d) => printViewDate(new Date(d.getTime() + 5 * 3600000));
+    const opener = { id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha', date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR };
+    const bob1 = { id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR };
+    const bob2 = { id: 'b3b3b3', email: 'bob@beta.test', name: 'Bob Beta', date: new Date(2026, 11, 28, 14, 10), ar: PASS_AR };
+    const store = eligibleStore();
+    delete store.gsi_warned_at;
+    const r = await openThread(boot(store), {
+      messages: [opener, bob1, bob2], to: [{ name: 'Me', email: 'me@mine.test' }], ai: 'Ok', pvDate: shifted,
+    });
+    check('tz shift: thread settles', r.settled);
+    check('tz shift: two-message sender is sender-unchecked (not verified, not failed)',
+      r.rowByDomain['beta.test'] === 'sender-unchecked', r.rowByDomain);
+    const chip = r.banner && r.banner.querySelector('.gsi-people-chip');
+    check('tz shift: chip reads "not checked"', !!chip && /not checked/.test(chip.textContent), chip && chip.textContent);
+    check('tz shift: no INTRO line (not every sender verified)', !!r.banner && !r.banner.querySelector('.gsi-intro-tag'));
+    check('tz shift: unchecked is not a warning, review prompt still shows', r.prompt === true);
+    check('tz shift: gsi_warned_at is not set', store.gsi_warned_at == null);
+  }
+
+  console.log('thread participants: own identity comes from the Gmail account, not Delivered-To');
+  {
+    const opener = {
+      id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha',
+      date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR,
+    };
+    // A participant's message forges Delivered-To naming their own domain.
+    const forged = {
+      id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta',
+      date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR, deliveredTo: 'bob@beta.test',
+    };
+    const to = [{ name: 'Me', email: 'me@mine.test' }];
+    const cc = [{ name: 'Cat Gamma', email: 'cat@gamma.test' }];
+
+    const session = boot(eligibleStore());
+    const r = await openThread(session, { messages: [opener, forged], to, cc, ai: 'Ok' });
+    check('identity: thread settles', r.settled);
+    check('identity: forged Delivered-To does not make beta.test your org', r.rowByDomain['beta.test'] === 'verified', r.rowByDomain);
+    check('identity: the account domain (from the Gmail title) is your org', r.rowByDomain['mine.test'] === 'own', r.rowByDomain);
+    check('identity: your own domain is never sent to the MX lookup',
+      session.scripted.domainChecks.indexOf('mine.test') === -1, session.scripted.domainChecks);
+    check('identity: CC-only foreign domain is still MX-checked',
+      session.scripted.domainChecks.indexOf('gamma.test') !== -1, session.scripted.domainChecks);
+
+    const unknown = boot(eligibleStore(), { title: 'Gmail' });
+    const u = await openThread(unknown, { messages: [opener, forged], to, cc, ai: 'Ok' });
+    check('unknown identity: thread settles', u.settled);
+    check('unknown identity: no domain is sent to the MX lookup', unknown.scripted.domainChecks.length === 0, unknown.scripted.domainChecks);
+  }
+
+  console.log('AI request carries thread context (verified senders, flagged participants)');
+  {
+    const opener = {
+      id: 'a1a1a1', email: 'ann@alpha.test', name: 'Ann Alpha',
+      date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR,
+    };
+    const replyMsg = {
+      id: 'b2b2b2', email: 'bob@beta.test', name: 'Bob Beta',
+      date: new Date(2026, 11, 28, 11, 40), ar: PASS_AR,
+    };
+    const to = [{ name: 'Me', email: 'me@mine.test' }];
+    const session = boot(eligibleStore());
+    await openThread(session, {
+      messages: [opener, replyMsg], to, cc: [{ name: 'Ghost', email: 'ghost@nomail.test' }], ai: 'Ok', noMail: ['nomail.test'],
+    });
+    const sent = session.scripted.analyzed[session.scripted.analyzed.length - 1] || {};
+    const thread = sent.thread || {};
+    const verified = (thread.verifiedSenders || []).map((v) => v.domain);
+    check('AI request has a thread field', !!sent.thread);
+    const openDomain = String(sent.senderEmail || '').split('@').pop();
+    const otherDomain = openDomain === 'beta.test' ? 'alpha.test' : 'beta.test';
+    check('verifiedSenders never lists the open message\'s own sender domain', verified.indexOf(openDomain) === -1, { openDomain, verified });
+    check('verifiedSenders lists the other verified org', verified.indexOf(otherDomain) !== -1, { otherDomain, verified });
+    check('verifiedSenders entries carry a sent count',
+      (thread.verifiedSenders || []).every((v) => Number.isFinite(v.count) && v.count >= 1));
+    const flagged = (thread.flagged || []).find((f) => f.domain === 'nomail.test');
+    check('flagged lists the no-MX CC domain with a structured noMail flag', !!flagged && flagged.noMail === true && !('reason' in flagged), flagged);
+    check('your own org is neither verified nor flagged',
+      verified.indexOf('mine.test') === -1 && !(thread.flagged || []).some((f) => f.domain === 'mine.test'));
+  }
+
+  console.log('single-message thread: no verified-senders context');
+  {
+    const solo = {
+      id: 'c3c3c3', email: 'ceo@paypa1-secure.test', name: 'PayPal Security',
+      date: new Date(2026, 11, 28, 9, 5), ar: PASS_AR,
+    };
+    const session = boot(eligibleStore());
+    await openThread(session, { messages: [solo], to: [{ name: 'Me', email: 'me@mine.test' }], ai: 'Ok' });
+    const sent = session.scripted.analyzed[session.scripted.analyzed.length - 1] || {};
+    const verified = ((sent.thread || {}).verifiedSenders || []);
+    check('a single DMARC-passing message is never its own verified sender', verified.length === 0, sent.thread);
   }
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');

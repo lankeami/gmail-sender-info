@@ -200,6 +200,65 @@
   // --- Email security header checks ---
 
   const securityCache = new SecurityCache(); // messageId → authResults (5 min TTL, 20 max)
+  // Computed thread-participant rows, keyed by threadCacheKey(ids) (5 min TTL,
+  // 10 max). Kept apart from securityCache so a long thread cannot push out
+  // the open message's auth entry; never holds raw headers.
+  const threadCache = new SecurityCache({ maxSize: 10 });
+
+  // Most messages / domains checked per thread: message ids for view=om,
+  // raw messages joined to the print view, and MX lookups. page-fetch.js
+  // (MAIN world) mirrors it as THREAD_LIST_CAP for the AI prompt lists.
+  const THREAD_MESSAGE_CAP = 20;
+
+  /**
+   * Cache key for a thread: FNV-1a hash of the sorted, de-duplicated message
+   * ID list. Returns null for an empty list.
+   */
+  function threadCacheKey(ids) {
+    const list = [...new Set((ids || []).filter(Boolean).map(String))].sort();
+    if (!list.length) return null;
+    let h = 0x811c9dc5;
+    const str = list.join(',');
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return `thread:${list.length}:${h.toString(16).padStart(8, '0')}`;
+  }
+
+  /**
+   * Store computed org rows for a thread. Copies whitelisted fields only, so
+   * raw headers and auth results never enter the cache.
+   */
+  function setThreadRows(cache, ids, rows) {
+    const key = threadCacheKey(ids);
+    if (!key) return;
+    const person = (p) => ({ email: p.email, name: p.name, label: p.label, isYou: !!p.isYou });
+    const copy = (rows || []).map(r => ({
+      domain: r.domain,
+      state: r.state,
+      facts: [...(r.facts || [])],
+      isOwn: !!r.isOwn,
+      senders: (r.senders || []).map(s => ({
+        ...person(s), sentCount: s.sentCount || 0, checks: [...(s.checks || [])], confirmedSent: s.confirmedSent || 0,
+      })),
+      recipients: (r.recipients || []).map(person),
+      unreadable: !!r.unreadable,
+      // Domain checks feed the AI's flagged reasons on a cached reopen.
+      checks: r.checks ? {
+        acceptsMail: r.checks.acceptsMail,
+        lookalikeOf: r.checks.lookalikeOf || null,
+        nameMismatches: [...(r.checks.nameMismatches || [])],
+      } : null,
+    }));
+    cache.set(key, copy);
+  }
+
+  /** Cached org rows for this exact ID set, or undefined. */
+  function getThreadRows(cache, ids) {
+    const key = threadCacheKey(ids);
+    return key ? cache.get(key) : undefined;
+  }
 
   function getAccountNumber() {
     const match = window.location.pathname.match(/\/mail\/u\/(\d+)/);
@@ -272,6 +331,7 @@
   const pendingHeaderRequests = new Map(); // requestId → resolve
   const pendingHeaderFetches = new Map();  // messageId → Promise (dedup)
   const pendingAiRequests = new Map();
+  const pendingThreadRequests = new Map(); // requestId → resolve (print-view participants)
 
   window.addEventListener('message', (event) => {
     if (event.source !== window) return;
@@ -284,6 +344,13 @@
         if (error) resolve({ error });
         else if (authData) resolve({ authData });
         else resolve({ headers });
+      }
+    } else if (type === 'gsi-thread-participants-result') {
+      const resolve = pendingThreadRequests.get(requestId);
+      if (resolve) {
+        pendingThreadRequests.delete(requestId);
+        const { participants, error } = event.data;
+        resolve(error ? { error } : { participants: Array.isArray(participants) ? participants : [] });
       }
     } else if (type === 'gsi-ai-available-result' || type === 'gsi-ai-analysis-result' || type === 'gsi-ai-download-result') {
       const resolve = pendingAiRequests.get(requestId);
@@ -324,6 +391,125 @@
 
     pendingHeaderFetches.set(messageId, promise);
     return promise;
+  }
+
+  /**
+   * Message IDs in the open thread that view=om can authenticate.
+   * Sources: every expanded [data-legacy-message-id] (the latest message is
+   * the last in DOM order) and the thread's first message
+   * (h2.hP[data-legacy-thread-id]). Never expands collapsed messages.
+   * Returns { ids }: newest first, deduped, at most THREAD_MESSAGE_CAP.
+   * The first message always keeps one slot, so on a long thread the result
+   * is the latest THREAD_MESSAGE_CAP - 1 expanded messages plus the first.
+   */
+  function getThreadMessageIds(root = document) {
+    const subject = root.querySelector('h2.hP[data-legacy-thread-id]');
+    const threadId = subject ? String(subject.getAttribute('data-legacy-thread-id') || '').trim() : '';
+    const room = threadId ? THREAD_MESSAGE_CAP - 1 : THREAD_MESSAGE_CAP;
+    const seen = new Set();
+    const ordered = [];
+    const expanded = Array.from(root.querySelectorAll('[data-legacy-message-id]'))
+      .map(el => el.getAttribute('data-legacy-message-id'));
+    for (let i = expanded.length - 1; i >= 0 && ordered.length < room; i--) {
+      const v = String(expanded[i] || '').trim();
+      if (!v || v === threadId || seen.has(v)) continue;
+      seen.add(v);
+      ordered.push(v);
+    }
+    if (threadId) ordered.push(threadId);
+    return { ids: ordered };
+  }
+
+  /**
+   * Fetch raw headers for several thread messages, at most `concurrency` at
+   * a time. Each id is fetched once (fetchEmailHeaders also dedupes in-flight
+   * requests and times out after 10s). Resolves to [{ id, result }] in input
+   * order; a fetcher error becomes { error } for that id only.
+   */
+  async function fetchThreadMessageHeaders(ids, fetcher = fetchEmailHeaders, concurrency = 3) {
+    const unique = [...new Set((ids || []).filter(Boolean))];
+    const out = new Array(unique.length);
+    let next = 0;
+    const worker = async () => {
+      while (next < unique.length) {
+        const i = next++;
+        const id = unique[i];
+        let result;
+        try {
+          result = await fetcher(id);
+        } catch (err) {
+          result = { error: (err && err.message) || String(err) };
+        }
+        out[i] = { id, result };
+      }
+    };
+    const n = Math.max(1, Math.min(concurrency, unique.length));
+    await Promise.all(Array.from({ length: unique.length ? n : 0 }, worker));
+    return out;
+  }
+
+  /**
+   * Raw-header results for thread messages, filled as messages appear in the
+   * DOM. The MutationObserver scan() calls checkExpandedMessages() so a
+   * message the user expands is checked once it gains data-legacy-message-id.
+   * onChecked(entries, state) lets the people rows upgrade from "not checked".
+   */
+  const expandedMessageChecks = { threadId: null, results: new Map(), pending: new Set(), failures: new Map(), onChecked: null };
+
+  /**
+   * Fetch raw headers for thread message IDs that have not been checked yet.
+   * Candidates come from getThreadMessageIds() (the latest 19 expanded
+   * messages plus the first message, 20 in all). Resets when the thread ID changes. Returns null when nothing is
+   * new, otherwise a promise of the newly checked [{ id, result }].
+   * Reads the DOM only: it never clicks or expands a message.
+   */
+  function checkExpandedMessages(state, root = document, fetcher = fetchEmailHeaders) {
+    const subject = root.querySelector('h2.hP[data-legacy-thread-id]');
+    const threadId = subject ? subject.getAttribute('data-legacy-thread-id') : null;
+    const MAX_TRIES = 3;
+    if (threadId !== state.threadId || !state.failures) {
+      if (threadId !== state.threadId) {
+        state.results = new Map();
+        state.pending = new Set();
+      }
+      state.threadId = threadId;
+      state.failures = new Map();
+    }
+    const now = Date.now();
+    const failures = state.failures;
+    // A failed fetch waits for an exponential backoff and stops after
+    // MAX_TRIES, so a re-render (which triggers another scan) never loops.
+    const fresh = getThreadMessageIds(root).ids
+      .filter(id => !state.results.has(id) && !state.pending.has(id))
+      .filter(id => {
+        const f = failures.get(id);
+        return !f || (f.count < MAX_TRIES && now >= f.nextAt);
+      });
+    if (!fresh.length) return null;
+    fresh.forEach(id => state.pending.add(id));
+    const results = state.results;
+    const pending = state.pending;
+    return fetchThreadMessageHeaders(fresh, fetcher).then((entries) => {
+      let succeeded = 0;
+      for (const { id, result } of entries) {
+        pending.delete(id);
+        if (result && !result.error) {
+          results.set(id, result);
+          failures.delete(id);
+          succeeded++;
+        } else {
+          const count = ((failures.get(id) || {}).count || 0) + 1;
+          failures.set(id, { count, nextAt: Date.now() + 2000 * 2 ** (count - 1) });
+        }
+      }
+      // Thread changed mid-fetch: these results belong to the old thread.
+      if (state.results !== results) return entries;
+      // Re-render only when something new was checked.
+      if (succeeded > 0 && typeof state.onChecked === 'function') {
+        try { state.onChecked(entries, state); } catch (_) { /* render errors stay local */ }
+      }
+      return entries;
+    });
   }
 
   /**
@@ -439,7 +625,9 @@
     const result = {};
     for (const line of lines) {
       const lower = line.toLowerCase();
-      if (lower.startsWith('to:')) {
+      if (lower.startsWith('from:')) {
+        if (result.from === undefined) result.from = line.substring('from:'.length).trim();
+      } else if (lower.startsWith('to:')) {
         result.to = line.substring('to:'.length).trim();
       } else if (lower.startsWith('cc:')) {
         result.cc = line.substring('cc:'.length).trim();
@@ -454,6 +642,144 @@
       }
     }
     return Object.keys(result).length > 0 ? result : null;
+  }
+
+  /**
+   * Parse an RFC 5322 address-list header value (From, To, Cc, Reply-To).
+   * Handles quoted display names (commas, colons, escaped quotes), RFC 2047
+   * encoded words, group syntax, bare and <addr>-only addresses, folded values,
+   * and case-insensitive de-duplication (first position, first non-empty name).
+   * Self-contained so tests can extract it on its own (EMAIL_RE stays local;
+   * it matches PRINT_VIEW_EMAIL_RE in page-fetch.js, keep them in step).
+   * Why page-fetch.js parsePrintViewAddressList() is separate: this parser
+   * reads raw header values from view=om and trusts RFC 5322 structure; that
+   * one reads Gmail's rendered print-view text, where quotes and brackets come
+   * from sender-chosen display names, so it uses heuristics and fails closed
+   * (`ambiguous`). They run in different worlds and cannot share code; check a
+   * fix to one against the other.
+   * @param {string} value - raw header value
+   * @returns {Array<{name: string, email: string}>}
+   */
+  function parseAddressList(value) {
+    if (typeof value !== 'string' || !value.trim()) return [];
+    const input = value.replace(/\r?\n[ \t]+/g, ' ');
+    const EMAIL_RE = /^[^\s@<>()",;:\\]+@[^\s@<>()",;:\\]+$/;
+    const ENCODED_WORD = /=\?([^?\s]+)\?([BbQq])\?([^?\s]*)\?=/g;
+
+    function decodeBytes(bytes, charset) {
+      try {
+        return new TextDecoder(charset.toLowerCase(), { fatal: false }).decode(bytes);
+      } catch (e) {
+        return new TextDecoder('utf-8').decode(bytes);
+      }
+    }
+
+    function decodeEncodedWords(text) {
+      // Whitespace between adjacent encoded words is not part of the text.
+      const joined = text.replace(/(=\?[^?\s]+\?[BbQq]\?[^?\s]*\?=)\s+(?==\?[^?\s]+\?[BbQq]\?[^?\s]*\?=)/g, '$1');
+      return joined.replace(ENCODED_WORD, (match, charset, encoding, payload) => {
+        try {
+          let bytes;
+          if (encoding.toUpperCase() === 'B') {
+            const bin = atob(payload);
+            bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          } else {
+            const raw = payload.replace(/_/g, ' ');
+            const out = [];
+            for (let i = 0; i < raw.length; i++) {
+              const hex = raw.substr(i + 1, 2);
+              if (raw[i] === '=' && /^[0-9A-Fa-f]{2}$/.test(hex)) {
+                out.push(parseInt(hex, 16));
+                i += 2;
+              } else {
+                out.push(raw.charCodeAt(i) & 0xff);
+              }
+            }
+            bytes = new Uint8Array(out);
+          }
+          return decodeBytes(bytes, charset);
+        } catch (e) {
+          return match;
+        }
+      });
+    }
+
+    // Split into address tokens at top-level commas/semicolons, dropping
+    // group names (text before a top-level colon).
+    const tokens = [];
+    let buf = '';
+    let inQuote = false;
+    let inAngle = false;
+    for (let i = 0; i < input.length; i++) {
+      const ch = input[i];
+      if (inQuote) {
+        buf += ch;
+        if (ch === '\\' && i + 1 < input.length) {
+          buf += input[++i];
+        } else if (ch === '"') {
+          inQuote = false;
+        }
+        continue;
+      }
+      if (ch === '"') { inQuote = true; buf += ch; continue; }
+      if (inAngle) { if (ch === '>') inAngle = false; buf += ch; continue; }
+      if (ch === '<') { inAngle = true; buf += ch; continue; }
+      if (ch === ',' || ch === ';') { tokens.push(buf); buf = ''; continue; }
+      if (ch === ':') { buf = ''; continue; }
+      buf += ch;
+    }
+    tokens.push(buf);
+
+    function parseToken(token) {
+      let display = '';
+      let angle = null;
+      let q = false;
+      for (let i = 0; i < token.length; i++) {
+        const ch = token[i];
+        if (q) {
+          if (ch === '\\' && i + 1 < token.length) { display += token[++i]; continue; }
+          if (ch === '"') { q = false; continue; }
+          display += ch;
+          continue;
+        }
+        if (ch === '"') { q = true; continue; }
+        if (ch === '<') {
+          const end = token.indexOf('>', i + 1);
+          angle = token.slice(i + 1, end === -1 ? token.length : end);
+          i = end === -1 ? token.length : end;
+          continue;
+        }
+        display += ch;
+      }
+      let email;
+      let name = '';
+      if (angle !== null) {
+        email = angle;
+        name = decodeEncodedWords(display.replace(/\s+/g, ' ').trim()).replace(/\s+/g, ' ').trim();
+      } else {
+        email = display;
+      }
+      email = email.trim().toLowerCase();
+      if (!EMAIL_RE.test(email)) return null;
+      return { name, email };
+    }
+
+    const result = [];
+    const byEmail = new Map();
+    for (const token of tokens) {
+      if (!token.trim()) continue;
+      const addr = parseToken(token);
+      if (!addr) continue;
+      const existing = byEmail.get(addr.email);
+      if (existing) {
+        if (!existing.name && addr.name) existing.name = addr.name;
+        continue;
+      }
+      byEmail.set(addr.email, addr);
+      result.push(addr);
+    }
+    return result;
   }
 
   /**
@@ -620,7 +946,49 @@
     'com.ar', 'org.ar', 'net.ar',
     'co.th', 'or.th', 'in.th',
     'com.tr', 'org.tr', 'net.tr',
+    // Further public second-level suffixes under country TLDs (ICANN section of
+    // the Public Suffix List). Only listed pairs get a 3-label root: a
+    // registrable pair such as go.tv or co.nu must collapse to 2 labels, or its
+    // owner could mint one root per recipient and get per-recipient DNS queries.
+    'ltd.uk', 'plc.uk', 'nhs.uk', 'sch.uk', 'police.uk',
+    'ac.nz', 'govt.nz',
+    'gov.in', 'ac.in', 'edu.in', 'res.in',
+    'gov.za', 'ac.za', 'edu.za',
+    'go.jp',
+    'gov.br', 'edu.br',
+    'gob.mx', 'edu.mx',
+    'gov.cn', 'edu.cn', 'ac.cn',
+    'ac.kr', 'go.kr',
+    'gov.sg', 'edu.sg',
+    'gov.hk', 'edu.hk', 'idv.hk',
+    'gov.il', 'ac.il',
+    'gov.tw', 'edu.tw', 'idv.tw',
+    'gob.ar', 'gov.ar', 'edu.ar',
+    'go.th', 'ac.th',
+    'gov.tr', 'edu.tr',
+    'com.my', 'net.my', 'org.my', 'gov.my', 'edu.my',
+    'com.co', 'net.co', 'org.co', 'gov.co', 'edu.co',
+    'co.id', 'or.id', 'ac.id', 'go.id', 'net.id', 'web.id',
+    'com.pk', 'net.pk', 'org.pk', 'gov.pk', 'edu.pk',
+    'com.ph', 'net.ph', 'org.ph', 'gov.ph', 'edu.ph',
+    'com.vn', 'net.vn', 'gov.vn', 'edu.vn',
+    'com.eg', 'gov.eg', 'edu.eg',
+    'com.sa', 'gov.sa', 'edu.sa',
+    'com.pe', 'gob.pe', 'edu.pe',
+    'com.ec', 'com.ve', 'gob.ve', 'com.uy', 'com.py', 'com.bo', 'gob.cl',
+    'com.ng', 'gov.ng', 'edu.ng', 'com.gh', 'gov.gh',
+    'co.ke', 'or.ke', 'go.ke', 'ac.ke', 'co.tz', 'co.ug', 'co.zw',
+    'com.kw', 'com.qa', 'com.bd', 'com.lb', 'com.np', 'com.ua', 'gov.ua',
+    'com.pl', 'net.pl', 'org.pl', 'gov.pl',
+    'com.es', 'org.es', 'gob.es', 'edu.es',
+    'com.gr', 'gov.gr',
+    'co.at', 'or.at', 'ac.at', 'gv.at',
+    'com.ly', 'org.ly', 'net.ly', 'gov.ly',
+    'com.io', 'net.io', 'org.io', 'gov.io',
+    'com.ai', 'net.ai', 'org.ai', 'off.ai',
+    'co.me', 'ac.me', 'net.me', 'org.me', 'gov.me',
   ]);
+
 
   function getRootDomain(domain) {
     const parts = domain.toLowerCase().split('.');
@@ -628,6 +996,168 @@
     const lastTwo = parts.slice(-2).join('.');
     if (MULTI_PART_TLDS.has(lastTwo)) return parts.slice(-3).join('.');
     return parts.slice(-2).join('.');
+  }
+
+  // --- Lookalike domain detection (thread participants) ---
+
+  /**
+   * Decode one punycode label (`xn--...`, RFC 3492) to Unicode.
+   * Returns null for a label that is not valid punycode.
+   */
+  function punycodeDecodeLabel(label) {
+    if (!/^xn--/i.test(label)) return label;
+    const input = label.slice(4).toLowerCase();
+    const base = 36, tMin = 1, tMax = 26, skew = 38, damp = 700;
+    const basicEnd = input.lastIndexOf('-');
+    const output = [];
+    for (let j = 0; j < Math.max(basicEnd, 0); j++) {
+      const c = input.charCodeAt(j);
+      if (c >= 0x80) return null;
+      output.push(c);
+    }
+    const digit = (c) => {
+      if (c >= 0x30 && c <= 0x39) return c - 22; // 0-9 → 26-35
+      if (c >= 0x61 && c <= 0x7a) return c - 0x61; // a-z → 0-25
+      return -1;
+    };
+    const adapt = (delta, numPoints, first) => {
+      delta = first ? Math.floor(delta / damp) : delta >> 1;
+      delta += Math.floor(delta / numPoints);
+      let k = 0;
+      while (delta > ((base - tMin) * tMax) >> 1) { delta = Math.floor(delta / (base - tMin)); k += base; }
+      return k + Math.floor(((base - tMin + 1) * delta) / (delta + skew));
+    };
+    let n = 128, i = 0, bias = 72;
+    for (let pos = basicEnd >= 0 ? basicEnd + 1 : 0; pos < input.length;) {
+      const oldi = i;
+      for (let w = 1, k = base; ; k += base) {
+        if (pos >= input.length) return null;
+        const d = digit(input.charCodeAt(pos++));
+        if (d < 0) return null;
+        i += d * w;
+        const t = k <= bias ? tMin : (k >= bias + tMax ? tMax : k - bias);
+        if (d < t) break;
+        w *= base - t;
+        if (i > 0x10ffff * 4) return null;
+      }
+      bias = adapt(i - oldi, output.length + 1, oldi === 0);
+      n += Math.floor(i / (output.length + 1));
+      i %= output.length + 1;
+      if (n > 0x10ffff) return null;
+      output.splice(i++, 0, n);
+    }
+    return String.fromCodePoint(...output);
+  }
+
+  /**
+   * Fold a label to a confusables skeleton: Cyrillic а/е/о/р/с/х to Latin,
+   * rn→m, 0→o, 1→l, hyphens removed.
+   */
+  function lookalikeSkeleton(label) {
+    const map = { 'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'х': 'x', '0': 'o', '1': 'l' };
+    return Array.from(label.toLowerCase(), ch => map[ch] || ch).join('').replace(/rn/g, 'm').replace(/-/g, '');
+  }
+
+  /** Levenshtein distance between two labels. */
+  function labelEditDistance(a, b) {
+    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      }
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+
+  /** Root domains of real consumer mail providers: never lookalikes of each other. */
+  const CONSUMER_MAIL_DOMAINS = new Set([
+    'gmail.com', 'googlemail.com', 'ymail.com', 'rocketmail.com', 'yahoo.com', 'yahoo.co.uk',
+    'yahoo.ca', 'yahoo.fr', 'yahoo.de', 'yahoo.co.in', 'yahoo.co.jp', 'yahoo.com.au',
+    'hotmail.com', 'hotmail.co.uk', 'hotmail.fr', 'hotmail.de', 'outlook.com', 'live.com',
+    'msn.com', 'icloud.com', 'me.com', 'mac.com', 'aol.com', 'proton.me', 'protonmail.com',
+    'pm.me', 'gmx.com', 'gmx.de', 'gmx.net', 'mail.com', 'zoho.com', 'yandex.com', 'yandex.ru',
+  ]);
+
+  /** Split a domain into its root domain, registrable label and public suffix. */
+  function splitRegistrableDomain(domain) {
+    const root = getRootDomain(String(domain || '').trim().replace(/\.$/, ''));
+    const dot = root.indexOf('.');
+    if (dot <= 0) return null;
+    return { root, label: root.slice(0, dot), suffix: root.slice(dot + 1) };
+  }
+
+  /**
+   * Check whether `domain` looks like (but is not) one of `references`.
+   * Compares registrable labels: hyphen removal, TLD swap, edit distance
+   * (≤2 when both labels have 5+ chars, ≤1 when only the longer does, none when both are short), and the punycode confusables
+   * skeleton. Same root domain is never flagged.
+   * Returns { lookalikeOf: <reference root domain> } or null.
+   */
+  function findLookalike(domain, references) {
+    const cand = splitRegistrableDomain(domain);
+    if (!cand || !Array.isArray(references)) return null;
+    let refs = references.map(splitRegistrableDomain).filter(Boolean);
+    if (refs.some(r => r.root === cand.root)) return null;
+    // Real consumer mail providers (gmail.com vs ymail.com, yahoo.co.uk vs
+    // yahoo.com) are near each other by edit distance but are not spoofs.
+    if (CONSUMER_MAIL_DOMAINS.has(cand.root)) refs = refs.filter(r => !CONSUMER_MAIL_DOMAINS.has(r.root));
+    // Skeleton every label (ASCII 0/1 swaps, raw Unicode and punycode alike);
+    // punycodeDecodeLabel returns non-xn-- labels unchanged.
+    const decoded = punycodeDecodeLabel(cand.label);
+    const candSkeleton = decoded ? lookalikeSkeleton(decoded) : null;
+    for (const ref of refs) {
+      if (cand.label === ref.label) return { lookalikeOf: ref.root };
+      if (cand.label.replace(/-/g, '') === ref.label.replace(/-/g, '')) return { lookalikeOf: ref.root };
+      // Edit distance: ≤2 when both labels have 5+ chars, ≤1 when only the
+      // longer one does (appl vs apple), none when both are short (ups/usps,
+      // ibm/ibn collide too often). Short labels still match on TLD swap,
+      // hyphens and the confusables skeleton.
+      const shorter = Math.min(cand.label.length, ref.label.length);
+      const longer = Math.max(cand.label.length, ref.label.length);
+      const maxEdits = shorter >= 5 ? 2 : (longer >= 5 ? 1 : 0);
+      if (maxEdits > 0 && labelEditDistance(cand.label, ref.label) <= maxEdits) return { lookalikeOf: ref.root };
+      const refDecoded = punycodeDecodeLabel(ref.label);
+      if (candSkeleton && refDecoded && candSkeleton === lookalikeSkeleton(refDecoded)) return { lookalikeOf: ref.root };
+    }
+    return null;
+  }
+
+  /**
+   * Check whether a display name claims a different domain than its address.
+   * Looks for an email address or a `something.tld` domain inside the name and
+   * compares root domains. A bare domain counts only when its last label is a
+   * 2-letter ccTLD or a common gTLD, so a plain personal name ("Dr. Jane Doe",
+   * "A.J. Smith", "john.smith") is never flagged.
+   * Returns { claimedDomain, actualDomain } (lowercase root domains) or null.
+   */
+  function displayNameMismatch(name, email) {
+    if (typeof name !== 'string' || typeof email !== 'string') return null;
+    const addr = email.trim().toLowerCase().match(/^[^@\s]+@([a-z0-9-]+(?:\.[a-z0-9-]+)+)$/);
+    if (!addr) return null;
+    const actualDomain = getRootDomain(addr[1]);
+    let text = name.toLowerCase();
+    const claimed = [];
+    const emailRe = /[^\s@<>()"',;|[\]]+@([a-z0-9-]+(?:\.[a-z0-9-]+)+)/g;
+    let m;
+    while ((m = emailRe.exec(text))) claimed.push(m[1]);
+    text = text.replace(emailRe, ' ');
+    const domainRe = /(?:^|[^a-z0-9.@-])((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,24})(?![a-z0-9-]|\.[a-z0-9])/g;
+    // A first.last local-part ("john.smith") is not a domain claim: the TLD
+    // must be a 2-letter ccTLD or a common gTLD.
+    const GTLDS = new Set(['com', 'net', 'org', 'edu', 'gov', 'mil', 'int', 'info', 'biz',
+      'xyz', 'app', 'dev', 'online', 'site', 'shop', 'store', 'tech', 'cloud', 'email',
+      'live', 'top', 'club', 'link', 'click', 'support', 'services', 'company', 'pro', 'mobi']);
+    while ((m = domainRe.exec(text))) {
+      const tld = m[1].slice(m[1].lastIndexOf('.') + 1);
+      if (tld.length === 2 || GTLDS.has(tld)) claimed.push(m[1]);
+    }
+    for (const domain of claimed) {
+      const claimedDomain = getRootDomain(domain.replace(/\.$/, ''));
+      if (claimedDomain !== actualDomain) return { claimedDomain, actualDomain };
+    }
+    return null;
   }
 
   /**
@@ -652,6 +1182,43 @@
     return { replyToEmail, replyToDomain, senderDomain };
   }
 
+  /**
+   * BCC and Reply-To checks from a fetchEmailHeaders() result. Header parsing
+   * only (not AI), so the pills work when Gemini Nano is unavailable.
+   * Returns computed values only, never raw header text, so it is safe to cache:
+   * { origSender, recipientStatus: 'bcc'|'direct'|null, replyToMismatch }.
+   */
+  function computeRecipientChecks(headerResult, envelopeEmail) {
+    let origSender = null;
+    if (headerResult.authData?.originalSender) {
+      origSender = headerResult.authData.originalSender;
+    } else if (headerResult.headers) {
+      const ml = parseMailingListHeaders(headerResult.headers);
+      if (ml) origSender = ml.originalSender;
+    }
+
+    let recipientHeaders = null;
+    if (headerResult.authData) {
+      recipientHeaders = {
+        to: headerResult.authData.toHeader || '',
+        cc: headerResult.authData.ccHeader || '',
+        bcc: headerResult.authData.bccHeader || '',
+        deliveredTo: headerResult.authData.deliveredTo || '',
+        isMailingList: headerResult.authData.isMailingList || false,
+        replyTo: headerResult.authData.replyTo || '',
+      };
+    } else if (headerResult.headers) {
+      recipientHeaders = parseRecipientHeaders(headerResult.headers);
+    }
+
+    // Reply-To mismatch is suppressed for mailing-list forwarding (origSender)
+    return {
+      origSender,
+      recipientStatus: detectBccStatus(recipientHeaders),
+      replyToMismatch: detectReplyToMismatch(recipientHeaders?.replyTo, envelopeEmail, origSender),
+    };
+  }
+
   // --- Verdict logic ---
 
   function getVerdict(authResults, info) {
@@ -664,6 +1231,514 @@
     if (dmarc === 'fail' || dkim === 'fail') return 'dangerous';
     if (spf === 'fail' && dkim !== 'pass') return 'dangerous';
     return 'caution';
+  }
+
+  // --- Thread participants (issue #79) ---
+
+  /**
+   * Merge the print-view participant list with raw-header (view=om) auth.
+   * printView:   [{ from: { name, email }, to: [...], cc: [...], date }]
+   * rawMessages: [{ id, fromEmail, date, authResults }]; only the latest
+   *              THREAD_MESSAGE_CAP by date are used; messages left unchecked
+   *              show per row as "k of n checked" (classifyOrg).
+   * A raw message counts toward a sender's `checks` only when it matches one of
+   * that sender's print-view messages by address and Date to the minute.
+   * Returns { senders, recipients, uniqueCount, unparsedCount, ambiguousCount }.
+   */
+  function buildThreadParticipants({ printView = [], rawMessages = [], userEmail = '' } = {}) {
+    const me = String(userEmail || '').trim().toLowerCase();
+    const norm = (email) => String(email || '').trim().toLowerCase();
+    const minuteOf = (date) => {
+      const t = date instanceof Date ? date.getTime() : Date.parse(date);
+      return Number.isFinite(t) ? Math.floor(t / 60000) : null;
+    };
+    const person = (entry) => {
+      const email = norm(entry && entry.email);
+      const name = String((entry && entry.name) || '').trim();
+      return { email, name, label: email === me ? 'You' : (name || email), isYou: email === me };
+    };
+
+    const senders = new Map();
+    const sentMessages = []; // { email, minute, sender }
+    let unparsedCount = 0;
+    let ambiguousCount = 0;
+    let recipientsUncheckedCount = 0;
+    for (const msg of printView) {
+      if (msg && msg.ambiguous) ambiguousCount++;
+      if (msg && msg.recipientsUnchecked) recipientsUncheckedCount++;
+      const from = person(msg && msg.from);
+      if (!from.email) { unparsedCount++; continue; }
+      let sender = senders.get(from.email);
+      if (!sender) {
+        sender = { ...from, sentCount: 0, checks: [], confirmedSent: 0 };
+        senders.set(from.email, sender);
+      } else if (!sender.name && from.name) {
+        sender.name = from.name;
+        if (!sender.isYou) sender.label = from.name;
+      }
+      sender.sentCount++;
+      sentMessages.push({ email: from.email, minute: minuteOf(msg.date), sender, matched: false });
+    }
+
+    const recipients = new Map();
+    for (const msg of printView) {
+      for (const entry of [...((msg && msg.to) || []), ...((msg && msg.cc) || [])]) {
+        const r = person(entry);
+        if (!r.email || senders.has(r.email)) continue;
+        const existing = recipients.get(r.email);
+        if (!existing) recipients.set(r.email, r);
+        else if (!existing.name && r.name) {
+          existing.name = r.name;
+          if (!existing.isYou) existing.label = r.name;
+        }
+      }
+    }
+
+    const dated = rawMessages
+      .map(m => ({ m, t: minuteOf(m && m.date) }))
+      .sort((a, b) => (b.t === null ? -Infinity : b.t) - (a.t === null ? -Infinity : a.t));
+    const kept = dated.slice(0, THREAD_MESSAGE_CAP);
+    // Print view shows Gmail's receive time with no offset (read as local
+    // time); the raw Date is the sender's clock. Match the closest unmatched
+    // message from the same address within MATCH_WINDOW minutes, then fall
+    // back to the address alone when it has exactly one unmatched message.
+    const MATCH_WINDOW = 2;
+    // A message you sent (raw headers read, no Authentication-Results and no
+    // Delivered-To: isSentByMeHeaders) adds no verdict. Anything else from
+    // your address, including one whose auth could not be read, is checked:
+    // a spoof can fail, and an unknown result stays "caution".
+    const credit = (s, m) => {
+      s.matched = true;
+      if (s.sender.isYou && m.sentByMe === true) { s.sender.confirmedSent = (s.sender.confirmedSent || 0) + 1; return; }
+      s.sender.checks.push(getVerdict(m.authResults || null));
+    };
+    const leftover = [];
+    for (const { m, t } of kept) {
+      const email = norm(m.fromEmail);
+      let best = null;
+      if (t !== null) {
+        for (const s of sentMessages) {
+          if (s.matched || s.email !== email || s.minute === null) continue;
+          const delta = Math.abs(s.minute - t);
+          if (delta <= MATCH_WINDOW && (!best || delta < Math.abs(best.minute - t))) best = s;
+        }
+      }
+      if (best) credit(best, m);
+      else leftover.push({ m, email });
+    }
+    for (const { m, email } of leftover) {
+      const open = sentMessages.filter(s => !s.matched && s.email === email);
+      if (open.length === 1) credit(open[0], m);
+    }
+
+    return {
+      senders: [...senders.values()],
+      recipients: [...recipients.values()],
+      uniqueCount: senders.size + recipients.size,
+      unparsedCount,
+      ambiguousCount,
+      recipientsUncheckedCount,
+    };
+  }
+
+  /**
+   * Neutral row when Gmail's To/Cc labels were not recognized (localized UI),
+   * or null. State `recipients-unchecked` is not a review warning and not in
+   * renderPeople's problem set; it counts as "not checked" on the chip.
+   */
+  function recipientsUncheckedRow(participants) {
+    const n = (participants && participants.recipientsUncheckedCount) || 0;
+    if (n <= 0) return null;
+    return {
+      domain: 'Recipients not checked',
+      isOwn: false,
+      senders: [],
+      recipients: [],
+      state: 'recipients-unchecked',
+      facts: ["Gmail's To/Cc labels were not recognized (non-English Gmail)"],
+    };
+  }
+
+  /**
+   * Warning row for print-view messages whose sender could not be read, or
+   * whose To/Cc list was ambiguous (fail closed); null when all parsed. It counts as a problem
+   * row: the chip turns amber and the INTRO line is suppressed.
+   */
+  function unreadableSenderRow(participants) {
+    const n = (participants && participants.unparsedCount) || 0;
+    const a = (participants && participants.ambiguousCount) || 0;
+    if (n <= 0 && a <= 0) return null;
+    const facts = [];
+    if (n > 0) facts.push(`${n} message${n === 1 ? '' : 's'} with a sender that could not be read`);
+    if (a > 0) facts.push(`${a} recipient list${a === 1 ? '' : 's'} could not be read unambiguously`);
+    return {
+      domain: n > 0 ? 'Unreadable sender' : 'Unreadable recipients',
+      isOwn: false,
+      senders: [],
+      recipients: [],
+      unreadable: true,
+      state: 'unverified-sender',
+      facts,
+    };
+  }
+
+  /**
+   * Group buildThreadParticipants() output by root domain.
+   * Returns [{ domain, isOwn, senders, recipients }]. isOwn marks the signed-in
+   * account's root domain, except a consumer mail provider (gmail.com,
+   * outlook.com, ...): other people there are strangers, not your org, so that
+   * row is classified and checked like any other org.
+   */
+  function groupByOrg(participants, userEmail) {
+    const domainOf = (email) => {
+      const at = String(email || '').lastIndexOf('@');
+      return at === -1 ? '' : getRootDomain(email.slice(at + 1));
+    };
+    const ownDomain = domainOf(String(userEmail || '').trim().toLowerCase());
+    const ownIsOrg = !!ownDomain && !CONSUMER_MAIL_DOMAINS.has(ownDomain);
+    const orgs = new Map();
+    const orgFor = (email) => {
+      const domain = domainOf(email);
+      if (!domain) return null;
+      if (!orgs.has(domain)) orgs.set(domain, { domain, isOwn: ownIsOrg && domain === ownDomain, senders: [], recipients: [] });
+      return orgs.get(domain);
+    };
+    for (const s of (participants && participants.senders) || []) {
+      const org = orgFor(s.email);
+      if (org) org.senders.push(s);
+    }
+    for (const r of (participants && participants.recipients) || []) {
+      const org = orgFor(r.email);
+      if (org) org.recipients.push(r);
+    }
+    return [...orgs.values()];
+  }
+
+  /**
+   * True when an org row gets the To/Cc-only domain checks (MX, lookalike,
+   * display-name): not your own org, and nobody but you sent from it. On a
+   * consumer-provider account your provider's row qualifies, so a stranger
+   * CC'd there is still name-checked.
+   */
+  function orgNeedsDomainChecks(org) {
+    if (!org || org.isOwn) return false;
+    return !(org.senders || []).some(s => !s.isYou);
+  }
+
+  /**
+   * Classify one org row. `checks` holds the To/Cc-only domain checks:
+   * { acceptsMail: true|false|null, lookalikeOf, nameMismatches: [email] }.
+   * Returns { state, facts } with state one of 'verified', 'failed',
+   * 'sender-unchecked', 'unverified-sender', 'domain-only', 'flagged', 'own'.
+   * Failed and caution senders outrank `own`, so a spoofed own-domain message
+   * (a common BEC vector) still shows as a problem row.
+   */
+  function classifyOrg(org, checks) {
+    const c = checks || {};
+    const senders = (org && org.senders) || [];
+    const verdicts = senders.flatMap(s => s.checks || []);
+    const sentTotal = senders.reduce((n, s) => n + (s.sentCount || 0), 0);
+
+    if (verdicts.includes('dangerous')) return { state: 'failed', facts: ['auth failed'] };
+    if (verdicts.includes('caution')) {
+      return { state: 'unverified-sender', facts: org && org.isOwn ? ['your org', 'auth incomplete'] : ['auth incomplete'] };
+    }
+    if (org && org.isOwn) {
+      // Same partial-check rule as other orgs: an unchecked own-domain message
+      // could be a spoof.
+      // Your own messages count too: each must be checked or confirmed sent
+      // (isSentByMeHeaders), since a collapsed one could spoof your address.
+      const checked = senders.reduce((n, s) => n + (s.checks || []).length + (s.isYou ? (s.confirmedSent || 0) : 0), 0);
+      const total = senders.reduce((n, s) => n + (s.sentCount || 0), 0);
+      if (checked < total) {
+        return { state: 'sender-unchecked', facts: ['your org', `${checked} of ${total} checked`] };
+      }
+      return { state: 'own', facts: ['your org'] };
+    }
+    // Your confirmed-sent messages (consumer-provider account, where your
+    // domain is not isOwn) count as checked, like in the own-org branch.
+    const confirmed = senders.reduce((n, s) => n + (s.isYou ? (s.confirmedSent || 0) : 0), 0);
+    const checkedTotal = verdicts.length + confirmed;
+    const onlyYou = senders.length > 0 && senders.every(s => s.isYou);
+    if (onlyYou) {
+      if (checkedTotal < sentTotal) {
+        return { state: 'sender-unchecked', facts: [`${checkedTotal} of ${sentTotal} checked`] };
+      }
+      // Fully accounted for: judge the row by its To/Cc people below.
+    } else if (verdicts.length > 0) {
+      // Partly checked: an unchecked (collapsed) message from the same address
+      // could be a spoof, so the row is not green 'verified'.
+      if (checkedTotal < sentTotal) {
+        return { state: 'sender-unchecked', facts: ['DMARC pass', `${checkedTotal} of ${sentTotal} checked`] };
+      }
+      return { state: 'verified', facts: ['DMARC pass'] };
+    } else if (senders.length > 0) {
+      return { state: 'sender-unchecked', facts: [`sent ${sentTotal} · open a message to verify`] };
+    }
+
+    const flags = [];
+    if (c.lookalikeOf) flags.push(`looks like ${c.lookalikeOf}`);
+    if (c.acceptsMail === false) flags.push("doesn't accept mail");
+    if (Array.isArray(c.nameMismatches) && c.nameMismatches.length > 0) flags.push("name doesn't match address");
+    if (flags.length > 0) return { state: 'flagged', facts: flags };
+    if (onlyYou && !((org && org.recipients) || []).length) return { state: 'own', facts: ['you'] };
+    return { state: 'domain-only', facts: ['CC only'] };
+  }
+
+  // --- Thread participants UI: chip, org list, INTRO line ---
+
+  /** Strip chip in its loading state ("Checking people…"). */
+  function createPeopleChip() {
+    const chip = document.createElement('span');
+    chip.classList.add('gsi-people-chip', 'gsi-people-chip-loading');
+    chip.setAttribute('role', 'button');
+    chip.tabIndex = 0;
+    chip.title = 'Everyone on this thread, grouped by organization';
+    chip.textContent = 'Checking people…';
+    return chip;
+  }
+
+  /** Empty org list, hidden until renderPeople() fills it. */
+  function createPeopleList() {
+    const list = document.createElement('div');
+    list.classList.add('gsi-people-list');
+    list.hidden = true;
+    return list;
+  }
+
+  /** True when any people row is failed, unverified-sender or flagged (a review warning). */
+  function peopleRowsWarning(rows) {
+    if (!Array.isArray(rows)) return false;
+    return rows.some(r => !!r && (r.state === 'failed' || r.state === 'unverified-sender' || r.state === 'flagged'));
+  }
+
+  /**
+   * Thread context for the AI request (`gsi-analyze-email` data.thread):
+   * verified rows → verifiedSenders [{ domain, count }] (count = messages
+   * sent; other orgs only, and only when 2+ orgs sent messages), flagged rows
+   * → flagged [{ domain, lookalikeOf, noMail, nameMismatch }] (structured
+   * flags, never free text). Returns null when neither list has entries.
+   */
+  function buildAiThreadContext(rows, ownSenderDomains = []) {
+    if (!Array.isArray(rows)) return null;
+    // Only OTHER orgs count as verified thread senders: the open message's own
+    // sender domain is never listed (a single DMARC-passing phish must not
+    // exempt itself), and the list is sent only when 2+ orgs sent messages.
+    const own = new Set((ownSenderDomains || []).filter(Boolean).map(d => String(d).toLowerCase()));
+    const senderOrgs = rows.filter(r => r && !r.unreadable && (r.senders || []).length > 0);
+    const verifiedSenders = senderOrgs.length < 2 ? [] : rows
+      .filter(r => r && r.state === 'verified' && r.domain && !own.has(r.domain))
+      .map(r => ({ domain: r.domain, count: (r.senders || []).reduce((n, x) => n + (x.sentCount || 0), 0) || 1 }));
+    const flagged = rows
+      .filter(r => r && r.state === 'flagged' && r.domain)
+      .map(r => {
+        const c = r.checks || {};
+        return {
+          domain: r.domain,
+          lookalikeOf: c.lookalikeOf || null,
+          noMail: c.acceptsMail === false,
+          nameMismatch: Array.isArray(c.nameMismatches) && c.nameMismatches.length > 0,
+        };
+      });
+    return verifiedSenders.length || flagged.length ? { verifiedSenders, flagged } : null;
+  }
+
+  /**
+   * Render the chip state/text and rebuild the org rows (one per root domain).
+   * Collapsed by default; failed / unverified-sender / flagged rows show
+   * without a click. Clicking the chip toggles all rows. DOM is built with
+   * createElement/textContent only.
+   */
+  function renderPeople(chip, list, { rows = [], uniqueCount } = {}) {
+    const PROBLEM = ['failed', 'unverified-sender', 'flagged'];
+    const ICONS = {
+      verified: '✓', own: '✓', failed: '✗',
+      'sender-unchecked': '○', 'domain-only': '○', 'recipients-unchecked': '○',
+      'unverified-sender': '⚠', flagged: '⚠',
+    };
+    const count = Number.isFinite(uniqueCount) ? uniqueCount
+      : rows.reduce((n, r) => n + (r.senders || []).length + (r.recipients || []).length, 0);
+    const countOf = (states) => rows.filter(r => states.includes(r.state)).length;
+    const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    const failedN = countOf(['failed']);
+    const warnN = countOf(['flagged', 'unverified-sender']);
+    const uncheckedN = countOf(['sender-unchecked', 'recipients-unchecked']);
+
+    chip.classList.remove('gsi-people-chip-loading', 'gsi-people-chip-ok', 'gsi-people-chip-neutral', 'gsi-people-chip-warn', 'gsi-people-chip-fail');
+    let label;
+    if (failedN > 0) {
+      chip.classList.add('gsi-people-chip-fail');
+      label = `${plural(count, 'person', 'people')} · ${failedN} failed`;
+    } else if (warnN > 0) {
+      chip.classList.add('gsi-people-chip-warn');
+      label = `${plural(count, 'person', 'people')} · ${warnN} to check`;
+    } else {
+      // Recipients not checked (localized Gmail): neutral grey, never the blue ok.
+      chip.classList.add(countOf(['recipients-unchecked']) > 0 ? 'gsi-people-chip-neutral' : 'gsi-people-chip-ok');
+      label = `${plural(count, 'person', 'people')} · ${plural(rows.length, 'org', 'orgs')} · `
+        + (uncheckedN > 0 ? `${uncheckedN} not checked` : 'all checks pass');
+    }
+
+    while (list.firstChild) list.removeChild(list.firstChild);
+    for (const row of rows) {
+      const el = document.createElement('div');
+      el.classList.add('gsi-people-row');
+      el.dataset.state = row.state || '';
+
+      const status = document.createElement('span');
+      status.classList.add('gsi-people-status');
+      status.textContent = ICONS[row.state] || '○';
+      el.appendChild(status);
+
+      const domain = document.createElement('span');
+      domain.classList.add('gsi-people-domain');
+      domain.textContent = row.domain || '';
+      el.appendChild(domain);
+
+      const names = document.createElement('span');
+      names.classList.add('gsi-people-names');
+      const people = [
+        ...(row.senders || []).map(s => ({ ...s, sent: s.sentCount || 0 })),
+        ...(row.recipients || []).map(r => ({ ...r, sent: 0 })),
+      ];
+      people.forEach((person, i) => {
+        if (i > 0) names.appendChild(document.createTextNode(', '));
+        const name = document.createElement('span');
+        name.classList.add('gsi-people-name');
+        name.title = person.email || '';
+        const text = person.isYou ? 'You' : (person.label || person.name || person.email || '');
+        name.textContent = person.sent > 0 ? `${text} · sent ${person.sent}` : text;
+        names.appendChild(name);
+      });
+      el.appendChild(names);
+
+      const facts = document.createElement('span');
+      facts.classList.add('gsi-people-facts');
+      facts.textContent = (row.facts || []).join(' · ');
+      el.appendChild(facts);
+
+      list.appendChild(el);
+    }
+
+    const apply = () => {
+      const expanded = chip.dataset.gsiExpanded === 'true';
+      let visible = 0;
+      for (const el of list.querySelectorAll('.gsi-people-row')) {
+        const show = expanded || PROBLEM.includes(el.dataset.state);
+        el.hidden = !show;
+        if (show) visible++;
+      }
+      list.hidden = visible === 0;
+      chip.textContent = `${label} ${expanded ? '▲' : '▼'}`;
+      chip.setAttribute('aria-expanded', String(expanded));
+    };
+    const toggle = () => {
+      chip.dataset.gsiExpanded = chip.dataset.gsiExpanded === 'true' ? 'false' : 'true';
+      apply();
+    };
+    // Property handlers (not addEventListener) so re-renders never stack them.
+    chip.onclick = (e) => { e.stopPropagation(); toggle(); };
+    chip.onkeydown = (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
+    };
+    apply();
+  }
+
+  /**
+   * INTRO line text, or null. Shown only when no row failed, every message
+   * each sender sent was checked and trusted, and verified senders come from
+   * 2+ orgs.
+   */
+  function introLineText(rows, openerDomain) {
+    const list = rows || [];
+    // Recipients not checked (localized Gmail) also suppresses INTRO: the
+    // thread was not fully checked, so it must not read as all clear.
+    if (peopleRowsWarning(list) || list.some(r => r.unreadable || r.state === 'recipients-unchecked')) return null;
+    const senderOrgs = list.filter(r => (r.senders || []).length > 0);
+    const allVerified = (r) => {
+      // Your own sent messages cannot be authenticated and are not a risk:
+      // they never block INTRO. An org whose only sender is you counts as
+      // verified when it is your own org.
+      const covered = (s) => (s.checks || []).length + (s.isYou ? (s.confirmedSent || 0) : 0) >= (s.sentCount || 0);
+      if (!r.senders.every(covered)) return false;
+      const verdicts = r.senders.flatMap(s => s.checks || []);
+      if (!verdicts.every(v => v === 'trusted')) return false;
+      const others = r.senders.filter(s => !s.isYou);
+      // Only you sent from this domain (your own org, or your consumer
+      // provider's row): every message is covered and trusted.
+      if (!others.length) return true;
+      // Deliberate guard: `covered` already implies this for every sender
+      // with sentCount >= 1 (all print-view senders today). It keeps a row
+      // whose sentCount is missing or 0 from counting as verified with no
+      // authentication result at all.
+      return others.every(s => (s.checks || []).length > 0);
+    };
+    if (senderOrgs.length < 2 || !senderOrgs.every(allVerified)) return null;
+    const others = senderOrgs.map(r => r.domain).filter(d => d && d !== openerDomain);
+    if (!others.length) return null;
+    const n = others.length;
+    return `Replies come from ${n} other org${n === 1 ? '' : 's'} (${others.join(', ')}). All senders verified.`;
+  }
+
+  /**
+   * Put the INTRO tag and text in the AI line slot. Only while the AI verdict
+   * is Ok or AI is unavailable (null); a Caution/Reject result keeps the slot.
+   * Returns true when the line was rendered.
+   */
+  function renderIntroLine(aiLine, text, aiVerdict) {
+    if (!aiLine || !text) return false;
+    if (aiVerdict !== 'Ok' && aiVerdict !== null && aiVerdict !== undefined) return false;
+    let lineText = aiLine.querySelector('.gsi-ai-line-text');
+    if (!lineText) {
+      lineText = document.createElement('span');
+      lineText.classList.add('gsi-ai-line-text');
+      aiLine.appendChild(lineText);
+    }
+    lineText.classList.remove('gsi-ai-line-loading');
+    // Keep what the AI line showed, so clearIntroLine() can put it back.
+    if (!lineText.querySelector('.gsi-intro-tag')) {
+      aiLine.gsiPreIntro = { nodes: [...lineText.childNodes], display: aiLine.style.display, hidden: aiLine.hidden };
+    }
+    while (lineText.firstChild) lineText.removeChild(lineText.firstChild);
+    const tag = document.createElement('span');
+    tag.classList.add('gsi-intro-tag');
+    tag.textContent = 'INTRO';
+    lineText.appendChild(tag);
+    lineText.appendChild(document.createTextNode(' ' + text));
+    aiLine.hidden = false;
+    aiLine.style.display = '';
+    return true;
+  }
+
+  /**
+   * What the INTRO line should do now: 'clear' (no INTRO text), 'render'
+   * (AI finished with Ok, or AI is unavailable), or 'wait'. AI unavailability
+   * comes from the explicit bannerState.aiUnavailable flag, never from the AI
+   * line's display, which renderIntroLine() itself changes.
+   */
+  function introLineAction({ introText, aiDone, aiVerdict, aiUnavailable } = {}) {
+    if (!introText) return 'clear';
+    if (!aiDone) return 'wait';
+    if (aiVerdict === 'Ok') return 'render';
+    if (aiVerdict === null && aiUnavailable === true) return 'render';
+    return 'wait';
+  }
+
+  /**
+   * Undo renderIntroLine(): put back the AI line content (and hidden state)
+   * it replaced. Used when introText goes null after a recompute. Returns
+   * true when an INTRO line was showing.
+   */
+  function clearIntroLine(aiLine) {
+    const lineText = aiLine && aiLine.querySelector('.gsi-ai-line-text');
+    if (!lineText || !lineText.querySelector('.gsi-intro-tag')) return false;
+    const saved = aiLine.gsiPreIntro || { nodes: [], display: 'none', hidden: false };
+    while (lineText.firstChild) lineText.removeChild(lineText.firstChild);
+    for (const node of saved.nodes) lineText.appendChild(node);
+    aiLine.style.display = saved.display;
+    aiLine.hidden = saved.hidden;
+    aiLine.gsiPreIntro = null;
+    return true;
   }
 
   // --- Strip pill helpers ---
@@ -732,6 +1807,264 @@
     return geminiIcon;
   }
 
+  // --- Thread participants: data pipeline (issue #79) ---
+
+  /**
+   * Fetch the print-view participant list via page-fetch.js (MAIN world,
+   * same-origin). Resolves to { participants } or { error } (THREAD_FETCH_TIMEOUT_MS).
+   */
+  const THREAD_FETCH_TIMEOUT_MS = 10000;
+  // How long the AI request waits for the people pass's thread context: the
+  // print-view timeout plus a margin for the header and MX lookups after it.
+  const PEOPLE_CONTEXT_WAIT_MS = THREAD_FETCH_TIMEOUT_MS + 2000;
+  function fetchThreadParticipantsViaPage(threadPermId) {
+    return new Promise((resolve) => {
+      const requestId = ++headerRequestId;
+      pendingThreadRequests.set(requestId, resolve);
+      window.postMessage({ type: 'gsi-fetch-thread-participants', threadPermId, requestId }, window.location.origin);
+      setTimeout(() => {
+        if (pendingThreadRequests.has(requestId)) {
+          pendingThreadRequests.delete(requestId);
+          resolve({ error: 'timeout' });
+        }
+      }, THREAD_FETCH_TIMEOUT_MS);
+    });
+  }
+
+  /** Background MX check for a To/Cc-only root domain → true | false | null. */
+  function requestDomainCheck(domain, ownDomain) {
+    if (!contextValid) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      try {
+        chrome.runtime.sendMessage({ action: 'checkDomain', domain, ownDomain }, (resp) => {
+          if (chrome.runtime.lastError || !resp || resp.error) {
+            if (!isContextValid()) invalidateContext();
+            resolve(null);
+          } else {
+            resolve(typeof resp.acceptsMail === 'boolean' ? resp.acceptsMail : null);
+          }
+        });
+      } catch (_) {
+        invalidateContext();
+        resolve(null);
+      }
+    });
+  }
+
+  /**
+   * True only when this fetch's raw header block was read and shows a message
+   * you sent rather than one you received: no Authentication-Results and no
+   * Delivered-To header (Gmail adds both to every inbound message). A fetch
+   * error, a missing header block (HTML path without the raw <pre>) or any
+   * inbound marker gives false, so a missing auth result stays "caution".
+   * Only the header block (up to the first blank line) is read.
+   */
+  function isSentByMeHeaders(result) {
+    if (!result || result.error) return false;
+    const text = typeof result.headers === 'string' && result.headers
+      ? result.headers
+      : (result.authData && typeof result.authData.rawHeaderBlock === 'string' ? result.authData.rawHeaderBlock : '');
+    if (!text.trim()) return false;
+    const block = text.split(/\r?\n\r?\n/)[0];
+    const lines = block.replace(/\r?\n[ \t]+/g, ' ').split(/\r?\n/);
+    return !lines.some(l => /^(authentication-results|delivered-to)\s*:/i.test(l));
+  }
+
+  /**
+   * Turn a fetchEmailHeaders() result into the raw-message shape
+   * buildThreadParticipants() expects. From/Date come only from the raw
+   * header block (never the summary table or body).
+   * Returns { id, fromEmail, date, authResults, sentByMe } or null; `date`
+   * is '' when no Date header parses (the record is still kept).
+   */
+  function threadRawMessage(id, result) {
+    if (!result || result.error) return null;
+    let fromValue = '';
+    if (result.headers) {
+      const rh = parseRecipientHeaders(result.headers) || {};
+      fromValue = rh.from || '';
+    } else if (result.authData) {
+      fromValue = result.authData.fromHeader || '';
+    }
+    const from = parseAddressList(fromValue)[0];
+    // Same Date choice as detectTimestampAnomaly(): the oldest parseable one,
+    // so a prepended unsigned Date is treated the same way everywhere.
+    const date = analyzeTimestamps(getTimestampHeaders(result).dates, []).sentTime || '';
+    // A readable From with no Date still counts: it is matched by address
+    // when unambiguous, so its auth (or caution) is not silently dropped.
+    if (!from) return null;
+    const parsed = resolveAuthResults(result);
+    let authResults = null;
+    if (parsed) {
+      const { spf, dkim, dmarc, gatewaySpf } = parsed;
+      authResults = { spf, dkim, dmarc, gatewaySpf };
+    }
+    return { id, fromEmail: from.email, date, authResults, sentByMe: isSentByMeHeaders(result) };
+  }
+
+  /**
+   * The signed-in Gmail account address, read from Gmail's own page chrome and
+   * never from message headers (a sender can write any Delivered-To). First
+   * the Google Account button's aria-label ("Google Account: Name (address)"),
+   * skipping anything inside a message body; then the tab title, which ends
+   * "<subject> - <account> - Gmail", so only the address right before the
+   * final " - " segment counts. Returns '' when unknown.
+   */
+  function getAccountEmail(doc = document) {
+    const ADDR = /[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi;
+    for (const el of doc.querySelectorAll('[aria-label^="Google Account"]')) {
+      if (el.closest('.a3s, .ii, .adn')) continue;
+      const found = String(el.getAttribute('aria-label') || '').match(ADDR);
+      if (found) return found[found.length - 1].toLowerCase();
+    }
+    const m = String(doc.title || '').match(/ - ([a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+) - [^@]*$/i);
+    return m ? m[1].toLowerCase() : '';
+  }
+
+  /** Print-view dates read like "Mon, Dec 28, 2026 at 10:15 AM": make them parseable. */
+  function normalizePrintViewDate(value) {
+    return String(value || '')
+      .replace(/[  ]/g, ' ')
+      .replace(/\s+at\s+/i, ' ')
+      .replace(/\s*\([^)]*\)\s*$/, '')
+      .trim();
+  }
+
+  /**
+   * Check everyone on the open thread and render the people chip and rows.
+   * Participants come from the print view (header rows only); auth comes from
+   * view=om for the latest message, the first message, and any message the
+   * user expands (expandedMessageChecks, fed by the MutationObserver). Never
+   * expands a message. To/Cc-only domains get MX, lookalike and display-name
+   * checks. Computed rows are cached in threadCache.
+   * @param {{chip: HTMLElement, list: HTMLElement}} people
+   * @param {Object} bannerState - gets `peopleRows`, `introText` and
+   *   `peopleSettled` (resolves once the fresh pass finished or failed, so the
+   *   AI request can carry thread context); calls `onPeople()`
+   */
+  function checkThreadParticipants(people, bannerState) {
+    if (!people || !people.chip || !people.list) return;
+    const { chip, list } = people;
+    let settlePeople = () => {};
+    if (bannerState) {
+      // The review prompt waits for this pass (people-pending), so a late
+      // flagged row cannot arrive after the tab's one ask was used up.
+      bannerState.peopleDone = false;
+      bannerState.peopleSettled = new Promise((resolve) => {
+        settlePeople = () => {
+          resolve();
+          if (bannerState.peopleDone) return;
+          bannerState.peopleDone = true;
+          if (typeof bannerState.onVerdict === 'function') bannerState.onVerdict();
+        };
+      });
+    }
+    const subject = document.querySelector('h2.hP');
+    const threadPermId = subject ? subject.getAttribute('data-thread-perm-id') : null;
+    const hide = () => { chip.style.display = 'none'; list.hidden = true; };
+    if (!threadPermId) { hide(); settlePeople(); return; }
+
+    let published = false;
+    const publish = (rows, uniqueCount, openerDomain) => {
+      if (!chip.isConnected) return;
+      published = true;
+      chip.style.display = '';
+      renderPeople(chip, list, { rows, uniqueCount });
+      if (bannerState) {
+        bannerState.peopleRows = rows;
+        // Cached rows carry no opener domain: the INTRO line waits for the fresh pass.
+        bannerState.introText = openerDomain === null ? null : introLineText(rows, openerDomain);
+        // Failed / unverified-sender / flagged rows are review warnings, like DELAYED.
+        bannerState.peopleWarning = false;
+        if (peopleRowsWarning(rows)) {
+          bannerState.peopleWarning = true;
+          noteReviewWarning();
+        }
+        if (typeof bannerState.onPeople === 'function') bannerState.onPeople();
+        if (typeof bannerState.onVerdict === 'function') bannerState.onVerdict();
+      }
+    };
+
+    const cachedIds = getThreadMessageIds().ids;
+    const cached = getThreadRows(threadCache, cachedIds);
+    if (cached) publish(cached, undefined, null);
+
+    let printView = null;
+    const domainChecks = new Map(); // root domain → Promise<boolean|null>
+
+    const recompute = async () => {
+      if (!printView || !chip.isConnected) return;
+      // Thread ids as of this pass: MX lookups are awaited below, and the user
+      // may open another thread meanwhile, so the live document cannot be
+      // read again for the cache key.
+      const threadIds = getThreadMessageIds().ids;
+      const rawMessages = [...expandedMessageChecks.results.entries()]
+        .map(([id, result]) => threadRawMessage(id, result))
+        .filter(Boolean);
+      // Own identity comes from the Gmail account, never from Delivered-To.
+      const userEmail = getAccountEmail();
+      const ownDomain = userEmail ? getRootDomain(userEmail.split('@').pop()) : '';
+      const participants = buildThreadParticipants({ printView, rawMessages, userEmail });
+      const orgs = groupByOrg(participants, userEmail);
+      const references = orgs.filter(o => o.isOwn || o.senders.length > 0).map(o => o.domain);
+      if (ownDomain && !references.includes(ownDomain)) references.push(ownDomain);
+
+      const checksByDomain = {};
+      await Promise.all(orgs.map(async (org) => {
+        if (!orgNeedsDomainChecks(org)) return;
+        // Unknown identity: any CC domain could be your own, so no MX lookups.
+        // Your own (consumer-provider) domain is never looked up.
+        // At most THREAD_MESSAGE_CAP domains per thread; the rest stay unknown
+        // (null), which is never flagged.
+        if (ownDomain && org.domain !== ownDomain && !domainChecks.has(org.domain) && domainChecks.size < THREAD_MESSAGE_CAP) {
+          domainChecks.set(org.domain, requestDomainCheck(org.domain, ownDomain));
+        }
+        const lookalike = findLookalike(org.domain, references.filter(d => d !== org.domain));
+        checksByDomain[org.domain] = {
+          acceptsMail: ownDomain && domainChecks.has(org.domain) ? await domainChecks.get(org.domain) : null,
+          lookalikeOf: lookalike ? lookalike.lookalikeOf : null,
+          nameMismatches: org.recipients.filter(r => displayNameMismatch(r.name, r.email)).map(r => r.email),
+        };
+      }));
+
+      const rows = orgs.map(org => ({
+        ...org, ...classifyOrg(org, checksByDomain[org.domain]), checks: checksByDomain[org.domain] || null,
+      }));
+      const unreadable = unreadableSenderRow(participants);
+      if (unreadable) rows.push(unreadable);
+      const recipientsUnchecked = recipientsUncheckedRow(participants);
+      if (recipientsUnchecked) rows.push(recipientsUnchecked);
+      const opener = printView[0] && printView[0].from && printView[0].from.email;
+      const openerDomain = opener && opener.includes('@') ? getRootDomain(opener.split('@').pop().toLowerCase()) : '';
+      // Navigated away while lookups were pending: drop this pass.
+      if (!chip.isConnected) return;
+      setThreadRows(threadCache, threadIds, rows);
+      publish(rows, participants.uniqueCount, openerDomain);
+    };
+
+    // A failed pass is logged (console.debug, like the review-prompt skips).
+    // Rows already shown (cached or an earlier pass) stay; with none, the chip
+    // is hidden instead of reading "Checking people…" for good.
+    const onPassError = (err) => {
+      console.debug('[GSI people] participants pass failed: ' + (err && err.message ? err.message : String(err)));
+      if (!published && chip.isConnected) hide();
+    };
+
+    (async () => {
+      // Re-render when the user expands a message and its raw headers arrive.
+      expandedMessageChecks.onChecked = () => { recompute().catch(onPassError); };
+      const pendingRaw = checkExpandedMessages(expandedMessageChecks, document, fetchEmailHeaders);
+      const [pv] = await Promise.all([fetchThreadParticipantsViaPage(threadPermId), pendingRaw]);
+      if (!chip.isConnected) return;
+      if (pv.error || !pv.participants.length) {
+        if (!cached) hide();
+        return;
+      }
+      printView = pv.participants.map(m => ({ ...m, date: normalizePrintViewDate(m.date) }));
+      await recompute();
+    })().catch(onPassError).finally(() => settlePeople());
+  }
+
   // --- Logo source labels for details panel ---
   const SOURCE_DETAIL_LABELS = {
     bimi_full: 'BIMI (full domain)',
@@ -761,6 +2094,26 @@
       if (bannerState && typeof bannerState.onVerdict === 'function') bannerState.onVerdict();
     };
 
+    // Everyone on the thread, not only the open message's sender (not gated on AI)
+    if (pills.people) checkThreadParticipants(pills.people, bannerState);
+
+    // BCC / Reply-To results for the AI request; resolves null when headers are unavailable
+    let resolveRecipientChecks;
+    const recipientChecks = new Promise((resolve) => { resolveRecipientChecks = resolve; });
+    if (bannerState) bannerState.recipientChecks = recipientChecks;
+
+    const applyRecipientChecks = (checks) => {
+      if (checks && checks.recipientStatus === 'bcc' && pills.bcc) {
+        pills.bcc.style.display = '';
+      }
+      const mismatch = checks && checks.replyToMismatch;
+      if (mismatch && pills.replyTo) {
+        pills.replyTo.style.display = '';
+        pills.replyTo.title = `Replies go to ${mismatch.replyToEmail} (${mismatch.replyToDomain}) instead of sender (${mismatch.senderDomain})`;
+      }
+      resolveRecipientChecks(checks || null);
+    };
+
     (async () => {
       const msgResult = getMessageId();
       if (!msgResult) {
@@ -771,12 +2124,16 @@
       const { id: messageId } = msgResult;
       let authResults = securityCache.get(messageId);
       let timestampAnomaly = authResults ? authResults.timestampAnomaly : null;
-      if (!authResults) {
+      if (authResults) {
+        applyRecipientChecks(authResults.recipientChecks);
+      } else {
         const result = await fetchEmailHeaders(messageId);
         if (result.error) {
           finish('caution');
           return;
         }
+        const checks = computeRecipientChecks(result, envelopeEmail);
+        applyRecipientChecks(checks);
         const ts = getTimestampHeaders(result);
         timestampAnomaly = detectTimestampAnomaly(ts.dates, ts.received);
         const parsed = resolveAuthResults(result);
@@ -785,6 +2142,7 @@
           // and the cache keeps only computed results, never the raw header text
           const { rawHeaderBlock, rawHeaderLines, ...computed } = parsed;
           computed.timestampAnomaly = timestampAnomaly;
+          computed.recipientChecks = checks;
           authResults = computed;
           securityCache.set(messageId, authResults);
         } else {
@@ -836,7 +2194,7 @@
       }
 
       finish(verdictKey);
-    })();
+    })().finally(() => resolveRecipientChecks(null)); // no-op once checks are applied
   }
 
   // --- Tooltip (inbox hover) ---
@@ -1222,6 +2580,10 @@
     const existing = document.getElementById('gsi-banner');
     if (existing) existing.remove();
     currentBannerEmail = null;
+    expandedMessageChecks.threadId = null;
+    expandedMessageChecks.results = new Map();
+    expandedMessageChecks.pending = new Set();
+    expandedMessageChecks.failures = new Map();
   }
 
   /**
@@ -1392,7 +2754,9 @@
     const ai = verdicts && verdicts.ai;
     const shownThisTab = !!(session && session.shownThisTab);
     const delayed = !!(verdicts && verdicts.delayed);
-    const warning = auth === 'caution' || auth === 'dangerous' || ai === 'Caution' || ai === 'Reject' || delayed;
+    const peopleWarning = !!(verdicts && verdicts.peopleWarning);
+    const warning = auth === 'caution' || auth === 'dangerous' || ai === 'Caution' || ai === 'Reject'
+      || delayed || peopleWarning;
     if (warning) return { shownThisTab: shownThisTab, storage: null, removeRow: true };
     return { shownThisTab: shownThisTab, storage: null, removeRow: false };
   }
@@ -1406,9 +2770,11 @@
     if (!state || !verdicts) return 'missing-state';
     if (verdicts.auth === 'caution' || verdicts.auth === 'dangerous') return 'warning';
     if (verdicts.delayed) return 'warning';
+    if (verdicts.peopleWarning) return 'warning';
     if (verdicts.auth !== 'trusted') return 'auth-pending';
     if (verdicts.aiDone !== true) return 'ai-pending';
     if (verdicts.ai === 'Caution' || verdicts.ai === 'Reject') return 'warning';
+    if (verdicts.peopleDone === false) return 'people-pending';
     if (state.shownThisTab) return 'shown-this-tab';
     if (state.gsi_review_clicked_at != null && state.gsi_review_clicked_at !== '') return 'clicked';
     if (effectiveReviewDismissCount(state) >= 2) return 'dismissed';
@@ -1554,13 +2920,18 @@
     else banner.appendChild(row);
   }
 
-  /** Verdict inputs for the review prompt; delayed is a DELAYED (timestamp anomaly) warning. */
+  /**
+   * Verdict inputs for the review prompt; delayed is a DELAYED (timestamp anomaly)
+   * warning and peopleWarning a failed / unverified-sender / flagged people row.
+   */
   function reviewVerdicts(bannerState) {
     return {
       auth: bannerState.authVerdict,
       ai: bannerState.aiVerdict,
       aiDone: bannerState.aiDone,
       delayed: !!bannerState.delayed,
+      peopleWarning: !!bannerState.peopleWarning,
+      peopleDone: bannerState.peopleDone,
     };
   }
 
@@ -1588,7 +2959,7 @@
       verdicts
     );
     // Verdict and per-tab reasons are known now. Storage reasons wait for the read.
-    if (early === 'warning' || early === 'auth-pending' || early === 'ai-pending' || early === 'shown-this-tab') {
+    if (early === 'warning' || early === 'auth-pending' || early === 'ai-pending' || early === 'people-pending' || early === 'shown-this-tab') {
       logReviewSkip(early);
       return;
     }
@@ -1639,7 +3010,7 @@
     // authVerdict stays null until the final verdict (trusted/caution/dangerous).
     // aiDone stays false until analysis finishes, fails, or on-device AI is unavailable.
     // aiVerdict stays null unless Gemini Nano returns Ok, Caution, or Reject.
-    const bannerState = { resolvedLogoSource: null, authVerdict: null, aiVerdict: null, aiDone: false, delayed: false };
+    const bannerState = { resolvedLogoSource: null, authVerdict: null, aiVerdict: null, aiDone: false, delayed: false, peopleWarning: false };
     bannerState.onVerdict = () => syncReviewPrompt(banner, bannerState);
 
     // Logo source text element (in details panel, created later but referenced in callback)
@@ -1818,6 +3189,11 @@
     spacer.style.flex = '1';
     stripRow.appendChild(spacer);
 
+    // Thread participants chip (right end of the strip); the org list sits under the strip
+    const peopleChip = createPeopleChip();
+    stripRow.appendChild(peopleChip);
+    const peopleList = createPeopleList();
+
     // Gemini sparkle (hidden until AI check confirms available)
     const geminiIcon = createGeminiIcon();
     geminiIcon.style.display = 'none';
@@ -1830,6 +3206,7 @@
     stripRow.appendChild(expandArrow);
 
     banner.appendChild(stripRow);
+    banner.appendChild(peopleList);
 
     // Profile image retry — Gmail lazy-loads avatar images, so retry at
     // increasing intervals to catch late-arriving photos.
@@ -1854,6 +3231,16 @@
     aiLine.appendChild(aiLineText);
 
     banner.appendChild(aiLine);
+
+    // INTRO line: takes the AI slot once AI is done and its verdict is Ok,
+    // or AI is unavailable (line hidden). Caution/Reject and failures keep it.
+    const syncIntroLine = () => {
+      const action = introLineAction(bannerState);
+      // Rows changed and the thread no longer qualifies: restore the AI line.
+      if (action === 'clear') clearIntroLine(aiLine);
+      else if (action === 'render') renderIntroLine(aiLine, bannerState.introText, bannerState.aiVerdict);
+    };
+    bannerState.onPeople = syncIntroLine;
 
     // --- Details panel (hidden by default) ---
     const detailsPanel = document.createElement('div');
@@ -1943,7 +3330,11 @@
     subjectEl.parentElement.insertBefore(banner, subjectEl);
 
     createSecuritySection(
-      { spf: spfPill, dkim: dkimPill, dmarc: dmarcPill, verdict: verdictPill, timestamp: timestampPill },
+      {
+        spf: spfPill, dkim: dkimPill, dmarc: dmarcPill, verdict: verdictPill, timestamp: timestampPill,
+        bcc: bccPill, replyTo: replyToPill,
+        people: { chip: peopleChip, list: peopleList },
+      },
       geminiIcon,
       info,
       envelopeEmail,
@@ -2038,6 +3429,7 @@
           aiLineText.textContent = 'AI safety check ready — restart Chrome to activate';
         } else {
           aiLine.style.display = 'none';
+          bannerState.aiUnavailable = true;
         }
         // Unavailable or disabled: nothing more is coming, so the prompt may show.
         // A model that is still downloading is not done until the retries stop.
@@ -2046,6 +3438,7 @@
         if (settled.aiDone || gaveUp) {
           bannerState.aiDone = true;
           if (typeof bannerState.onVerdict === 'function') bannerState.onVerdict();
+          syncIntroLine();
         }
         return;
       }
@@ -2076,65 +3469,38 @@
         emptyBodyPill.style.display = '';
       }
 
-      // Use X-Original-Sender for AI scoring when it points to a different domain
-      // Also detect BCC status from To/Cc headers
-      if (msgResult) {
-        const headerResult = await fetchEmailHeaders(msgResult.id);
-        if (!headerResult.error) {
-          let origSender = null;
-          if (headerResult.authData?.originalSender) {
-            origSender = headerResult.authData.originalSender;
-          } else if (headerResult.headers) {
-            const ml = parseMailingListHeaders(headerResult.headers);
-            if (ml) origSender = ml.originalSender;
-          }
-          if (origSender && origSender !== envelopeEmail) {
-            const origDomain = origSender.split('@')[1];
-            const envDomain = envelopeEmail.split('@')[1];
-            if (origDomain && origDomain !== envDomain) {
-              emailData.senderEmail = origSender;
-            }
-          }
-
-          // BCC detection from To/Cc headers
-          let recipientHeaders = null;
-          if (headerResult.authData) {
-            recipientHeaders = {
-              to: headerResult.authData.toHeader || '',
-              cc: headerResult.authData.ccHeader || '',
-              bcc: headerResult.authData.bccHeader || '',
-              deliveredTo: headerResult.authData.deliveredTo || '',
-              isMailingList: headerResult.authData.isMailingList || false,
-              replyTo: headerResult.authData.replyTo || '',
-            };
-          } else if (headerResult.headers) {
-            recipientHeaders = parseRecipientHeaders(headerResult.headers);
-          }
-          const bccStatus = detectBccStatus(recipientHeaders);
-          if (bccStatus === 'bcc') {
-            bccPill.style.display = '';
-            emailData.recipientStatus = 'bcc';
-          } else if (bccStatus === 'direct') {
-            emailData.recipientStatus = 'direct';
-          }
-          banner.__gsiBccDebug = {
-            deliveredTo: recipientHeaders?.deliveredTo || '',
-            to: (recipientHeaders?.to || '').substring(0, 300),
-            cc: (recipientHeaders?.cc || '').substring(0, 300),
-            bcc: (recipientHeaders?.bcc || '').substring(0, 300),
-            status: bccStatus,
-          };
-
-          // Reply-To mismatch detection (suppress for mailing-list forwarding)
-          const replyToHeader = recipientHeaders?.replyTo;
-          const replyToMismatch = detectReplyToMismatch(replyToHeader, envelopeEmail, origSender);
-          if (replyToMismatch) {
-            replyToPill.style.display = '';
-            replyToPill.title = `Replies go to ${replyToMismatch.replyToEmail} (${replyToMismatch.replyToDomain}) instead of sender (${replyToMismatch.senderDomain})`;
-            emailData.replyToMismatch = replyToMismatch;
+      // BCC / Reply-To pills are set by createSecuritySection(); pass the same
+      // results to the AI. Use X-Original-Sender for AI scoring when it points
+      // to a different domain.
+      const recipientChecks = await bannerState.recipientChecks;
+      if (recipientChecks) {
+        const origSender = recipientChecks.origSender;
+        if (origSender && origSender !== envelopeEmail) {
+          const origDomain = origSender.split('@')[1];
+          const envDomain = envelopeEmail.split('@')[1];
+          if (origDomain && origDomain !== envDomain) {
+            emailData.senderEmail = origSender;
           }
         }
+        if (recipientChecks.recipientStatus === 'bcc' || recipientChecks.recipientStatus === 'direct') {
+          emailData.recipientStatus = recipientChecks.recipientStatus;
+        }
+        if (recipientChecks.replyToMismatch) {
+          emailData.replyToMismatch = recipientChecks.replyToMismatch;
+        }
       }
+
+      // Thread context (criteria 1 and 7): wait for the people pass, capped so
+      // a slow print view or header fetch never stalls the AI line for long.
+      if (bannerState.peopleSettled) {
+        await Promise.race([bannerState.peopleSettled, new Promise(r => setTimeout(r, PEOPLE_CONTEXT_WAIT_MS))]);
+        if (!banner.isConnected) return;
+      }
+      const ownSenderDomains = [emailData.senderEmail, envelopeEmail]
+        .filter(e => typeof e === 'string' && e.includes('@'))
+        .map(e => getRootDomain(e.split('@').pop().toLowerCase()));
+      const threadContext = buildAiThreadContext(bannerState.peopleRows, ownSenderDomains);
+      if (threadContext) emailData.thread = threadContext;
 
       function applyAiResult(result) {
         const settled = reviewAiResultSettlement(result, bannerState.aiVerdict);
@@ -2244,6 +3610,7 @@
           appendAiDebugLines(banner, result);
         }
         if (typeof bannerState.onVerdict === 'function') bannerState.onVerdict();
+        syncIntroLine();
       }
 
       const result = await requestAiAnalysis(emailData);
@@ -2599,6 +3966,10 @@
     const subjectEl = document.querySelector('.hP');
     if (subjectEl) {
       processEmailView();
+      // Check messages the user has expanded (new data-legacy-message-id).
+      if (document.getElementById('gsi-banner')) {
+        checkExpandedMessages(expandedMessageChecks, document, fetchEmailHeaders);
+      }
     } else {
       // Navigated away from email view — clean up banner
       if (currentBannerEmail) removeBanner();

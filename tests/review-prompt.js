@@ -3,6 +3,13 @@
  * Extracts shouldShowReviewPrompt() and effectiveReviewDismissCount() from
  * src/content.js so the tests exercise the shipped decision, not a copy.
  * Run: node tests/review-prompt.js
+ *
+ * Thread participants (issue #79): a `failed`, `unverified-sender` or
+ * `flagged` people row is a review warning, handled like DELAYED.
+ *   peopleRowsWarning(rows) -> boolean  true when any row has one of those states
+ *   reviewVerdicts(bannerState).peopleWarning  is !!bannerState.peopleWarning
+ *   reviewPromptSkipReason / reviewPromptWarningEffect treat
+ *   verdicts.peopleWarning like verdicts.delayed.
  */
 
 const fs = require('fs');
@@ -91,6 +98,66 @@ check('AI Caution blocks a trusted email', show(null, { ai: 'Caution' }) === fal
 check('AI Reject blocks a trusted email', show(null, { ai: 'Reject' }) === false);
 check('missing verdicts: hide', shouldShowReviewPrompt(eligible(), now, null) === false);
 check('missing state: hide', shouldShowReviewPrompt(null, now, { auth: 'trusted', ai: null }) === false);
+
+console.log('thread participants: the prompt waits for the people pass');
+{
+  check('people pass pending → people-pending',
+    reviewPromptSkipReason(eligible(), now, { auth: 'trusted', ai: 'Ok', aiDone: true, peopleDone: false }) === 'people-pending');
+  check('people pass pending hides the prompt',
+    shouldShowReviewPrompt(eligible(), now, { auth: 'trusted', ai: 'Ok', aiDone: true, peopleDone: false }) === false);
+  check('a people warning still wins over people-pending',
+    reviewPromptSkipReason(eligible(), now, { auth: 'trusted', ai: 'Ok', aiDone: true, peopleDone: false, peopleWarning: true }) === 'warning');
+  check('no people pass on this email (peopleDone undefined) does not block',
+    reviewPromptSkipReason(eligible(), now, { auth: 'trusted', ai: 'Ok', aiDone: true }) === null);
+}
+
+console.log('thread participants: failed / unverified-sender / flagged rows are warnings');
+{
+  const trustedOk = { auth: 'trusted', ai: 'Ok', aiDone: true };
+  const withPeople = (extra) => Object.assign({}, trustedOk, { peopleWarning: true }, extra || {});
+  check('people warning hides a trusted email', show(null, { ai: 'Ok', peopleWarning: true }) === false);
+  check('people warning skip reason is warning',
+    reviewPromptSkipReason(eligible(), now, withPeople()) === 'warning');
+  check('people warning wins while AI is still pending',
+    reviewPromptSkipReason(eligible(), now, withPeople({ ai: null, aiDone: false })) === 'warning');
+  const effect = reviewPromptWarningEffect({ shownThisTab: true }, withPeople());
+  check('people warning removes a visible row', effect.removeRow === true);
+  check('people warning keeps a consumed tab consumed and writes no storage',
+    effect.shownThisTab === true && effect.storage === null);
+  const unseen = reviewPromptWarningEffect({ shownThisTab: false }, withPeople());
+  check('people warning before any showing leaves the tab unused',
+    unseen.shownThisTab === false && unseen.removeRow === true);
+  check('no people warning: trusted+Ok still shows', show(null, { ai: 'Ok', peopleWarning: false }) === true);
+
+  let peopleRowsWarning = null;
+  let reviewVerdicts = null;
+  try {
+    const extra = eval('(function(){\n'
+      + extractFunction(contentPath, 'peopleRowsWarning') + '\n'
+      + extractFunction(contentPath, 'reviewVerdicts') + '\n'
+      + 'return { peopleRowsWarning, reviewVerdicts };\n})()');
+    peopleRowsWarning = extra.peopleRowsWarning;
+    reviewVerdicts = extra.reviewVerdicts;
+  } catch (err) {
+    console.log('  (extract failed: ' + err.message + ')');
+  }
+  const rows = (...states) => states.map((state, i) => ({ domain: 'd' + i + '.test', state, facts: [] }));
+  const rowsWarn = (r) => !!peopleRowsWarning && peopleRowsWarning(r) === true;
+  const rowsOk = (r) => !!peopleRowsWarning && peopleRowsWarning(r) === false;
+  check('peopleRowsWarning: failed row warns', rowsWarn(rows('verified', 'failed')));
+  check('peopleRowsWarning: unverified-sender row warns', rowsWarn(rows('own', 'unverified-sender')));
+  check('peopleRowsWarning: flagged row warns', rowsWarn(rows('domain-only', 'flagged')));
+  check('peopleRowsWarning: verified, own, domain-only and sender-unchecked do not warn',
+    rowsOk(rows('verified', 'own', 'domain-only', 'sender-unchecked')));
+  check('peopleRowsWarning: empty or missing rows do not warn',
+    rowsOk([]) && rowsOk(null) && rowsOk(undefined));
+  check('reviewVerdicts carries peopleWarning', !!reviewVerdicts && reviewVerdicts({
+    authVerdict: 'trusted', aiVerdict: 'Ok', aiDone: true, delayed: false, peopleWarning: true,
+  }).peopleWarning === true);
+  check('reviewVerdicts peopleWarning defaults to false', !!reviewVerdicts && reviewVerdicts({
+    authVerdict: 'trusted', aiVerdict: 'Ok', aiDone: true,
+  }).peopleWarning === false);
+}
 
 console.log('day and count thresholds');
 check('exactly 7 days and warned: show', show({ gsi_first_use_time: now - 7 * DAY }) === true);
@@ -267,6 +334,10 @@ console.log('shipped copy');
     /bannerState\.delayed = true;\s*noteReviewWarning\(\);/.test(content));
   check('every review verdict object carries delayed', (content.match(/delayed: !!bannerState\.delayed/g) || []).length >= 1
     && !/\{ auth: bannerState\.authVerdict, ai: bannerState\.aiVerdict, aiDone: bannerState\.aiDone \}/.test(content));
+  // People-row warnings (bannerState.peopleWarning -> noteReviewWarning) are
+  // checked by behavior in tests/review-prompt-flow.js ("row blocks the
+  // review prompt", "row sets gsi_warned_at", "clean thread does not set
+  // gsi_warned_at"), not by matching source text.
   check('AI result uses settlement', content.includes('reviewAiResultSettlement('));
   check('unavailable AI uses settlement', content.includes('reviewAiAvailabilitySettlement('));
   check('one review debug line', (content.match(/console\.debug\('\[GSI review\] '/g) || []).length === 1);

@@ -22,7 +22,49 @@ const MULTI_PART_TLDS = new Set([
   'com.ar', 'org.ar', 'net.ar',
   'co.th', 'or.th', 'in.th',
   'com.tr', 'org.tr', 'net.tr',
+  // Further public second-level suffixes under country TLDs (ICANN section of
+  // the Public Suffix List). Only listed pairs get a 3-label root: a
+  // registrable pair such as go.tv or co.nu must collapse to 2 labels, or its
+  // owner could mint one root per recipient and get per-recipient DNS queries.
+  'ltd.uk', 'plc.uk', 'nhs.uk', 'sch.uk', 'police.uk',
+  'ac.nz', 'govt.nz',
+  'gov.in', 'ac.in', 'edu.in', 'res.in',
+  'gov.za', 'ac.za', 'edu.za',
+  'go.jp',
+  'gov.br', 'edu.br',
+  'gob.mx', 'edu.mx',
+  'gov.cn', 'edu.cn', 'ac.cn',
+  'ac.kr', 'go.kr',
+  'gov.sg', 'edu.sg',
+  'gov.hk', 'edu.hk', 'idv.hk',
+  'gov.il', 'ac.il',
+  'gov.tw', 'edu.tw', 'idv.tw',
+  'gob.ar', 'gov.ar', 'edu.ar',
+  'go.th', 'ac.th',
+  'gov.tr', 'edu.tr',
+  'com.my', 'net.my', 'org.my', 'gov.my', 'edu.my',
+  'com.co', 'net.co', 'org.co', 'gov.co', 'edu.co',
+  'co.id', 'or.id', 'ac.id', 'go.id', 'net.id', 'web.id',
+  'com.pk', 'net.pk', 'org.pk', 'gov.pk', 'edu.pk',
+  'com.ph', 'net.ph', 'org.ph', 'gov.ph', 'edu.ph',
+  'com.vn', 'net.vn', 'gov.vn', 'edu.vn',
+  'com.eg', 'gov.eg', 'edu.eg',
+  'com.sa', 'gov.sa', 'edu.sa',
+  'com.pe', 'gob.pe', 'edu.pe',
+  'com.ec', 'com.ve', 'gob.ve', 'com.uy', 'com.py', 'com.bo', 'gob.cl',
+  'com.ng', 'gov.ng', 'edu.ng', 'com.gh', 'gov.gh',
+  'co.ke', 'or.ke', 'go.ke', 'ac.ke', 'co.tz', 'co.ug', 'co.zw',
+  'com.kw', 'com.qa', 'com.bd', 'com.lb', 'com.np', 'com.ua', 'gov.ua',
+  'com.pl', 'net.pl', 'org.pl', 'gov.pl',
+  'com.es', 'org.es', 'gob.es', 'edu.es',
+  'com.gr', 'gov.gr',
+  'co.at', 'or.at', 'ac.at', 'gv.at',
+  'com.ly', 'org.ly', 'net.ly', 'gov.ly',
+  'com.io', 'net.io', 'org.io', 'gov.io',
+  'com.ai', 'net.ai', 'org.ai', 'off.ai',
+  'co.me', 'ac.me', 'net.me', 'org.me', 'gov.me',
 ]);
+
 
 /**
  * Extract root domain from a full domain.
@@ -59,7 +101,7 @@ function isHttpsUrl(value) {
  */
 async function lookupBimi(domain) {
   const bimiHost = `default._bimi.${domain}`;
-  const url = `https://dns.google/resolve?name=${encodeURIComponent(bimiHost)}&type=TXT`;
+  const url = `https://dns.google/resolve?name=${encodeURIComponent(bimiHost)}&type=TXT&edns_client_subnet=0.0.0.0/0`;
 
   try {
     const resp = await fetch(url);
@@ -84,6 +126,77 @@ async function lookupBimi(domain) {
     // DNS lookup failed — not an error, just no BIMI
   }
   return null;
+}
+
+// --- MX check (thread participants, To/Cc-only domains) ---
+
+const DNS_TIMEOUT_MS = 5000;
+const DNS_TYPE_A = 1;
+const DNS_TYPE_MX = 15;
+const DNS_NOERROR = 0;
+const DNS_NXDOMAIN = 3;
+
+/**
+ * One dns.google JSON query with a timeout. Returns the parsed body, or null
+ * on network error, timeout or non-2xx. EDNS Client Subnet is off
+ * (edns_client_subnet=0.0.0.0/0) so no client IP prefix reaches the
+ * authoritative nameserver of a sender-chosen domain.
+ */
+async function dnsQuery(name, type) {
+  const url = `https://dns.google/resolve?name=${encodeURIComponent(name)}&type=${type}&edns_client_subnet=0.0.0.0/0`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), DNS_TIMEOUT_MS);
+  try {
+    const resp = await fetch(url, { signal: controller.signal });
+    if (!resp.ok) return null;
+    return await resp.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function answersOfType(data, type) {
+  return (data && Array.isArray(data.Answer) ? data.Answer : []).filter((a) => a && a.type === type);
+}
+
+/**
+ * Whether a domain can receive mail.
+ *   true  — real MX record, or no MX but an A record (RFC 5321 implicit MX)
+ *   false — NXDOMAIN, null MX "0 ." only (RFC 7505), or no MX and no A
+ *   null  — lookup failed (error, timeout, SERVFAIL); callers never flag this
+ */
+async function checkDomainMx(domain) {
+  const mx = await dnsQuery(domain, 'MX');
+  if (!mx || typeof mx.Status !== 'number') return null;
+  if (mx.Status === DNS_NXDOMAIN) return false;
+  if (mx.Status !== DNS_NOERROR) return null;
+
+  const mxRecords = answersOfType(mx, DNS_TYPE_MX);
+  if (mxRecords.length > 0) {
+    // "0 ." is the null MX; any other exchange means mail is accepted.
+    return mxRecords.some((r) => !/^\s*\d+\s+\.\s*$/.test(String(r.data || '')));
+  }
+
+  const a = await dnsQuery(domain, 'A');
+  if (!a || typeof a.Status !== 'number') return null;
+  if (a.Status === DNS_NXDOMAIN) return false;
+  if (a.Status !== DNS_NOERROR) return null;
+  return answersOfType(a, DNS_TYPE_A).length > 0;
+}
+
+/** Lowercased domain if it looks like a valid hostname with a TLD, else null. */
+function normalizeDomain(value) {
+  if (typeof value !== 'string') return null;
+  const d = value.trim().toLowerCase().replace(/\.$/, '');
+  if (d.length > 253 || !d.includes('.')) return null;
+  if (!/^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/.test(d)) return null;
+  return d;
+}
+
+function mxCacheKey(rootDomain) {
+  return `gsi_mx:${rootDomain}`;
 }
 
 /**
@@ -368,24 +481,32 @@ function cacheKey(domain) {
 }
 
 async function getCached(domain) {
-  const key = cacheKey(domain);
-  try {
-    const result = await chrome.storage.local.get(key);
-    const entry = result[key];
-    if (!entry) return null;
-    if (Date.now() - entry.ts > CACHE_TTL_MS) {
-      chrome.storage.local.remove(key);
-      return null;
-    }
-    return entry.data;
-  } catch {
-    return null;
-  }
+  return (await getCachedByKey(cacheKey(domain))) || null;
 }
 
 async function setCache(domain, data) {
+  return setCacheByKey(cacheKey(domain), data);
+}
+
+// Returns undefined on a miss, so a cached false value is distinguishable.
+async function getCachedByKey(key) {
   try {
-    await chrome.storage.local.set({ [cacheKey(domain)]: { data, ts: Date.now() } });
+    const result = await chrome.storage.local.get(key);
+    const entry = result[key];
+    if (!entry) return undefined;
+    if (typeof entry.ts !== 'number' || Date.now() - entry.ts > CACHE_TTL_MS) {
+      chrome.storage.local.remove(key);
+      return undefined;
+    }
+    return entry.data;
+  } catch {
+    return undefined;
+  }
+}
+
+async function setCacheByKey(key, data) {
+  try {
+    await chrome.storage.local.set({ [key]: { data, ts: Date.now() } });
   } catch {
     // Storage full or unavailable — continue without caching
   }
@@ -444,6 +565,37 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         if (!r.gsi_first_use_time) chrome.storage.local.set({ gsi_first_use_time: Date.now() });
       });
       sendResponse(info);
+    })();
+
+    return true;
+  }
+
+  if (msg.action === 'checkDomain') {
+    // Called only for To/Cc-only participant domains. Only the root domain is
+    // sent to dns.google, and the user's own domain is never looked up.
+    const domain = normalizeDomain(msg.domain);
+    if (!domain) {
+      sendResponse({ error: 'Invalid domain' });
+      return false;
+    }
+    const rootDomain = getRootDomain(domain);
+    const own = normalizeDomain(msg.ownDomain);
+    if (own && getRootDomain(own) === rootDomain) {
+      sendResponse({ domain: rootDomain, acceptsMail: null, skipped: 'own' });
+      return false;
+    }
+
+    (async () => {
+      const key = mxCacheKey(rootDomain);
+      const cached = await getCachedByKey(key);
+      if (typeof cached === 'boolean') {
+        sendResponse({ domain: rootDomain, acceptsMail: cached });
+        return;
+      }
+      const acceptsMail = await checkDomainMx(rootDomain);
+      // Failed lookups (null) are not cached, so they are retried next time.
+      if (acceptsMail !== null) await setCacheByKey(key, acceptsMail);
+      sendResponse({ domain: rootDomain, acceptsMail });
     })();
 
     return true;
