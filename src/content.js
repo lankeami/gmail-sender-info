@@ -1328,8 +1328,13 @@
    * { origSender, isMailingList, listForwarded, recipientStatus: 'bcc'|'direct'|null, replyToMismatch }.
    * origSender (X-Original-Sender) is sender-controlled, and so are List-Id and
    * X-Google-Group-Id. listForwarded is true only for a Google Groups message
-   * (X-Google-Group-Id in the raw header block) whose envelope passes DMARC in
-   * the topmost Authentication-Results: only then does the AI score origSender.
+   * (X-Google-Group-Id in the raw header block) whose envelope (From) root
+   * domain is googlegroups.com and passes DMARC in the topmost
+   * Authentication-Results: only Google can pass DMARC for googlegroups.com,
+   * so an attacker's own DMARC-passing domain never qualifies. Custom-domain
+   * Groups cannot be told apart from that forgery and fail closed (the
+   * envelope is scored, the claim is sent as unverified). Only when
+   * listForwarded does the AI score origSender.
    */
   function computeRecipientChecks(headerResult, envelopeEmail) {
     let origSender = null;
@@ -1356,7 +1361,11 @@
     }
 
     const isMailingList = !!(recipientHeaders && recipientHeaders.isMailingList);
+    const envelopeDomain = typeof envelopeEmail === 'string' && envelopeEmail.includes('@')
+      ? getRootDomain(envelopeEmail.trim().toLowerCase().split('@').pop())
+      : '';
     const auth = origSender && recipientHeaders && recipientHeaders.googleGroup === true
+      && envelopeDomain === 'googlegroups.com'
       ? resolveAuthResults(headerResult)
       : null;
     const listForwarded = !!(auth && auth.dmarc === 'pass');
@@ -2720,7 +2729,7 @@
   /**
    * The sender the AI scores: X-Original-Sender (recipientChecks.origSender)
    * only when the message is really list-forwarded (recipientChecks.listForwarded
-   * === true: Google Groups with DMARC pass, see computeRecipientChecks()),
+   * === true: a googlegroups.com envelope with DMARC pass, see computeRecipientChecks()),
    * addressDomain() accepts it and its domain differs (case-insensitive) from
    * the envelope's; otherwise the envelope. A forged header alone never wins.
    */
