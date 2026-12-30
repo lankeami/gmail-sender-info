@@ -2,6 +2,7 @@
 
 ## 2026-12-30
 
+- [c726b7d](https://github.com/lankeami/gmail-sender-info/commit/c726b7d55ce3d17e59005cbd87fabefeab3f8cd2) Keep boxed but concealed links as '(hidden link)' instead of dropping them; drop only box-less links (#81)
 - [eb4052e](https://github.com/lankeami/gmail-sender-info/commit/eb4052eaa46295e8258e60a707a3b466ad3dc6f4) Trust the banner element only inside an expanded message; scan data-message-id too; stricter visibility check (#81)
 - [4715481](https://github.com/lankeami/gmail-sender-info/commit/47154815dc6eb038d13a6cd210c3ecdb7e5616cf) Keep checks across same-thread rebuilds; carry the selected message identity; drop hidden links and bodies (#81)
   - removeBanner({ keepChecks }) and insertBanner -> keepChecks: true, so a rebuild in the same thread keeps sent-by-you confirmations instead of looping confirm -> rebuild -> reset -> refetch - resolveSenderEl(envelopeEmail): the banner's own element when it has that address, so getMessageId/extractEmailData use the selected message (an unconfirmed own-address spoof is not swapped for your confirmed reply) - extractEmailData: a non-rendered body (checkVisibility false) yields no text or links; hidden anchors are dropped; link text is innerText
