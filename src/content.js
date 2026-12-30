@@ -76,7 +76,7 @@
 
   /**
    * The .gD[email] the banner describes: the sender of the latest expanded
-   * message ([data-legacy-message-id], last in DOM order), not the first .gD
+   * message (MESSAGE_CONTAINER_SEL: [data-legacy-message-id] or [data-message-id], last in DOM order), not the first .gD
    * in the DOM, which can sit in a collapsed opener with no message id.
    * A message from your address (getAccountEmail()) is skipped only when
    * confirmedSentByMe() holds for it, so a thread you replied to last
@@ -2545,25 +2545,35 @@
       };
       const shown = [];
       const concealed = [];
-      const seen = new Set();
-      for (const a of visibleBody.querySelectorAll('a[href]')) {
+      // Two passes with separate dedupe sets: visible links first (keyed by
+      // full URL), then concealed ones (keyed by origin), skipping any origin
+      // a visible link already covers. A hidden link placed first can never
+      // suppress a visible one, so the visible text-vs-domain signal survives.
+      const anchors = Array.from(visibleBody.querySelectorAll('a[href]')).filter((a) => {
         const href = a.getAttribute('href');
-        if (!href || href.startsWith('mailto:')) continue;
-        if (!isLaidOut(a)) continue;
-        if (isVisible(a)) {
-          if (shown.length >= 20) continue;
-          const url = realUrl(href);
-          if (seen.has(url)) continue;
-          seen.add(url);
-          const text = shownText(a).trim();
-          shown.push({ href: url, text: text.substring(0, 100) });
-        } else {
-          if (concealed.length >= 5) continue;
-          const origin = originOf(realUrl(href));
-          if (!origin || seen.has(origin)) continue;
-          seen.add(origin);
-          concealed.push({ href: origin, text: '(hidden link)' });
-        }
+        return href && !href.startsWith('mailto:') && isLaidOut(a);
+      });
+      const seenShown = new Set();
+      const shownOrigins = new Set();
+      for (const a of anchors) {
+        if (shown.length >= 20) break;
+        if (!isVisible(a)) continue;
+        const url = realUrl(a.getAttribute('href'));
+        if (seenShown.has(url)) continue;
+        seenShown.add(url);
+        const origin = originOf(url);
+        if (origin) shownOrigins.add(origin);
+        const text = shownText(a).trim();
+        shown.push({ href: url, text: text.substring(0, 100) });
+      }
+      const seenConcealed = new Set();
+      for (const a of anchors) {
+        if (concealed.length >= 5) break;
+        if (isVisible(a)) continue;
+        const origin = originOf(realUrl(a.getAttribute('href')));
+        if (!origin || shownOrigins.has(origin) || seenConcealed.has(origin)) continue;
+        seenConcealed.add(origin);
+        concealed.push({ href: origin, text: '(hidden link)' });
       }
       links.push(...shown, ...concealed);
     }

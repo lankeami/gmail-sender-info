@@ -508,6 +508,21 @@ console.log('extractEmailData — a withheld body is unavailable, not empty');
   assert('rendered body with text: neither flag', full && full.isEmptyBody === false && !full.bodyUnavailable, full);
 }
 
+console.log('extractEmailData — a hidden link never suppresses a visible link to the same site');
+{
+  const html = thread(message({ legacy: '18c00000000000d9', decimal: '1785000000000000099', email: EXT, name: 'Alice' })
+    .replace('Body from Alice', 'Body <a id="h" href="https://evil.example/x">h</a> <a href="https://evil.example">paypal.com/login</a>'));
+  const { window } = new JSDOM(`<!doctype html><html><body>${html}</body></html>`, { url: 'https://mail.google.com/mail/u/0/' });
+  Object.defineProperty(window.HTMLElement.prototype, 'innerText', { configurable: true, get() { return this.textContent; } });
+  window.document.getElementById('h').checkVisibility = (o) => !(o && (o.opacityProperty || o.visibilityProperty));
+  const f = new Function('document', 'window', 'expandedMessageChecks', `${fnSource}\nreturn extractEmailData;`)(window.document, window, { results: new Map() });
+  const d = f(EXT);
+  const vis = (d && d.links || []).find(l => l.text === 'paypal.com/login');
+  assert('the visible link and its text reach the AI despite a hidden same-origin link before it', !!vis, d && d.links);
+  assert('the concealed entry for an origin already covered by a visible link is dropped',
+    !(d && d.links || []).some(l => l.text === '(hidden link)' && l.href === 'https://evil.example'), d && d.links);
+}
+
 console.log('extractEmailData — never analyzes another sender\'s message');
 {
   const g = load(thread(OWN_FIRST, EXT_LATEST));
@@ -517,6 +532,8 @@ console.log('extractEmailData — never analyzes another sender\'s message');
   const noBody = load(thread(OWN_FIRST, message({ legacy: '18c00000000000f1', decimal: '1785000000000000071', email: EXT, name: 'Alice' }).replace(/<div class="a3s ii">[^<]*<\/div>/, '')));
   const nd = noBody.extractEmailData(EXT);
   assert('resolved message without a body never borrows another message\'s body', nd && !/Body from Me/.test(nd.bodyText), nd && nd.bodyText);
+  assert('withheld body: empty text and links, bodyUnavailable, not reported as an empty email',
+    nd && nd.bodyText === '' && nd.links.length === 0 && nd.bodyUnavailable === true && nd.isEmptyBody === false, nd);
 }
 
 console.log('extractEmailData — hostile envelope and no envelope');
