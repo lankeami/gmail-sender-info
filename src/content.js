@@ -2434,7 +2434,8 @@
 
   /**
    * Extract structured email data from the DOM for AI analysis.
-   * Returns { displayName, senderEmail, subject, bodyText, links }.
+   * Returns { displayName, senderEmail, subject, bodyText, links, isEmptyBody,
+   * bodyUnavailable }.
    */
   function extractEmailData(envelopeEmail) {
     // Scope selectors to the specific message container (conversation view
@@ -2523,12 +2524,16 @@
       links.push(...shown, ...concealed);
     }
 
-    // A truly empty email has no text AND no meaningful HTML structure.
-    // AMP/rich emails may have empty innerText but substantial child elements.
+    // Body withheld (no body in the resolved container, or not rendered):
+    // bodyUnavailable, never reported as an empty email (no EMPTY pill, no AI
+    // empty-body signal). A truly empty email is a rendered body with no text
+    // AND no meaningful HTML structure; AMP/rich emails may have empty
+    // innerText but substantial child elements.
+    const bodyUnavailable = !visibleBody;
     const textEmpty = !bodyText || bodyText.trim().length < 10;
     const hasRichContent = !!visibleBody && (visibleBody.children.length > 2 || visibleBody.innerHTML.length > 200);
-    const isEmptyBody = textEmpty && !hasRichContent;
-    return { displayName, senderEmail: envelopeEmail, subject, bodyText, links, isEmptyBody };
+    const isEmptyBody = !bodyUnavailable && textEmpty && !hasRichContent;
+    return { displayName, senderEmail: envelopeEmail, subject, bodyText, links, isEmptyBody, bodyUnavailable };
   }
 
   const AI_MIN_CHROME_VERSION = 138;
@@ -3621,7 +3626,7 @@
       let emailData = extractEmailData(envelopeEmail);
 
       // Body may not be rendered yet — retry before committing to empty
-      if (emailData && emailData.isEmptyBody) {
+      if (emailData && (emailData.isEmptyBody || emailData.bodyUnavailable)) {
         await new Promise(r => setTimeout(r, 500));
         if (!banner.isConnected) return;
         emailData = extractEmailData(envelopeEmail);
