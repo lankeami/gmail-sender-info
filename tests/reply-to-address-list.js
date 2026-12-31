@@ -119,17 +119,46 @@ const any = (value, orig = null) => fns.detectAnyReplyToMismatch({ replyToAll: [
   }
 
   console.log('8. Unreadable lists fail closed');
+  const unreadable = (m) => !!m && m.unreadable === true && m.replyToDomain === '(unreadable)'
+    && m.replyToEmail === '(unreadable)' && m.senderDomain === 'sender.com';
   {
     const m = any('<billing@sender.com>, pay@evil.example (Collector)');
-    assert('an @ no parsed address accounts for is flagged', !!m, m);
+    assert('an @ no parsed address accounts for is unreadable', unreadable(m), m);
     const m2 = any('"Collector <billing@sender.com>, <pay@evil.example>');
-    assert('unclosed quote with addresses is flagged', !!m2, m2);
+    assert('unclosed quote with addresses is unreadable', unreadable(m2), m2);
     const m3 = any('billing@sender.com (pay@evil.example)');
-    assert('address hidden in a comment is flagged', !!m3, m3);
-    const m4 = any('<billing@sender.com>, <a@sender.com.evil.example> (x)');
-    assert('suffix of a parsed address cannot hide an unparsed one', !!m4, m4);
+    assert('address hidden in a comment is unreadable', unreadable(m3), m3);
+    // An unparsed token that starts with a parsed address must not be
+    // accounted for by it (no comment, no quote: only the token is bad).
+    const m4 = any('<billing@sender.com>, billing@sender.com.evil.example extra');
+    assert('suffix of a parsed address cannot hide an unparsed one', unreadable(m4), m4);
+    // Quote characters inside RFC 5322 comments are ordinary text: a pair of
+    // (") comments must not swallow the address between them.
+    const m6 = any('<billing@sender.com>, (") pay@evil.example (")');
+    assert('(") comments cannot hide an address between them', unreadable(m6), m6);
+    const m7 = any('<billing@sender.com>, billing@sender.com ("), pay@evil.example (")');
+    assert('(") comments around a repeated parsed address cannot hide another', unreadable(m7), m7);
+    const m8 = any('Billing <billing@sender.com> pay@evil.example');
+    assert('an unquoted @ outside the angle address is unreadable', unreadable(m8), m8);
+    const m9 = any('<billing@sender.com, pay@evil.example>');
+    assert('two addresses inside one angle pair are unreadable', unreadable(m9), m9);
     for (const [label, m5] of await bothPaths(['<billing@sender.com>, pay@evil.example (Collector)'])) {
-      assert(`${label}: unparseable second address flagged`, !!m5, m5);
+      assert(`${label}: unparseable second address is unreadable`, unreadable(m5), m5);
+    }
+    for (const [label, m10] of await bothPaths(['<billing@sender.com>, (") pay@evil.example (")'])) {
+      assert(`${label}: (") comment pair is unreadable`, unreadable(m10), m10);
+    }
+  }
+
+  console.log('9. A Reply-To with no address at all routes no reply: not flagged');
+  {
+    assert('undisclosed-recipients:; is not flagged', any('undisclosed-recipients:;') === null, any('undisclosed-recipients:;'));
+    assert('a bare display name is not flagged', any('Billing Team') === null, any('Billing Team'));
+    for (const [label, m] of await bothPaths(['undisclosed-recipients:;'])) {
+      assert(`${label}: undisclosed-recipients:; is not flagged`, m === null, m);
+    }
+    for (const [label, m] of await bothPaths(['Billing Team'])) {
+      assert(`${label}: a bare display name is not flagged`, m === null, m);
     }
   }
 

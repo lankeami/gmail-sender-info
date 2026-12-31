@@ -61,6 +61,12 @@ const REPLY_MULTI_ADDRESS = block([
   'Reply-To: <billing@vendor.example>, Collector <pay@evil.example>',
 ]);
 
+// One Reply-To line the parser cannot read unambiguously (#92 review).
+const REPLY_UNREADABLE = block([
+  'To: me@acme.example',
+  'Reply-To: <billing@vendor.example>, pay@evil.example (Collector)',
+]);
+
 async function bannerFor(source) {
   const { window } = bootBanner(source);
   openMessage(window, { email: SENDER });
@@ -122,6 +128,17 @@ async function sources(headers) {
     check(`${label}: Reply-To pill is visible`, !!pill);
     check(`${label}: Reply-To pill names the off-domain address`,
       !!pill && pill.title.includes('pay@evil.example'), pill && pill.title);
+  }
+
+  for (const [label, source] of await sources(REPLY_UNREADABLE)) {
+    console.log(`${label}: one Reply-To line that cannot be read`);
+    const banner = await bannerFor(source);
+    const pill = await visiblePill(banner, 'REPLY-TO');
+    check(`${label}: Reply-To pill is visible`, !!pill);
+    check(`${label}: Reply-To pill says the list could not be read`,
+      !!pill && /could not be read/.test(pill.title), pill && pill.title);
+    check(`${label}: Reply-To pill title never says ((unreadable))`,
+      !!pill && !pill.title.includes('((unreadable))'), pill && pill.title);
   }
 
   for (const [label, source] of await sources(REPLY_ALL_SAME)) {
