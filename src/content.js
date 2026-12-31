@@ -738,13 +738,19 @@
   }
 
   /**
-   * The header block of raw (non-HTML path) message text: everything before
-   * the first blank line, the same rule page-fetch.js extractRawHeaderBlock()
-   * uses, so header-like lines in the body cannot act as headers.
+   * The header block of raw message text: everything before the first empty
+   * line, so header-like lines in the body cannot act as headers. A
+   * whitespace-only line is folding whitespace (RFC 5322 obs-FWS), not the end
+   * of the headers: stopping there would let a sender hide later headers such
+   * as Reply-To. This is the one header-block rule in content.js
+   * (isSentByMeHeaders() uses it too), and it must match page-fetch.js
+   * extractRawHeaderBlock(); tests/header-block-parity.js checks both.
+   * This function only fixes where the block ends; how a repeated header is
+   * read is up to each parser.
    */
   function rawHeaderBlockOf(text) {
     if (typeof text !== 'string') return '';
-    const m = text.match(/\r?\n[ \t]*\r?\n/);
+    const m = text.match(/\r?\n\r?\n/);
     return m ? text.slice(0, m.index) : text;
   }
 
@@ -2080,7 +2086,7 @@
    * Delivered-To header (Gmail adds both to every inbound message). A fetch
    * error, a missing header block (HTML path without the raw <pre>) or any
    * inbound marker gives false, so a missing auth result stays "caution".
-   * Only the header block (up to the first blank line) is read.
+   * Only the header block (rawHeaderBlockOf(): up to the first empty line) is read.
    */
   function isSentByMeHeaders(result) {
     if (!result || result.error) return false;
@@ -2088,7 +2094,7 @@
       ? result.headers
       : (result.authData && typeof result.authData.rawHeaderBlock === 'string' ? result.authData.rawHeaderBlock : '');
     if (!text.trim()) return false;
-    const block = text.split(/\r?\n\r?\n/)[0];
+    const block = rawHeaderBlockOf(text);
     const lines = block.replace(/\r?\n[ \t]+/g, ' ').split(/\r?\n/);
     return !lines.some(l => /^(authentication-results|delivered-to)\s*:/i.test(l));
   }

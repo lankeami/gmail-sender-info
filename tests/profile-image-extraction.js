@@ -167,6 +167,7 @@ const MESSAGE_CONTAINER_SEL = (fs.readFileSync(srcFile, 'utf8').match(/const MES
 if (!MESSAGE_CONTAINER_SEL) throw new Error('MESSAGE_CONTAINER_SEL not found in src/content.js');
 const normEmail = eval('(' + extractFunction(srcFile, 'normEmail') + ')');
 const senderAddr = eval('(' + extractFunction(srcFile, 'senderAddr') + ')');
+const rawHeaderBlockOf = eval('(' + extractFunction(srcFile, 'rawHeaderBlockOf') + ')');
 const isSentByMeHeaders = eval('(' + extractFunction(srcFile, 'isSentByMeHeaders') + ')');
 const messageIdHex = eval('(' + extractFunction(srcFile, 'messageIdHex') + ')');
 const messageKey = eval('(' + extractFunction(srcFile, 'messageKey') + ')');

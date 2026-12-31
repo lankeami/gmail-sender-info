@@ -320,6 +320,36 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
     assert('body X-Original-Sender: origSender is null', bodySender.origSender === null, bodySender.origSender);
     const bodyReply = fns.computeRecipientChecks({ headers: [PASS_AR, 'From: a@env.example', '', 'Reply-To: x@evil.com'].join('\n') }, 'a@env.example');
     assert('body Reply-To (LF): no mismatch', !bodyReply.replyToMismatch, bodyReply.replyToMismatch);
+
+    // A whitespace-only line is folding whitespace (RFC 5322 obs-FWS), not the
+    // end of the header section; page-fetch.js extractRawHeaderBlock() agrees.
+    for (const ws of [' ', '\t', ' \t ']) {
+      for (const eol of ['\r\n', '\n']) {
+        const label = `${JSON.stringify(ws)} line, ${eol === '\n' ? 'LF' : 'CRLF'}`;
+        const wsReply = fns.computeRecipientChecks({ headers: [PASS_AR, 'From: a@env.example', ws, 'Reply-To: x@evil.com', '', 'body'].join(eol) }, 'a@env.example');
+        assert(`whitespace-only ${label} before Reply-To: mismatch still reported`, !!wsReply.replyToMismatch && wsReply.replyToMismatch.replyToDomain === 'evil.com', wsReply.replyToMismatch);
+        assert(`whitespace-only ${label}: header block keeps Reply-To`, /Reply-To: x@evil\.com/.test(fns.rawHeaderBlockOf(['From: a@env.example', ws, 'Reply-To: x@evil.com', '', 'body'].join(eol))));
+
+        // Genuine list-forwarded mail whose group headers come after the line.
+        const gEnv = 'team@googlegroups.com';
+        const group = fns.computeRecipientChecks({ headers: [arFor('googlegroups.com', 'pass'), oarFor('orig.example', 'pass'),
+          'From: team@googlegroups.com', ws, 'X-Google-Group-Id: 1', 'X-Original-Sender: alice@orig.example', '', 'body'].join(eol) }, gEnv);
+        assert(`whitespace-only ${label} before group headers: origSender still read`, group.origSender === 'alice@orig.example', group.origSender);
+        assert(`whitespace-only ${label} before group headers: listForwarded still true`, group.listForwarded === true, group.listForwarded);
+
+        // BCC detection reads To / Delivered-To from the same block.
+        for (const [to, expected] of [['me@acme.example', 'direct'], ['other@acme.example', 'bcc']]) {
+          const lines = (gap) => [PASS_AR, 'Delivered-To: me@acme.example', 'From: a@env.example', ...gap, `To: ${to}`, '', 'body'].join(eol);
+          const withLine = fns.computeRecipientChecks({ headers: lines([ws]) }, 'a@env.example').recipientStatus;
+          const without = fns.computeRecipientChecks({ headers: lines([]) }, 'a@env.example').recipientStatus;
+          assert(`whitespace-only ${label} before To (${expected}): BCC status unchanged`, withLine === expected && without === expected, { withLine, without });
+        }
+      }
+    }
+    assert('rawHeaderBlockOf ends at a truly empty line (CRLF)', fns.rawHeaderBlockOf('A: 1\r\nB: 2\r\n\r\nC: 3') === 'A: 1\r\nB: 2');
+    assert('rawHeaderBlockOf ends at a truly empty line (LF)', fns.rawHeaderBlockOf('A: 1\nB: 2\n\nC: 3') === 'A: 1\nB: 2');
+    assert('rawHeaderBlockOf: CRLF whitespace-only line, LF empty line', fns.rawHeaderBlockOf('A: 1\r\n \r\nB: 2\n\nC: 3') === 'A: 1\r\n \r\nB: 2');
+    assert('rawHeaderBlockOf: LF whitespace-only line, CRLF empty line', fns.rawHeaderBlockOf('A: 1\n\t\nB: 2\r\n\r\nC: 3') === 'A: 1\n\t\nB: 2');
   }
 
   console.log('17. Envelope domain follows addressDomain(); the relay domain is a named constant (#86 review)');
