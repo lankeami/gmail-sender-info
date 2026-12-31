@@ -2,6 +2,7 @@
 
 ## 2026-12-31
 
+- [44d7fb2](https://github.com/lankeami/gmail-sender-info/commit/44d7fb261b13d03f04a9f510749dc7ce866a75a2) Add custom-domain Google Group ARC gate tests and fixture for #94 (red)
 - [add045c](https://github.com/lankeami/gmail-sender-info/commit/add045c4e52c78be9b0263324d86a80e6985db9c) Raw path recipient headers keep the first occurrence (#90)
 - [9888d16](https://github.com/lankeami/gmail-sender-info/commit/9888d16e8d55990488ac930c88e6052f9b0c9a23) Test: recipient headers keep the first occurrence on the raw path (#90) (red)
 - [348bbed](https://github.com/lankeami/gmail-sender-info/commit/348bbedda96e5e17623b4b4b73879435a16f14d8) rawHeaderBlockOf() docstring states only the block boundary; duplicate-header handling is up to each parser (Copilot review)
