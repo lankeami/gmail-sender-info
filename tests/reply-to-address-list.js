@@ -3,8 +3,10 @@
  * in every Reply-To line, not only the first <...> of each line. RFC 5322
  * allows several addresses in one Reply-To, and many clients reply to all of
  * them, so `<billing@sender.com>, <pay@evil.example>` must be flagged. A value
- * that cannot be read cleanly (no parsed address, or an `@` no parsed address
- * accounts for) fails closed (flagged). Covers detectReplyToMismatch(),
+ * that holds an address the parser cannot read cleanly (an unclosed quote or
+ * angle bracket, a comment, an `@` no parsed address accounts for, an address
+ * before a group colon) fails closed (flagged). A value with no address at
+ * all routes no reply and is not flagged. Covers detectReplyToMismatch(),
  * detectAnyReplyToMismatch() and computeRecipientChecks() on the raw path and
  * on the HTML path (authData from the real page-fetch.js handler).
  * Run: node tests/reply-to-address-list.js
@@ -160,6 +162,45 @@ const any = (value, orig = null) => fns.detectAnyReplyToMismatch({ replyToAll: [
     for (const [label, m] of await bothPaths(['Billing Team'])) {
       assert(`${label}: a bare display name is not flagged`, m === null, m);
     }
+  }
+
+  console.log('10. An address before a group colon is not dropped');
+  {
+    const cases = [
+      '<pay@evil.example>:',
+      '<billing@sender.com>, <pay@evil.example>:',
+      'pay@evil.example:billing@sender.com;',
+    ];
+    for (const value of cases) {
+      const m = any(value);
+      assert(`${value} is flagged`, !!m, m);
+      assert(`${value} does not read as clean`, !!m && (m.unreadable === true || m.replyToDomain === 'evil.example'), m);
+      for (const [label, m2] of await bothPaths([value])) {
+        assert(`${label}: ${value} is flagged`, !!m2, m2);
+      }
+    }
+    assert('a plain group name is still skipped', any('Team: billing@sender.com;') === null, any('Team: billing@sender.com;'));
+  }
+
+  console.log('11. Group with an off-domain member');
+  for (const [label, m] of await bothPaths(['Team: billing@sender.com, pay@evil.example;'])) {
+    assert(`${label}: flagged with pay@evil.example`, m && m.replyToEmail === 'pay@evil.example', m);
+  }
+
+  console.log('12. Unclosed angle bracket');
+  for (const [label, m] of await bothPaths(['<billing@sender.com>, <pay@evil.example'])) {
+    assert(`${label}: flagged`, !!m && (m.unreadable === true || m.replyToDomain === 'evil.example'), m);
+  }
+
+  console.log('13. rawValue is whitespace-collapsed and capped at 120 characters');
+  {
+    const m = any('"Collector  \t <billing@sender.com>,   <pay@evil.example>');
+    assert('rawValue collapses whitespace', !!m && m.rawValue === '"Collector <billing@sender.com>, <pay@evil.example>', m);
+    const long = '"' + 'x'.repeat(200) + ' <billing@sender.com>';
+    const m2 = any(long);
+    assert('long rawValue is unreadable', !!m2 && m2.unreadable === true, m2);
+    assert('long rawValue is 120 chars plus U+2026', !!m2 && m2.rawValue.length === 121 && m2.rawValue.endsWith('\u2026')
+      && m2.rawValue.slice(0, 120) === long.slice(0, 120), m2 && m2.rawValue);
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);

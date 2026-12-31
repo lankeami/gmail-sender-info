@@ -864,7 +864,8 @@
    * quoted string or angle address (an RFC 5322 comment, inside which `"` is
    * ordinary text), a rejected token that contains `@`, a token with two
    * angle addresses, or an unquoted `@` beside an angle address (other than
-   * the address itself). A token with no `@` (a group name, a bare display
+   * the address itself), or an `@` or `<` before a top-level colon (text a
+   * group name would drop). A token with no `@` (a group name, a bare display
    * name) is skipped without setting the flag.
    * @param {string} value - raw header value
    * @param {{unreadable?: boolean}} [report]
@@ -938,7 +939,9 @@
       if (ch === '<') { inAngle = true; buf += ch; continue; }
       if (ch === '(' || ch === ')') flag();
       if (ch === ',' || ch === ';') { tokens.push(buf); buf = ''; continue; }
-      if (ch === ':') { buf = ''; continue; }
+      // A group name never holds an address: an `@` or `<` before a top-level
+      // colon is an address the drop would hide, so fail closed (#92 review).
+      if (ch === ':') { if (/[@<]/.test(buf)) flag(); buf = ''; continue; }
       buf += ch;
     }
     if (inQuote || inAngle) flag();
