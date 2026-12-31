@@ -391,6 +391,13 @@ window.addEventListener('message', async (event) => {
       if (deliveredTo) authData.deliveredTo = deliveredTo;
       const replyTo = firstHeader('Reply-To');
       if (replyTo && replyTo.includes('@')) authData.replyTo = replyTo;
+      // Every Reply-To, in order, for the mismatch check (content.js
+      // detectAnyReplyToMismatch()): a sender writes every Reply-To line, so a
+      // same-domain one first must not hide an off-domain one below it.
+      const replyToAll = headerLines
+        .filter(l => l.toLowerCase().startsWith('reply-to:'))
+        .map(l => l.substring('reply-to:'.length).trim());
+      if (replyToAll.length) authData.replyToAll = replyToAll;
       if (firstHeader('X-Google-Group-Id') !== null) authData.googleGroup = true;
       if (['List-Id', 'X-Google-Group-Id', 'Mailing-List'].some(n => firstHeader(n) !== null)) {
         authData.isMailingList = true;

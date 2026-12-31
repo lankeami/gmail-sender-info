@@ -801,8 +801,18 @@
   }
 
   /**
-   * Parse To, Cc, Bcc, Delivered-To, and mailing list headers from raw email headers.
-   * Returns { to, cc, bcc, deliveredTo, isMailingList, googleGroup } with raw header values.
+   * Parse From, To, Cc, Bcc, Delivered-To, Reply-To and mailing-list headers
+   * from a raw header block (pass rawHeaderBlockOf(), never the whole message).
+   * Returns { from, to, cc, bcc, deliveredTo, replyTo, replyToAll,
+   * isMailingList, googleGroup } with raw (unfolded, trimmed) header values,
+   * or null when none is present. deliveredTo is lowercased.
+   * First occurrence wins for from/to/cc/bcc/deliveredTo/replyTo (same as
+   * page-fetch.js firstHeader()): Gmail prepends its own Delivered-To, so a
+   * sender-added one lower in the block must not replace it (#90).
+   * replyToAll keeps every Reply-To value in order for the mismatch check
+   * (detectAnyReplyToMismatch()). isMailingList is true when List-Id,
+   * X-Google-Group-Id or Mailing-List appears on any line; googleGroup when
+   * X-Google-Group-Id does.
    */
   function parseRecipientHeaders(headerText) {
     const unfolded = headerText.replace(/\r?\n[ \t]+/g, ' ');
@@ -813,15 +823,19 @@
       if (lower.startsWith('from:')) {
         if (result.from === undefined) result.from = line.substring('from:'.length).trim();
       } else if (lower.startsWith('to:')) {
-        result.to = line.substring('to:'.length).trim();
+        if (result.to === undefined) result.to = line.substring('to:'.length).trim();
       } else if (lower.startsWith('cc:')) {
-        result.cc = line.substring('cc:'.length).trim();
+        if (result.cc === undefined) result.cc = line.substring('cc:'.length).trim();
       } else if (lower.startsWith('bcc:')) {
-        result.bcc = line.substring('bcc:'.length).trim();
+        if (result.bcc === undefined) result.bcc = line.substring('bcc:'.length).trim();
       } else if (lower.startsWith('delivered-to:')) {
-        result.deliveredTo = line.substring('delivered-to:'.length).trim().toLowerCase();
+        if (result.deliveredTo === undefined) result.deliveredTo = line.substring('delivered-to:'.length).trim().toLowerCase();
       } else if (lower.startsWith('reply-to:')) {
-        result.replyTo = line.substring('reply-to:'.length).trim();
+        const value = line.substring('reply-to:'.length).trim();
+        if (result.replyTo === undefined) result.replyTo = value;
+        // Every Reply-To is kept for the mismatch check: unlike Delivered-To,
+        // no server prepends one, so the first is not more trustworthy.
+        (result.replyToAll = result.replyToAll || []).push(value);
       } else if (lower.startsWith('list-id:') || lower.startsWith('x-google-group-id:') || lower.startsWith('mailing-list:')) {
         result.isMailingList = true;
         if (lower.startsWith('x-google-group-id:')) result.googleGroup = true;
@@ -1410,6 +1424,7 @@
         isMailingList: headerResult.authData.isMailingList || false,
         googleGroup: headerResult.authData.googleGroup === true,
         replyTo: headerResult.authData.replyTo || '',
+        replyToAll: Array.isArray(headerResult.authData.replyToAll) ? headerResult.authData.replyToAll : [],
       };
     } else if (headerBlock) {
       recipientHeaders = parseRecipientHeaders(headerBlock);
@@ -1441,8 +1456,26 @@
       isMailingList,
       listForwarded,
       recipientStatus: detectBccStatus(recipientHeaders),
-      replyToMismatch: detectReplyToMismatch(recipientHeaders?.replyTo, envelopeEmail, listForwarded ? origSender : null),
+      replyToMismatch: detectAnyReplyToMismatch(recipientHeaders, envelopeEmail, listForwarded ? origSender : null),
     };
+  }
+
+  /**
+   * Reply-To mismatch over every Reply-To header (replyToAll), falling back to
+   * the single replyTo. A sender writes every Reply-To line, so a same-domain
+   * one first must not hide an off-domain one below it. Returns the first
+   * mismatch from detectReplyToMismatch(), or null.
+   */
+  function detectAnyReplyToMismatch(recipientHeaders, senderEmail, originalSenderEmail) {
+    if (!recipientHeaders) return null;
+    const values = Array.isArray(recipientHeaders.replyToAll) && recipientHeaders.replyToAll.length
+      ? recipientHeaders.replyToAll
+      : [recipientHeaders.replyTo];
+    for (const value of values) {
+      const mismatch = detectReplyToMismatch(value, senderEmail, originalSenderEmail);
+      if (mismatch) return mismatch;
+    }
+    return null;
   }
 
   // --- Verdict logic ---
@@ -2110,7 +2143,7 @@
     if (!result || result.error) return null;
     let fromValue = '';
     if (result.headers) {
-      const rh = parseRecipientHeaders(result.headers) || {};
+      const rh = parseRecipientHeaders(rawHeaderBlockOf(result.headers)) || {};
       fromValue = rh.from || '';
     } else if (result.authData) {
       fromValue = result.authData.fromHeader || '';
@@ -4286,10 +4319,11 @@
       const debugChecks = computeRecipientChecks(result, envelopeEmail);
       let replyToHeader = null;
       if (result.authData) {
-        replyToHeader = result.authData.replyTo || null;
+        const all = Array.isArray(result.authData.replyToAll) ? result.authData.replyToAll : [];
+        replyToHeader = all.length > 1 ? all.join(' | ') : (result.authData.replyTo || null);
       } else if (result.headers) {
         const rh = parseRecipientHeaders(rawHeaderBlockOf(result.headers));
-        if (rh) replyToHeader = rh.replyTo;
+        if (rh) replyToHeader = rh.replyToAll && rh.replyToAll.length > 1 ? rh.replyToAll.join(' | ') : rh.replyTo;
       }
       const replyToMismatch = debugChecks.replyToMismatch;
       debugLines.push('--- Reply-To ---');
@@ -4311,7 +4345,7 @@
             isMailingList: result.authData.isMailingList || false,
           };
         } else if (result.headers) {
-          rh = parseRecipientHeaders(result.headers);
+          rh = parseRecipientHeaders(rawHeaderBlockOf(result.headers));
         }
         const bccSt = detectBccStatus(rh);
         debugLines.push('--- BCC Detection ---');
