@@ -32,6 +32,20 @@ const gatingLine = treeLines.find(l => l.includes('── original-sender-gating
 check(!/custom-domain Group scores the envelope/.test(gatingLine) || /\bARC\b/.test(gatingLine),
   'CLAUDE.md original-sender-gating.js entry reflects the Google ARC path');
 
+// original-sender-strip-gating.js entry: the cap applies only without ARC proof,
+// and it lists the ARC-proof cases (b3/b4) and the real-fixture runs (g/g2)
+const stripLine = treeLines.find(l => l.includes('── original-sender-strip-gating.js')) || '';
+check(/\bARC\b/.test(stripLine), 'CLAUDE.md original-sender-strip-gating.js entry mentions the Google ARC path');
+check(/\(b3\)/.test(stripLine) && /\(b4\)/.test(stripLine), 'CLAUDE.md original-sender-strip-gating.js entry lists the (b3)/(b4) ARC cases');
+check(/\(g\)/.test(stripLine) && /\(g2\)/.test(stripLine), 'CLAUDE.md original-sender-strip-gating.js entry lists the (g)/(g2) fixture runs');
+
+// Review hardening: AAR cross-check, instance cap and shared header lookup
+check(/ARC-Authentication-Results/.test(read('CLAUDE.md').split('\n').find(l => l.includes("type: 'gsi-analyze-email'")) || '')
+  && /ARC_MAX_INSTANCE/.test(claude) && /headerValues\(\)/.test(claude),
+  'CLAUDE.md documents the ARC-Authentication-Results cross-check, ARC_MAX_INSTANCE and headerValues()');
+check(/ARC-Authentication-Results` with `i=N`/.test(readme), 'README requires Google\'s ARC-Authentication-Results with i=N');
+check(/extractTransitive/.test(claude), 'CLAUDE.md lists the shared extractTransitive helper');
+
 // Message Protocol: listForwarded description names the ARC path
 const protoLine = claudeLines.find(l => l.includes("type: 'gsi-analyze-email'")) || '';
 check(/parseGoogleArcProof\(\)/.test(protoLine), 'Message Protocol listForwarded names parseGoogleArcProof()');
