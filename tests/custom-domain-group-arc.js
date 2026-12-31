@@ -177,6 +177,72 @@ async function expectNotForwarded(label, block, body) {
     await expectNotForwarded('ARC-Seal i=2 in the body', removeAll(fixture, isSeal(2)), seal);
   }
 
+  console.log('13. Original DMARC not pass inside the arc=pass comment');
+  await expectNotForwarded('arc comment dmarc=fail',
+    mutateFirst(fixture, isTopAr, f => f.replace('dmarc=pass fromdomain=notify.cloudflare.com)', 'dmarc=fail fromdomain=notify.cloudflare.com)')));
+  await expectNotForwarded('arc comment dmarc=none',
+    mutateFirst(fixture, isTopAr, f => f.replace('dmarc=pass fromdomain=notify.cloudflare.com)', 'dmarc=none fromdomain=notify.cloudflare.com)')));
+  await expectNotForwarded('arc comment without dmarc',
+    mutateFirst(fixture, isTopAr, f => f.replace(' dmarc=pass fromdomain=notify.cloudflare.com)', ' fromdomain=notify.cloudflare.com)')));
+
+  console.log('14. dmarc=pass / fromdomain only inside a nested comment of the arc=pass comment');
+  await expectNotForwarded('dmarc=pass fromdomain in a nested comment',
+    mutateFirst(fixture, isTopAr, f => f.replace('dmarc=pass fromdomain=notify.cloudflare.com)', '(dmarc=pass fromdomain=notify.cloudflare.com))')));
+  await expectNotForwarded('fromdomain only in a nested comment',
+    mutateFirst(fixture, isTopAr, f => f.replace('dmarc=pass fromdomain=notify.cloudflare.com)', 'dmarc=pass (fromdomain=notify.cloudflare.com))')));
+
+  console.log('15. ARC-Seal uniqueness and tag-list parsing');
+  {
+    const realSeal = fields(fixture).find(isSeal(2));
+    const evilSeal = realSeal.replace('d=google.com', 'd=evil.example');
+    await expectNotForwarded('second ARC-Seal i=2 (d=evil.example) beside the real one',
+      insertAfter(fixture, f => nameOf(f) === 'delivered-to', evilSeal));
+    await expectNotForwarded('real ARC-Seal i=2 changed to d=evil.example, extra d=google.com seal added',
+      insertAfter(mutateFirst(fixture, isSeal(2), f => f.replace('d=google.com', 'd=evil.example')), f => nameOf(f) === 'delivered-to', realSeal));
+    await expectNotForwarded('duplicate d= tag in ARC-Seal i=2 (d=evil.example; d=google.com)',
+      mutateFirst(fixture, isSeal(2), f => f.replace('d=google.com;', 'd=evil.example; d=google.com;')));
+    await expectNotForwarded('duplicate d= tag in ARC-Seal i=2 (d=google.com; d=evil.example)',
+      mutateFirst(fixture, isSeal(2), f => f.replace('d=google.com;', 'd=google.com; d=evil.example;')));
+    await expectNotForwarded('unrelated malformed ARC-Seal: garbage',
+      insertAfter(fixture, f => nameOf(f) === 'delivered-to', 'ARC-Seal: garbage'));
+    await expectNotForwarded('ARC-Seal with a bad tag name',
+      insertAfter(fixture, f => nameOf(f) === 'delivered-to', 'ARC-Seal: i=9; 1bad=x; d=google.com'));
+  }
+
+  console.log('16. parseGoogleArcProof() parser guards (direct)');
+  {
+    const SEAL = (i, d = 'google.com') => `ARC-Seal: i=${i}; a=rsa-sha256; t=1; cv=pass; d=${d}; s=arc; b=x`;
+    const AR = (arc) => `Authentication-Results: mx.google.com; dkim=pass header.i=@example-org.com; ${arc}; dmarc=pass header.from=example-org.com`;
+    const GOOD = 'arc=pass (i=2 spf=pass dmarc=pass fromdomain=notify.cloudflare.com)';
+    const block = (...lines) => lines.join('\n');
+    const table = [
+      ['baseline', block(AR(GOOD), SEAL(2)), { instance: 2, fromDomain: 'notify.cloudflare.com' }],
+      ['fromdomain on another host under the same root is returned as-is', block(AR('arc=pass (i=2 dmarc=pass fromdomain=Cloudflare.com)'), SEAL(2)), { instance: 2, fromDomain: 'cloudflare.com' }],
+      ['two top-level arc= results', block(AR(`${GOOD}; arc=pass (i=2 dmarc=pass fromdomain=notify.cloudflare.com)`), SEAL(2)), null],
+      ['duplicate i= in the comment', block(AR('arc=pass (i=2 i=2 dmarc=pass fromdomain=notify.cloudflare.com)'), SEAL(2)), null],
+      ['duplicate fromdomain= in the comment', block(AR('arc=pass (i=2 dmarc=pass fromdomain=notify.cloudflare.com fromdomain=evil.example)'), SEAL(2)), null],
+      ['i=0', block(AR('arc=pass (i=0 dmarc=pass fromdomain=notify.cloudflare.com)'), SEAL(0)), null],
+      ['i=100', block(AR('arc=pass (i=100 dmarc=pass fromdomain=notify.cloudflare.com)'), SEAL(100)), null],
+      ['quote in the comment text', block(AR('arc=pass (i=2 dmarc=pass "x" fromdomain=notify.cloudflare.com)'), SEAL(2)), null],
+      ['text after the closing paren of the arc comment', block(AR(`${GOOD} trailing`), SEAL(2)), null],
+      ['unbalanced parentheses in the AR value', block(`Authentication-Results: mx.google.com; ${GOOD}; spf=pass (oops`, SEAL(2)), null],
+      ['stray closing paren in the AR value', block(`Authentication-Results: mx.google.com; ) ${GOOD}`, SEAL(2)), null],
+      ['unclosed quote in the AR value', block(`Authentication-Results: mx.google.com; ${GOOD}; spf=pass "oops`, SEAL(2)), null],
+      ['no arc comment', block(AR('arc=pass'), SEAL(2)), null],
+      ['malformed fromdomain', block(AR('arc=pass (i=2 dmarc=pass fromdomain=-bad-.example)'), SEAL(2)), null],
+      ['no Authentication-Results', block(SEAL(2)), null],
+      ['empty input', '', null],
+      ['non-string input', null, null],
+    ];
+    for (const [label, input, expected] of table) {
+      const got = fns.parseGoogleArcProof(input);
+      assert(`parseGoogleArcProof: ${label}`, JSON.stringify(got) === JSON.stringify(expected), got);
+    }
+    // Same-root fromdomain is accepted end to end through getRootDomain().
+    await expectForwarded('fromdomain=cloudflare.com (same root as noreply@notify.cloudflare.com)',
+      mutateFirst(fixture, isTopAr, f => f.replace('fromdomain=notify.cloudflare.com', 'fromdomain=cloudflare.com')));
+  }
+
   console.log('12. Custom-domain envelope without ARC proof still fails closed');
   {
     const r = rawChecks(removeAll(fixture, isSeal(2)));
