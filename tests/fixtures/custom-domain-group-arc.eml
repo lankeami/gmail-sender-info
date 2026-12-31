@@ -1,7 +1,6 @@
 Delivered-To: user@example-org.com
 Received: by 2002:a05:66bc:a415:20b0:370:77b0:16d1 with SMTP id 21-n2csp8819378geb;
         Tue, 29 Dec 2026 17:37:31 -0800 (PST)
-X-Forwarded-Encrypted: i=4; AL+hErE7pEya0hl0rmt4b+u9xqup/rhGKGu62hwI8gyJ6IgsR7ffChIhPJfvMV8ArmzNhQpOT4M=@bollandbranch.com
 X-Received: by 2002:a05:6a00:94c2:b0:8f2:2db8:6bf with SMTP id d2e1a72fcca58-8f274b9f30dmr19195347b3a.7.1798594651033;
         Tue, 29 Dec 2026 17:37:31 -0800 (PST)
 ARC-Seal: i=3; a=rsa-sha256; t=1798594651; cv=pass;
@@ -27,24 +26,24 @@ ARC-Message-Signature: i=3; a=rsa-sha256; c=relaxed/relaxed; d=google.com; s=arc
          z2fQ==;
         dara=google.com
 ARC-Authentication-Results: i=3; mx.google.com;
-       dkim=pass header.i=@bollandbranch.com header.s=google header.b=ub740ubs;
+       dkim=pass header.i=@example-org.com header.s=google header.b=ub740ubs;
        arc=pass (i=2 spf=pass spfdomain=cf-bounce.notify.cloudflare.com dkim=pass dkdomain=notify.cloudflare.com dkim=pass dkdomain=cloudflare-smtp.com dmarc=pass fromdomain=notify.cloudflare.com);
-       spf=pass (google.com: domain of tech-accounts+bncbd5o545h2eprbwwa2hmqmgqe3te3haq@bollandbranch.com designates 209.85.220.69 as permitted sender) smtp.mailfrom=tech-accounts+bncBD5O545H2EPRBWWA2HMQMGQE3TE3HAQ@bollandbranch.com;
-       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=bollandbranch.com;
-       dara=neutral header.i=@bollandbranch.com
-Return-Path: <tech-accounts+bncBD5O545H2EPRBWWA2HMQMGQE3TE3HAQ@bollandbranch.com>
+       spf=pass (google.com: domain of group+bncexample@example-org.com designates 209.85.220.69 as permitted sender) smtp.mailfrom=group+bncEXAMPLE@example-org.com;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=example-org.com;
+       dara=neutral header.i=@example-org.com
+Return-Path: <group+bncEXAMPLE@example-org.com>
 Received: from mail-sor-f69.google.com (mail-sor-f69.google.com. [209.85.220.69])
         by mx.google.com with SMTPS id d2e1a72fcca58-8f2462e7056sor11033046b3a.5.2026.12.29.17.37.30
         for <user@example-org.com>
         (Google Transport Security);
         Tue, 29 Dec 2026 17:37:30 -0800 (PST)
-Received-SPF: pass (google.com: domain of tech-accounts+bncbd5o545h2eprbwwa2hmqmgqe3te3haq@bollandbranch.com designates 209.85.220.69 as permitted sender) client-ip=209.85.220.69;
+Received-SPF: pass (google.com: domain of group+bncexample@example-org.com designates 209.85.220.69 as permitted sender) client-ip=209.85.220.69;
 Authentication-Results: mx.google.com;
-       dkim=pass header.i=@bollandbranch.com header.s=google header.b=ub740ubs;
+       dkim=pass header.i=@example-org.com header.s=google header.b=ub740ubs;
        arc=pass (i=2 spf=pass spfdomain=cf-bounce.notify.cloudflare.com dkim=pass dkdomain=notify.cloudflare.com dkim=pass dkdomain=cloudflare-smtp.com dmarc=pass fromdomain=notify.cloudflare.com);
-       spf=pass (google.com: domain of tech-accounts+bncbd5o545h2eprbwwa2hmqmgqe3te3haq@bollandbranch.com designates 209.85.220.69 as permitted sender) smtp.mailfrom=tech-accounts+bncBD5O545H2EPRBWWA2HMQMGQE3TE3HAQ@bollandbranch.com;
-       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=bollandbranch.com;
-       dara=neutral header.i=@bollandbranch.com
+       spf=pass (google.com: domain of group+bncexample@example-org.com designates 209.85.220.69 as permitted sender) smtp.mailfrom=group+bncEXAMPLE@example-org.com;
+       dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=example-org.com;
+       dara=neutral header.i=@example-org.com
 ARC-Seal: i=2; a=rsa-sha256; t=1798594650; cv=pass;
         d=google.com; s=arc-20260327;
         b=aOhCozI/fy8HJm+26RUmqoLvyiH2D31etWzlLYcyTNJqs4fLIhLWUuCoGwg8HaQ79h
@@ -66,14 +65,14 @@ ARC-Message-Signature: i=2; a=rsa-sha256; c=relaxed/relaxed; d=google.com; s=arc
          k/yrKNMx0274Bd0DSWHDRwFdGewkoFn+G2xe7lL0OFIRHa4rClhKTURAJlTdw3d8cMtk
          tPGIpaHjhSMQd/46yytS+vOb9MUQlE7v08p7+1s/FlBOqVpEWvjVoGjF2RoLY+aNj3Fr
          XEbg==;
-        darn=bollandbranch.com
+        darn=example-org.com
 ARC-Authentication-Results: i=2; mx.google.com;
        dkim=pass header.i=@notify.cloudflare.com header.s=cf-bounce header.b=B8FgYUm+;
        dkim=pass header.i=@cloudflare-smtp.com header.s=cf2024-1 header.b=fn6apq1n;
        spf=pass (google.com: domain of b1aukreaf6xul4gcakszbgvg3kn5mp64zrhyd4wtc5bu3meenega@cf-bounce.notify.cloudflare.com designates 104.30.16.3 as permitted sender) smtp.mailfrom=b1aukreaf6xul4gcakszbgvg3kn5mp64zrhyd4wtc5bu3meenega@cf-bounce.notify.cloudflare.com;
        dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=notify.cloudflare.com
 DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed;
-        d=bollandbranch.com; s=google; t=1798594650; x=1799199450; darn=bollandbranch.com;
+        d=example-org.com; s=google; t=1798594650; x=1799199450; darn=example-org.com;
         h=list-unsubscribe:list-archive:list-help:list-post:list-id
          :mailing-list:precedence:reply-to:x-original-authentication-results
          :x-original-sender:content-type:mime-version:to:subject:date
@@ -98,13 +97,12 @@ X-Google-DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed;
          1sYhayi/rbEtvdSh7loQ11mtLGpLJ4358uOJe8QZsbYhb9Yn+Bo6SjT7z9W9uKwRsh0R
          AoUXAMhVu1ldc+yp7hiO53jMjeGwowFL95Lu+TLnXtTot46xi2L3Sw91NlRKmWLIXwEb
          NQQQ==
-X-Forwarded-Encrypted: i=2; AL+hErE56ndpvGTHkvOgTvft6CWP8Qn9dY4Ntt3+GRx2X9WsSSK4gR0X/hCkpzaE3TGUJh153Ew=@bollandbranch.com
 X-Gm-Message-State: AB4q+uHK+xW9KBvkiO/uQACS3l5LfN8G/VbSrvr65xV2/kzOxtwqP6TL
 	ZZlZHTFau81C8j+XKGqnXSOZLGNhiAFRalhardDv5HPihX54jWSUibjCmKF6SlPgoxlxJErjiAK
 	2JA==
 X-Received: by 2002:a05:6a00:94f2:b0:8f2:2bc5:3ec9 with SMTP id d2e1a72fcca58-8f274c64f74mr20680260b3a.15.1798594650289;
         Tue, 29 Dec 2026 17:37:30 -0800 (PST)
-X-BeenThere: tech-accounts@bollandbranch.com; h="ATskLdf9XxxnxcgMeENLRoZjYQSSkrc5Ft2FFVe9pHO4CHwFWg=="
+X-BeenThere: group@example-org.com; h="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
 Received: by 2002:a05:6a00:6f56:b0:89a:cf94:eb6c with SMTP id
  d2e1a72fcca58-8f2749a7692ls7054532b3a.1; Tue, 29 Dec 2026 17:37:29 -0800 (PST)
 X-Received: by 2002:a05:6a00:2293:b0:8b5:b676:4a90 with SMTP id d2e1a72fcca58-8f274b9f4bbmr19464552b3a.2.1798594649438;
@@ -136,14 +134,13 @@ ARC-Authentication-Results: i=1; mx.google.com;
        dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=notify.cloudflare.com
 Received: from bg-d.cloudflare-smtp.com (bg-d.cloudflare-smtp.com. [104.30.16.3])
         by mx.google.com with ESMTPS id d2e1a72fcca58-8f24667b027si60070935b3a.226.2026.12.29.17.37.28
-        for <tech-accounts@bollandbranch.com>
+        for <group@example-org.com>
         (version=TLS1_3 cipher=TLS_AES_128_GCM_SHA256 bits=128/128);
         Tue, 29 Dec 2026 17:37:29 -0800 (PST)
 Received-SPF: pass (google.com: domain of b1aukreaf6xul4gcakszbgvg3kn5mp64zrhyd4wtc5bu3meenega@cf-bounce.notify.cloudflare.com designates 104.30.16.3 as permitted sender) client-ip=104.30.16.3;
 DKIM2-Signature: i=1; m=1; t=1798594649; d=notify.cloudflare.com; mf=PGIx
 	YXVrcmVhZjZ4dWw0Z2Nha3N6Ymd2ZzNrbjVtcDY0enJoeWQ0d3RjNWJ1M21lZW5lZ2FAY2Yt
-	Ym91bmNlLm5vdGlmeS5jbG91ZGZsYXJlLmNvbT4=; rt=PHRlY2gtYWNjb3VudHNAYm9sbGFu
-	ZGJyYW5jaC5jb20+; s=cf-bounce:rsa-sha256:P9NGnyNYycDISuqRWUpaWMRr4Byp/7LS
+	Ym91bmNlLm5vdGlmeS5jbG91ZGZsYXJlLmNvbT4=; rt=PGdyb3VwQGV4YW1wbGUtb3JnLmNvbT4=; s=cf-bounce:rsa-sha256:P9NGnyNYycDISuqRWUpaWMRr4Byp/7LS
 	c/Y+DOeHEAPUNueeSWicOQ/02jY7zGXqDGeddSdRRhoMjCsUm/hnJInIKxhsfqD3+EQqYIS4
 	vzbaB6mQwgc0bP8p55pgkWg06qdoRZUlKiNU1cbnbF2RaFKTvZxuQHOlxZvbih127xGYyocq
 	LpBua65ID20yXBIOOqyagq7AbNGnMG7wd4Q4BnD1IrdvgXzhvgU3w+OlriCP19w8PkE3m5sR
@@ -152,11 +149,11 @@ DKIM2-Signature: i=1; m=1; t=1798594649; d=notify.cloudflare.com; mf=PGIx
 Message-Instance: m=1; h=sha256:3DGuRxeiltey2hev7z234l1K3fkFA053HlGG9ktT
 	XAQ=:QZwtGSVDvYCiQd6JGin9vnG+26n00pk2JL2sMKZdUTE=;
 Feedback-ID: notify.cloudflare.com:5:4:Cloudflare
-From: "'Cloudflare' via tech-accounts" <tech-accounts@bollandbranch.com>
+From: "'Cloudflare' via group" <group@example-org.com>
 Message-ID: <JYmr58zWJAFq5cWd3BGndVLsl0UU3kOgaQkn@notify.cloudflare.com>
 Date: Wed, 30 Dec 2026 01:37:27 +0000
-Subject: [Incident] Errors on some R2 custom domains
-To: tech-accounts@bollandbranch.com
+Subject: [Incident] Example notification
+To: group@example-org.com
 MIME-Version: 1.0
 Content-Type: multipart/alternative;
  boundary="KstXzq06d30E20dcdm3KAS5muKFeD1qvITI87QWJ"
@@ -170,15 +167,15 @@ X-Original-Authentication-Results: mx.google.com;       dkim=pass
 X-Original-From: Cloudflare <noreply@notify.cloudflare.com>
 Reply-To: Cloudflare <noreply@notify.cloudflare.com>
 Precedence: list
-Mailing-list: list tech-accounts@bollandbranch.com; contact tech-accounts+owners@bollandbranch.com
-List-ID: <tech-accounts.bollandbranch.com>
-X-Spam-Checked-In-Group: tech-accounts@bollandbranch.com
-X-Google-Group-Id: 1066328676814
-List-Post: <https://groups.google.com/a/bollandbranch.com/group/tech-accounts/post>,
- <mailto:tech-accounts@bollandbranch.com>
+Mailing-list: list group@example-org.com; contact group+owners@example-org.com
+List-ID: <group.example-org.com>
+X-Spam-Checked-In-Group: group@example-org.com
+X-Google-Group-Id: 111111111111
+List-Post: <https://groups.google.com/a/example-org.com/group/group/post>,
+ <mailto:group@example-org.com>
 List-Help: <https://knowledge.workspace.google.com/admin/groups/get-started-managing-groups-for-an-organization>,
- <mailto:tech-accounts+help@bollandbranch.com>
-List-Archive: <https://groups.google.com/a/bollandbranch.com/group/tech-accounts/>
-List-Unsubscribe: <mailto:googlegroups-manage+1066328676814+unsubscribe@googlegroups.com>,
- <https://groups.google.com/a/bollandbranch.com/group/tech-accounts/subscribe>
+ <mailto:group+help@example-org.com>
+List-Archive: <https://groups.google.com/a/example-org.com/group/group/>
+List-Unsubscribe: <mailto:googlegroups-manage+111111111111+unsubscribe@googlegroups.com>,
+ <https://groups.google.com/a/example-org.com/group/group/subscribe>
 

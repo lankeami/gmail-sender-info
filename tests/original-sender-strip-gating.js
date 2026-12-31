@@ -404,7 +404,7 @@ function withoutSeal2(block) {
   return result;
 }
 
-const FIXTURE_ENVELOPE = 'tech-accounts@bollandbranch.com';
+const FIXTURE_ENVELOPE = 'group@example-org.com';
 const FIXTURE_ORIGINAL = 'noreply@notify.cloudflare.com';
 
 /**
@@ -425,7 +425,7 @@ async function openFixture(block, mode) {
   }
   const { window } = jsdomBanner.bootBanner(opts);
   jsdomBanner.openMessage(window, {
-    email: FIXTURE_ENVELOPE, messageId: '19b6d0000000a94', subject: '[Incident] Errors on some R2 custom domains',
+    email: FIXTURE_ENVELOPE, messageId: '19b6d0000000a94', subject: '[Incident] Example notification',
   });
   const banner = await jsdomBanner.waitSettledBanner(window);
   if (banner) {
@@ -659,7 +659,7 @@ function replyToPillVisible(banner) {
       check(`${mode}: strip domain is notify.cloudflare.com`, stripDomain(banner) === 'notify.cloudflare.com', stripDomain(banner));
       const via = viaBadge(banner);
       check(`${mode}: via badge is present`, !!via);
-      check(`${mode}: via badge names the group domain`, !!via && via.textContent === 'via bollandbranch.com', via && via.textContent);
+      check(`${mode}: via badge names the group domain`, !!via && via.textContent === 'via example-org.com', via && via.textContent);
       const pill = verdictPill(banner);
       check(`${mode}: verdict pill is not capped to Caution`, !!pill && !pill.classList.contains('gsi-pill-caution'), pill && pill.className);
       check(`${mode}: no relay tooltip`,
@@ -673,7 +673,7 @@ function replyToPillVisible(banner) {
     {
       const banner = await openFixture(withoutSeal2(arcFixture), how);
       check(`${mode} no seal: banner rendered and auth settled`, !!banner);
-      check(`${mode} no seal: strip keeps the group domain`, stripDomain(banner) === 'bollandbranch.com', stripDomain(banner));
+      check(`${mode} no seal: strip keeps the group domain`, stripDomain(banner) === 'example-org.com', stripDomain(banner));
       check(`${mode} no seal: no via badge`, !viaBadge(banner));
       check(`${mode} no seal: claim labelled unverified`, hasClaimLabel(banner, FIXTURE_ORIGINAL));
       check(`${mode} no seal: .gsi-claim-unverified section present`, !!banner && !!banner.querySelector('.gsi-claim-unverified'));

@@ -1,6 +1,6 @@
 /**
  * Assertions for issue #94: a Workspace custom-domain Google Group (e.g.
- * tech-accounts@bollandbranch.com relaying noreply@notify.cloudflare.com) is
+ * group@example-org.com relaying noreply@notify.cloudflare.com) is
  * list-forwarded when Google's ARC chain proves the original post passed
  * DMARC for the X-Original-Sender's domain. All of these must hold:
  *   1. X-Google-Group-Id in the raw header block (googleGroup)
@@ -63,7 +63,7 @@ const fns = new Function(
   `${consts.join('\n')}\n${fnNames.map(n => extractFunction(contentSrc, n, 'content.js')).join('\n')}\nreturn { ${fnNames.join(', ')} };`
 )();
 
-const ENVELOPE = 'tech-accounts@bollandbranch.com';
+const ENVELOPE = 'group@example-org.com';
 const ORIGINAL = 'noreply@notify.cloudflare.com';
 const ARC_CLAUSE = 'arc=pass (i=2 spf=pass spfdomain=cf-bounce.notify.cloudflare.com dkim=pass dkdomain=notify.cloudflare.com dkim=pass dkdomain=cloudflare-smtp.com dmarc=pass fromdomain=notify.cloudflare.com);';
 
@@ -177,7 +177,7 @@ async function expectNotForwarded(label, block, body) {
   console.log('6. arc=pass only in a lower (non-topmost) Authentication-Results');
   await expectNotForwarded('arc=pass in second Authentication-Results',
     insertAfter(dropArcFromTopAr(fixture), isTopAr,
-      `Authentication-Results: mx.google.com;\n       ${ARC_CLAUSE}\n       dmarc=pass (p=NONE) header.from=bollandbranch.com`));
+      `Authentication-Results: mx.google.com;\n       ${ARC_CLAUSE}\n       dmarc=pass (p=NONE) header.from=example-org.com`));
 
   console.log('7. No X-Google-Group-Id');
   await expectNotForwarded('X-Google-Group-Id removed', removeAll(fixture, f => nameOf(f) === 'x-google-group-id'));
