@@ -3,6 +3,7 @@
 ## 2026-12-31
 
 - [7cf9753](https://github.com/lankeami/gmail-sender-info/commit/7cf9753da743f508dd2ff777875afec5458d8f15) Add original-sender strip gating flow test for #87 (red)
+- [86d5555](https://github.com/lankeami/gmail-sender-info/commit/86d555575722d5cd05b2f5dc6172ee16535dfb42) Add docs test for original-sender strip gate and verdict cap (#87) (red)
 
 ## 2026-12-30
 
