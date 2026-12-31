@@ -2325,7 +2325,9 @@
     const recipientChecks = new Promise((resolve) => { resolveRecipientChecks = resolve; });
     if (bannerState) bannerState.recipientChecks = recipientChecks;
 
+    let appliedChecks = null;
     const applyRecipientChecks = (checks) => {
+      appliedChecks = checks || null;
       if (checks && checks.recipientStatus === 'bcc' && pills.bcc) {
         pills.bcc.style.display = '';
       }
@@ -2412,11 +2414,19 @@
       if (bannerState && bannerState.resolvedLogoSource === SOURCE_UNKNOWN && verdictKey === 'trusted') {
         verdictKey = 'caution';
       }
+      // #87: envelope auth proves only the relay when an X-Original-Sender
+      // claim on another domain is not list-forwarded: cap trusted at caution
+      const relay = originalSenderVerdict(verdictKey, envelopeEmail, appliedChecks);
+      verdictKey = relay.verdictKey;
       if (info.homograph?.isHomograph) {
         verdictKey = 'dangerous';
       }
 
       finish(verdictKey);
+      if (relay.claim && verdictKey === 'caution') {
+        pills.verdict.title = `Relay trusted, sender unverified: ${envelopeEmail} passed authentication, `
+          + `but the original sender it names (${relay.claim}) is not verified`;
+      }
     })().finally(() => resolveRecipientChecks(null)); // no-op once checks are applied
   }
 
@@ -2809,6 +2819,36 @@
     const claimedDomain = addressDomain(claimed);
     if (!claimedDomain || claimedDomain === addressDomain(envelopeEmail)) return null;
     return claimed.trim().toLowerCase();
+  }
+
+  /**
+   * The X-Original-Sender claim that the verdict cap and the strip label
+   * treat as unverified (#87): claimedOriginalSender() when the message is
+   * not list-forwarded (recipientChecks.listForwarded !== true) and the
+   * claim's root domain (getRootDomain(addressDomain())) differs from the
+   * envelope's, so a same-org relay on a subdomain (team@lists.company.com
+   * relaying alice@company.com) is not a claim on another organisation.
+   * Otherwise null. The AI prompt keeps the exact-host claimedOriginalSender().
+   */
+  function unverifiedRelayClaim(envelopeEmail, recipientChecks) {
+    if (!recipientChecks || recipientChecks.listForwarded === true) return null;
+    const claimed = claimedOriginalSender(envelopeEmail, recipientChecks);
+    if (!claimed) return null;
+    const envelopeDomain = addressDomain(envelopeEmail);
+    if (envelopeDomain && getRootDomain(addressDomain(claimed)) === getRootDomain(envelopeDomain)) return null;
+    return claimed;
+  }
+
+  /**
+   * Cap the envelope verdict for an unverified X-Original-Sender claim (#87):
+   * a 'trusted' verdict with an unverifiedRelayClaim() becomes 'caution'
+   * (relay trusted, sender unverified). Returns { verdictKey, claim }: claim
+   * is the claimed address only when the cap applied, else null, so the cap
+   * decision and the tooltip come from one evaluation.
+   */
+  function originalSenderVerdict(verdictKey, envelopeEmail, recipientChecks) {
+    const claim = verdictKey === 'trusted' ? unverifiedRelayClaim(envelopeEmail, recipientChecks) : null;
+    return claim ? { verdictKey: 'caution', claim } : { verdictKey, claim: null };
   }
 
   /**
@@ -4320,7 +4360,38 @@
 
       if (!originalSender || !envelopeEmail || originalSender === envelopeEmail) return;
 
-      const origInfo = await requestSenderInfo(originalSender);
+      // #87: the strip shows X-Original-Sender's domain, logo and avatar only
+      // for genuinely list-forwarded mail (debugChecks.listForwarded, the same
+      // gate the AI uses). Otherwise the strip keeps the envelope and the
+      // claim is labelled unverified (strip domain tooltip + details row).
+      if (debugChecks.listForwarded !== true) {
+        const claimed = unverifiedRelayClaim(envelopeEmail, debugChecks);
+        if (!claimed) return;
+        const claimLabel = `Claims original sender ${claimed} (unverified)`;
+        const claimDomainEl = banner.querySelector('.gsi-strip-row .gsi-strip-domain');
+        if (claimDomainEl) claimDomainEl.title = claimLabel;
+
+        const claimSection = document.createElement('div');
+        claimSection.classList.add('gsi-details-section', 'gsi-claim-unverified');
+        const claimHead = document.createElement('div');
+        claimHead.classList.add('gsi-details-label');
+        claimHead.textContent = 'Original Sender — unverified';
+        claimSection.appendChild(claimHead);
+        const claimRow = document.createElement('div');
+        claimRow.classList.add('gsi-details-row');
+        claimRow.textContent = claimLabel;
+        claimSection.appendChild(claimRow);
+        const debugEl = detailsPanelEl.querySelector('.gsi-debug-section');
+        if (debugEl) detailsPanelEl.insertBefore(claimSection, debugEl);
+        else detailsPanelEl.appendChild(claimSection);
+        return;
+      }
+
+      // Past the gate, show exactly the sender the AI scores: the gated
+      // debugChecks.origSender (header block), not a separately parsed value
+      const verifiedOrigSender = aiScoringSender(envelopeEmail, debugChecks);
+      if (!verifiedOrigSender || verifiedOrigSender === envelopeEmail) return;
+      const origInfo = await requestSenderInfo(verifiedOrigSender);
       if (!origInfo) return;
 
       // Update strip row with original sender info
@@ -4336,11 +4407,11 @@
 
         // Update profile image to original sender's photo
         const oldProfile = stripRowEl.querySelector('.gsi-profile-link, .gsi-profile-img');
-        const origProfileResult = extractProfileImageUrl(originalSender);
+        const origProfileResult = extractProfileImageUrl(verifiedOrigSender);
         const profileImg = origProfileResult.url
-          ? createProfileLink(origProfileResult.url, origProfileResult.debug?.dataName || 'Sender profile', originalSender)
-          : createSenderSearchFallback(originalSender, origProfileResult.placeholderUrl);
-        stripRowEl.dataset.gsiProfileSender = originalSender;
+          ? createProfileLink(origProfileResult.url, origProfileResult.debug?.dataName || 'Sender profile', verifiedOrigSender)
+          : createSenderSearchFallback(verifiedOrigSender, origProfileResult.placeholderUrl);
+        stripRowEl.dataset.gsiProfileSender = verifiedOrigSender;
         if (oldProfile) oldProfile.replaceWith(profileImg);
         else {
           const firstDivider = stripRowEl.querySelector('.gsi-strip-divider');
