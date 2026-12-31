@@ -2416,16 +2416,16 @@
       }
       // #87: envelope auth proves only the relay when an X-Original-Sender
       // claim on another domain is not list-forwarded: cap trusted at caution
-      const relayCapped = originalSenderVerdict(verdictKey, envelopeEmail, appliedChecks) !== verdictKey;
-      if (relayCapped) verdictKey = 'caution';
+      const relay = originalSenderVerdict(verdictKey, envelopeEmail, appliedChecks);
+      verdictKey = relay.verdictKey;
       if (info.homograph?.isHomograph) {
         verdictKey = 'dangerous';
       }
 
       finish(verdictKey);
-      if (relayCapped && verdictKey === 'caution') {
+      if (relay.claim && verdictKey === 'caution') {
         pills.verdict.title = `Relay trusted, sender unverified: ${envelopeEmail} passed authentication, `
-          + `but the original sender it names (${claimedOriginalSender(envelopeEmail, appliedChecks)}) is not verified`;
+          + `but the original sender it names (${relay.claim}) is not verified`;
       }
     })().finally(() => resolveRecipientChecks(null)); // no-op once checks are applied
   }
@@ -2822,16 +2822,33 @@
   }
 
   /**
+   * The X-Original-Sender claim that the verdict cap and the strip label
+   * treat as unverified (#87): claimedOriginalSender() when the message is
+   * not list-forwarded (recipientChecks.listForwarded !== true) and the
+   * claim's root domain (getRootDomain(addressDomain())) differs from the
+   * envelope's, so a same-org relay on a subdomain (team@lists.company.com
+   * relaying alice@company.com) is not a claim on another organisation.
+   * Otherwise null. The AI prompt keeps the exact-host claimedOriginalSender().
+   */
+  function unverifiedRelayClaim(envelopeEmail, recipientChecks) {
+    if (!recipientChecks || recipientChecks.listForwarded === true) return null;
+    const claimed = claimedOriginalSender(envelopeEmail, recipientChecks);
+    if (!claimed) return null;
+    const envelopeDomain = addressDomain(envelopeEmail);
+    if (envelopeDomain && getRootDomain(addressDomain(claimed)) === getRootDomain(envelopeDomain)) return null;
+    return claimed;
+  }
+
+  /**
    * Cap the envelope verdict for an unverified X-Original-Sender claim (#87):
-   * when the message is not list-forwarded (recipientChecks.listForwarded !==
-   * true) but carries a claim on another domain (claimedOriginalSender()),
-   * the envelope's auth only proves the relay, so 'trusted' becomes
-   * 'caution' (relay trusted, sender unverified). Any other verdict, and
-   * list-forwarded mail, is returned unchanged.
+   * a 'trusted' verdict with an unverifiedRelayClaim() becomes 'caution'
+   * (relay trusted, sender unverified). Returns { verdictKey, claim }: claim
+   * is the claimed address only when the cap applied, else null, so the cap
+   * decision and the tooltip come from one evaluation.
    */
   function originalSenderVerdict(verdictKey, envelopeEmail, recipientChecks) {
-    if (verdictKey !== 'trusted' || !recipientChecks || recipientChecks.listForwarded === true) return verdictKey;
-    return claimedOriginalSender(envelopeEmail, recipientChecks) ? 'caution' : verdictKey;
+    const claim = verdictKey === 'trusted' ? unverifiedRelayClaim(envelopeEmail, recipientChecks) : null;
+    return claim ? { verdictKey: 'caution', claim } : { verdictKey, claim: null };
   }
 
   /**
@@ -4348,7 +4365,7 @@
       // gate the AI uses). Otherwise the strip keeps the envelope and the
       // claim is labelled unverified (strip domain tooltip + details row).
       if (debugChecks.listForwarded !== true) {
-        const claimed = claimedOriginalSender(envelopeEmail, debugChecks);
+        const claimed = unverifiedRelayClaim(envelopeEmail, debugChecks);
         if (!claimed) return;
         const claimLabel = `Claims original sender ${claimed} (unverified)`;
         const claimDomainEl = banner.querySelector('.gsi-strip-row .gsi-strip-domain');
