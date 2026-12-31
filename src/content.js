@@ -3398,14 +3398,20 @@
 
   /**
    * Gmail's own generic avatar (grey silhouette) for senders with no photo:
-   * an lh*.googleusercontent.com / lh*.google.com URL whose path contains
-   * default-user. Reused as the sender-search fallback image.
+   * an lh*.googleusercontent.com / lh*.google.com URL whose path starts with
+   * /a/default-user, or the mail mask avatar
+   * https://ssl.gstatic.com/ui/v1/icons/mail/profile_mask2.png (exact path, no
+   * query). Reused as the sender-search fallback image.
    */
   function isGoogleDefaultAvatarUrl(src) {
     try {
       const u = new URL(src);
-      return u.protocol === 'https:'
-        && /^lh\d\.(googleusercontent|google)\.com$/.test(u.hostname.toLowerCase())
+      if (u.protocol !== 'https:') return false;
+      const host = u.hostname.toLowerCase();
+      if (host === 'ssl.gstatic.com') {
+        return u.pathname === '/ui/v1/icons/mail/profile_mask2.png' && !u.search && !u.hash;
+      }
+      return /^lh\d\.(googleusercontent|google)\.com$/.test(host)
         && u.pathname.startsWith('/a/default-user');
     } catch { return false; }
   }
