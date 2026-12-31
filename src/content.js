@@ -824,7 +824,11 @@
       } else if (lower.startsWith('delivered-to:')) {
         if (result.deliveredTo === undefined) result.deliveredTo = line.substring('delivered-to:'.length).trim().toLowerCase();
       } else if (lower.startsWith('reply-to:')) {
-        if (result.replyTo === undefined) result.replyTo = line.substring('reply-to:'.length).trim();
+        const value = line.substring('reply-to:'.length).trim();
+        if (result.replyTo === undefined) result.replyTo = value;
+        // Every Reply-To is kept for the mismatch check: unlike Delivered-To,
+        // no server prepends one, so the first is not more trustworthy.
+        (result.replyToAll = result.replyToAll || []).push(value);
       } else if (lower.startsWith('list-id:') || lower.startsWith('x-google-group-id:') || lower.startsWith('mailing-list:')) {
         result.isMailingList = true;
         if (lower.startsWith('x-google-group-id:')) result.googleGroup = true;
@@ -1413,6 +1417,7 @@
         isMailingList: headerResult.authData.isMailingList || false,
         googleGroup: headerResult.authData.googleGroup === true,
         replyTo: headerResult.authData.replyTo || '',
+        replyToAll: Array.isArray(headerResult.authData.replyToAll) ? headerResult.authData.replyToAll : [],
       };
     } else if (headerBlock) {
       recipientHeaders = parseRecipientHeaders(headerBlock);
@@ -1444,8 +1449,26 @@
       isMailingList,
       listForwarded,
       recipientStatus: detectBccStatus(recipientHeaders),
-      replyToMismatch: detectReplyToMismatch(recipientHeaders?.replyTo, envelopeEmail, listForwarded ? origSender : null),
+      replyToMismatch: detectAnyReplyToMismatch(recipientHeaders, envelopeEmail, listForwarded ? origSender : null),
     };
+  }
+
+  /**
+   * Reply-To mismatch over every Reply-To header (replyToAll), falling back to
+   * the single replyTo. A sender writes every Reply-To line, so a same-domain
+   * one first must not hide an off-domain one below it. Returns the first
+   * mismatch from detectReplyToMismatch(), or null.
+   */
+  function detectAnyReplyToMismatch(recipientHeaders, senderEmail, originalSenderEmail) {
+    if (!recipientHeaders) return null;
+    const values = Array.isArray(recipientHeaders.replyToAll) && recipientHeaders.replyToAll.length
+      ? recipientHeaders.replyToAll
+      : [recipientHeaders.replyTo];
+    for (const value of values) {
+      const mismatch = detectReplyToMismatch(value, senderEmail, originalSenderEmail);
+      if (mismatch) return mismatch;
+    }
+    return null;
   }
 
   // --- Verdict logic ---
@@ -4289,10 +4312,11 @@
       const debugChecks = computeRecipientChecks(result, envelopeEmail);
       let replyToHeader = null;
       if (result.authData) {
-        replyToHeader = result.authData.replyTo || null;
+        const all = Array.isArray(result.authData.replyToAll) ? result.authData.replyToAll : [];
+        replyToHeader = all.length > 1 ? all.join(' | ') : (result.authData.replyTo || null);
       } else if (result.headers) {
         const rh = parseRecipientHeaders(rawHeaderBlockOf(result.headers));
-        if (rh) replyToHeader = rh.replyTo;
+        if (rh) replyToHeader = rh.replyToAll && rh.replyToAll.length > 1 ? rh.replyToAll.join(' | ') : rh.replyTo;
       }
       const replyToMismatch = debugChecks.replyToMismatch;
       debugLines.push('--- Reply-To ---');
