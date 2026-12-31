@@ -32,7 +32,11 @@ function extractFunction(filePath, name) {
 // eval is safe here: input is this repo's own committed source, read from
 // disk in a local test harness — never remote or user-supplied data.
 const srcDir = path.join(__dirname, '..', 'src');
-const parseAuthResults = eval('(' + extractFunction(path.join(srcDir, 'content.js'), 'parseAuthResults') + ')');
+// parseAuthResults() reads the topmost header through the shared
+// headerValues() / topmostHeaderValue() helpers, so extract those too.
+const contentFile = path.join(srcDir, 'content.js');
+const parseAuthResults = new Function(['headerValues', 'topmostHeaderValue', 'parseAuthResults']
+  .map(n => extractFunction(contentFile, n)).join('\n') + '\nreturn parseAuthResults;')();
 
 // --- Test helpers ---
 let passed = 0;

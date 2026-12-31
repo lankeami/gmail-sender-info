@@ -651,21 +651,37 @@
   }
 
   /**
+   * Every value of header `name` in a raw header block, in order (topmost
+   * first), unfolded. The name matches case-insensitively at line start with
+   * optional whitespace before the colon (RFC 5322 obs-optional), so a
+   * topmost `Authentication-Results :` is read rather than skipped in favour
+   * of a lower, sender-written one. The one header-name rule for
+   * parseAuthResults(), parseOriginalAuthDmarc() and parseGoogleArcProof(),
+   * so they all pick the same topmost header.
+   */
+  function headerValues(headerText, name) {
+    if (typeof headerText !== 'string' || !headerText) return [];
+    const re = new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&') + '[ \\t]*:', 'i');
+    const out = [];
+    for (const line of headerText.replace(/\r?\n[ \t]+/g, ' ').split(/\r?\n/)) {
+      const m = line.match(re);
+      if (m) out.push(line.slice(m[0].length));
+    }
+    return out;
+  }
+
+  /** The topmost value of header `name` (see headerValues()), or null. */
+  function topmostHeaderValue(headerText, name) {
+    const values = headerValues(headerText, name);
+    return values.length ? values[0] : null;
+  }
+
+  /**
    * Parse Authentication-Results header from raw email headers.
    * Returns { spf, dkim, dmarc, gatewaySpf } with string result values, or null.
    */
   function parseAuthResults(headerText) {
-    // Unfold continuation lines (lines starting with whitespace)
-    const unfolded = headerText.replace(/\r?\n[ \t]+/g, ' ');
-    const lines = unfolded.split(/\r?\n/);
-
-    let authLine = '';
-    for (const line of lines) {
-      if (line.toLowerCase().startsWith('authentication-results:')) {
-        authLine = line.substring('authentication-results:'.length).trim();
-        break;
-      }
-    }
+    const authLine = (topmostHeaderValue(headerText, 'authentication-results') || '').trim();
     if (!authLine) return null;
 
     // Sanitize before splitting: RFC 7601 allows ';' inside quoted strings
@@ -755,19 +771,12 @@
   }
 
   /**
-   * DMARC result and its header.from domain from the topmost
-   * X-Original-Authentication-Results (added by Google Groups for the post it
-   * relays) in a raw header block. Returns { dmarc, headerFrom } (headerFrom
-   * '' when absent) or null when the header is missing. Quoted strings and
-   * comments are removed first, so a header.from inside them is ignored.
+   * DMARC result and its header.from domain from one authentication-results
+   * value (everything after `Name:`). Returns { dmarc, headerFrom } (dmarc
+   * null and headerFrom '' when absent). Quoted strings and comments are
+   * removed first, so a dmarc= or header.from inside them is ignored.
    */
-  function parseOriginalAuthDmarc(headerText) {
-    if (typeof headerText !== 'string') return null;
-    const name = 'x-original-authentication-results:';
-    const unfolded = headerText.replace(/\r?\n[ \t]+/g, ' ');
-    const line = unfolded.split(/\r?\n/).find(l => l.toLowerCase().startsWith(name));
-    if (!line) return null;
-    const value = line.substring(name.length);
+  function dmarcOfResultsValue(value) {
     const parsed = parseAuthResults('Authentication-Results:' + value);
     let bare = value.replace(/"(?:\\.|[^"\\])*"/g, ' ');
     let prev;
@@ -785,6 +794,23 @@
   }
 
   /**
+   * DMARC result and its header.from domain from the topmost
+   * X-Original-Authentication-Results (added by Google Groups for the post it
+   * relays) in a raw header block. Returns { dmarc, headerFrom } (headerFrom
+   * '' when absent) or null when the header is missing. Quoted strings and
+   * comments are removed first, so a header.from inside them is ignored.
+   */
+  function parseOriginalAuthDmarc(headerText) {
+    if (typeof headerText !== 'string') return null;
+    const value = topmostHeaderValue(headerText, 'x-original-authentication-results');
+    if (value === null) return null;
+    return dmarcOfResultsValue(value);
+  }
+
+  /** RFC 8617 section 4.2.1: ARC instance values run from 1 to 50. */
+  const ARC_MAX_INSTANCE = 50;
+
+  /**
    * Google's ARC proof for a Workspace custom-domain Google Group (#94).
    * Reads only the topmost Authentication-Results (same selection as
    * parseAuthResults(): Gmail prepends it on delivery) of an unfolded raw
@@ -792,18 +818,20 @@
    * `arc=pass (i=N ... dmarc=pass fromdomain=D)`: the comment is read with a
    * balanced-paren, escape-aware scan, nested comments are dropped, and it
    * must hold exactly one i=N, exactly one fromdomain=D and only dmarc=pass.
-   * The ARC-Seal with that i=N must be the only one with that instance in the
-   * same header block and carry tag d=google.com (RFC 6376 tag-list parsing,
-   * duplicate tags fail). Returns { instance, fromDomain } (lowercased) or
-   * null; anything ambiguous fails closed.
+   * N must be 1..ARC_MAX_INSTANCE (RFC 8617). The ARC-Seal with that i=N
+   * must be the only one with that instance in the same header block and
+   * carry tag d=google.com (RFC 6376 tag-list parsing, duplicate tags fail).
+   * As defence in depth the summary must agree with the ARC-Authentication-
+   * Results it names: exactly one with i=N, authserv-id mx.google.com, and a
+   * top-level (not commented) dmarc=pass whose header.from is on D's root
+   * domain. Header names are matched by headerValues(). Returns
+   * { instance, fromDomain } (lowercased) or null; anything ambiguous fails
+   * closed.
    */
   function parseGoogleArcProof(headerBlock) {
     if (typeof headerBlock !== 'string' || !headerBlock) return null;
-    const lines = headerBlock.replace(/\r?\n[ \t]+/g, ' ').split(/\r?\n/);
-    const arName = 'authentication-results:';
-    const arLine = lines.find(l => l.toLowerCase().startsWith(arName));
-    if (!arLine) return null;
-    const value = arLine.substring(arName.length);
+    const value = topmostHeaderValue(headerBlock, 'authentication-results');
+    if (value === null) return null;
 
     // Split on top-level ';' (outside quoted strings and comments).
     const segments = [];
@@ -855,7 +883,7 @@
       const key = kv[1].toLowerCase();
       const val = kv[2];
       if (key === 'i') {
-        if (instance !== null || !/^[1-9][0-9]{0,1}$/.test(val)) return null;
+        if (instance !== null || !/^[1-9][0-9]?$/.test(val) || Number(val) > ARC_MAX_INSTANCE) return null;
         instance = Number(val);
       } else if (key === 'fromdomain') {
         if (fromDomain !== null || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i.test(val)) return null;
@@ -868,13 +896,11 @@
     if (instance === null || !fromDomain || !dmarcPass) return null;
 
     // The ARC-Seal for that instance, parsed as a tag-list.
-    const sealName = 'arc-seal:';
     const seals = [];
-    for (const line of lines) {
-      if (!line.toLowerCase().startsWith(sealName)) continue;
+    for (const sealValue of headerValues(headerBlock, 'arc-seal')) {
       const tags = new Map();
       let ok = true;
-      for (const part of line.substring(sealName.length).split(';')) {
+      for (const part of sealValue.split(';')) {
         if (!part.trim()) continue;
         const eq = part.indexOf('=');
         if (eq === -1) { ok = false; break; }
@@ -887,6 +913,17 @@
       if (tags.get('i') === String(instance)) seals.push(tags);
     }
     if (seals.length !== 1 || (seals[0].get('d') || '').toLowerCase() !== 'google.com') return null;
+
+    // Google's ARC-Authentication-Results for that instance must agree.
+    const aarRe = new RegExp('^\\s*i\\s*=\\s*' + instance + '\\s*;');
+    const aars = headerValues(headerBlock, 'arc-authentication-results').filter(v => aarRe.test(v));
+    if (aars.length !== 1) return null;
+    const aarRest = aars[0].replace(aarRe, '');
+    const authservId = aarRest.split(';')[0].trim().toLowerCase();
+    if (authservId !== 'mx.google.com') return null;
+    const aarDmarc = dmarcOfResultsValue(aarRest);
+    if (aarDmarc.dmarc !== 'pass' || !aarDmarc.headerFrom
+      || getRootDomain(aarDmarc.headerFrom) !== getRootDomain(fromDomain)) return null;
     return { instance, fromDomain };
   }
 
@@ -1591,17 +1628,21 @@
     const isMailingList = !!(recipientHeaders && recipientHeaders.isMailingList);
     const envelopeHost = addressDomain(envelopeEmail);
     const envelopeDomain = envelopeHost ? getRootDomain(envelopeHost) : '';
-    const auth = origSender && recipientHeaders && recipientHeaders.googleGroup === true
-      && envelopeDomain === GOOGLE_GROUPS_RELAY_DOMAIN
+    // The topmost Authentication-Results, resolved once for both list terms
+    // (googlegroups.com and custom-domain ARC) so they agree on what
+    // "envelope DMARC pass" means.
+    const topAuth = origSender && recipientHeaders && recipientHeaders.googleGroup === true
       ? resolveAuthResults(headerResult)
       : null;
+    const envelopeDmarcPass = !!(topAuth && topAuth.dmarc === 'pass');
+    const rawBlock = headerResult.authData ? (headerResult.authData.rawHeaderBlock || '') : headerBlock;
     // Google relaying the post does not prove who wrote it: anyone can post
     // to a public group with a From they do not own (e.g. on a p=none
     // domain). The original sender counts only when Google's topmost
     // X-Original-Authentication-Results passed DMARC for its own domain.
     const origHost = addressDomain(origSender);
-    const origAuth = auth && auth.dmarc === 'pass' && origHost
-      ? parseOriginalAuthDmarc(headerResult.authData ? (headerResult.authData.rawHeaderBlock || '') : headerBlock)
+    const origAuth = envelopeDmarcPass && envelopeDomain === GOOGLE_GROUPS_RELAY_DOMAIN && origHost
+      ? parseOriginalAuthDmarc(rawBlock)
       : null;
     const googleGroupsForwarded = !!(origAuth && origAuth.dmarc === 'pass' && origAuth.headerFrom
       && getRootDomain(origAuth.headerFrom) === getRootDomain(origHost));
@@ -1611,12 +1652,7 @@
     // is for X-Original-Sender's root domain, sealed by Google
     // (parseGoogleArcProof()). A separate term, so the googlegroups.com path
     // is unchanged.
-    const arcAuth = origHost && recipientHeaders && recipientHeaders.googleGroup === true
-      ? resolveAuthResults(headerResult)
-      : null;
-    const arcProof = arcAuth && arcAuth.dmarc === 'pass'
-      ? parseGoogleArcProof(headerResult.authData ? (headerResult.authData.rawHeaderBlock || '') : headerBlock)
-      : null;
+    const arcProof = envelopeDmarcPass && origHost ? parseGoogleArcProof(rawBlock) : null;
     const customGroupForwarded = !!(arcProof && getRootDomain(arcProof.fromDomain) === getRootDomain(origHost));
     const listForwarded = googleGroupsForwarded || customGroupForwarded;
 

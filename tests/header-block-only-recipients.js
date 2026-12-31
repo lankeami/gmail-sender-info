@@ -56,7 +56,7 @@ console.log('threadRawMessage reads only the header block');
 const NAMES = [
   'threadRawMessage', 'rawHeaderBlockOf', 'isSentByMeHeaders', 'parseRecipientHeaders', 'parseAddressList',
   'analyzeTimestamps', 'parseHeaderDate', 'timestampDelayThresholdHours', 'getTimestampHeaders',
-  'extractRawHeaderLines', 'resolveAuthResults', 'parseAuthResults',
+  'extractRawHeaderLines', 'resolveAuthResults', 'parseAuthResults', 'headerValues', 'topmostHeaderValue',
 ];
 let threadRawMessage = null;
 try {
