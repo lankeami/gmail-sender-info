@@ -49,7 +49,7 @@ check(capLines.some(l => /reviewVerdicts/.test(l)) || claudeLines.some(l => /rev
   'CLAUDE.md says reviewVerdicts() sees the capped verdict');
 
 // README: sender safety evaluation (Mailing List / Google Groups section)
-const groupsStart = readme.indexOf('Mailing List / Google Groups');
+const groupsStart = readme.search(/^#{2,3} .*Mailing List \/ Google Groups/m); // the heading, not the table-of-contents link
 const afterGroups = groupsStart >= 0 ? readme.slice(groupsStart) : '';
 const nextHeading = afterGroups.slice(1).search(/\n#{2,3} /);
 const groupsSection = nextHeading >= 0 ? afterGroups.slice(0, nextHeading + 1) : afterGroups;
