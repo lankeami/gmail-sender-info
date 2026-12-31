@@ -158,5 +158,38 @@ assert('duplicate keeps first non-empty name',
 assert('duplicate across group and top level removed',
   parseAddressList('Team: a@x.com;, A <a@x.com>'), [A('A', 'a@x.com')]);
 
+console.log('\n=== report.unreadable (fail-closed signal for Reply-To, #92) ===');
+// Each trigger sets report.unreadable; the returned list is the same with or
+// without a report object.
+const UNREADABLE = [
+  ['unclosed quote', '"Collector <a@x.com>, <b@y.com>'],
+  ['unclosed angle bracket', '<a@x.com>, <b@y.com'],
+  ['comment', 'a@x.com (Billing)'],
+  ['rejected token that contains @', 'a@x.com, b@y.com extra'],
+  ['two angle addresses in one token', 'Name <a@x.com> <b@y.com>'],
+  ['unquoted @ beside an angle address', 'b@y.com <a@x.com>'],
+  ['@ before a top-level colon', 'b@y.com: a@x.com;'],
+  ['< before a top-level colon', '<b@y.com>: a@x.com;'],
+];
+for (const [label, value] of UNREADABLE) {
+  const report = {};
+  const withReport = parseAddressList(value, report);
+  assert(`${label}: report.unreadable is true`, report.unreadable, true);
+  assert(`${label}: list unchanged without report`, parseAddressList(value), withReport);
+}
+const READABLE = [
+  ['group name', 'Team: a@x.com, b@y.com;'],
+  ['empty group', 'undisclosed-recipients:;'],
+  ['bare display name', 'Billing Team'],
+  ['quoted name equal to its own address', '"a@x.com" <a@x.com>'],
+  ['parens inside a quoted name', '"Doe (Jr)" <a@x.com>'],
+  ['quoted name with a comma', '"Doe, John" <a@x.com>, b@y.com'],
+];
+for (const [label, value] of READABLE) {
+  const report = {};
+  parseAddressList(value, report);
+  assert(`${label}: report.unreadable stays unset`, report.unreadable, undefined);
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);

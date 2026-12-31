@@ -136,20 +136,26 @@ const any = (value, orig = null) => fns.detectAnyReplyToMismatch({ replyToAll: [
     assert('suffix of a parsed address cannot hide an unparsed one', unreadable(m4), m4);
     // Quote characters inside RFC 5322 comments are ordinary text: a pair of
     // (") comments must not swallow the address between them.
-    const m6 = any('<billing@sender.com>, (") pay@evil.example (")');
-    assert('(") comments cannot hide an address between them', unreadable(m6), m6);
-    const m7 = any('<billing@sender.com>, billing@sender.com ("), pay@evil.example (")');
-    assert('(") comments around a repeated parsed address cannot hide another', unreadable(m7), m7);
-    const m8 = any('Billing <billing@sender.com> pay@evil.example');
-    assert('an unquoted @ outside the angle address is unreadable', unreadable(m8), m8);
-    const m9 = any('<billing@sender.com, pay@evil.example>');
-    assert('two addresses inside one angle pair are unreadable', unreadable(m9), m9);
-    for (const [label, m5] of await bothPaths(['<billing@sender.com>, pay@evil.example (Collector)'])) {
-      assert(`${label}: unparseable second address is unreadable`, unreadable(m5), m5);
+    const m5 = any('<billing@sender.com>, (") pay@evil.example (")');
+    assert('(") comments cannot hide an address between them', unreadable(m5), m5);
+    const m6 = any('<billing@sender.com>, billing@sender.com ("), pay@evil.example (")');
+    assert('(") comments around a repeated parsed address cannot hide another', unreadable(m6), m6);
+    const m7 = any('Billing <billing@sender.com> pay@evil.example');
+    assert('an unquoted @ outside the angle address is unreadable', unreadable(m7), m7);
+    const m8 = any('<billing@sender.com, pay@evil.example>');
+    assert('two addresses inside one angle pair are unreadable', unreadable(m8), m8);
+    for (const [label, m9] of await bothPaths(['<billing@sender.com>, pay@evil.example (Collector)'])) {
+      assert(`${label}: unparseable second address is unreadable`, unreadable(m9), m9);
     }
     for (const [label, m10] of await bothPaths(['<billing@sender.com>, (") pay@evil.example (")'])) {
       assert(`${label}: (") comment pair is unreadable`, unreadable(m10), m10);
     }
+    // A gated original sender excuses its domain only for addresses the parser
+    // read; it cannot clear an unreadable list (#92 review).
+    const m11 = any('<alice@orig.example>, billing@sender.com (x)', 'alice@orig.example');
+    assert('gated original sender does not clear an unreadable list', unreadable(m11), m11);
+    const m12 = any('<billing@sender.com>, "Alice <alice@orig.example>', 'alice@orig.example');
+    assert('gated original sender does not clear an unclosed quote', unreadable(m12), m12);
   }
 
   console.log('9. A Reply-To with no address at all routes no reply: not flagged');
@@ -172,11 +178,9 @@ const any = (value, orig = null) => fns.detectAnyReplyToMismatch({ replyToAll: [
       'pay@evil.example:billing@sender.com;',
     ];
     for (const value of cases) {
-      const m = any(value);
-      assert(`${value} is flagged`, !!m, m);
-      assert(`${value} does not read as clean`, !!m && (m.unreadable === true || m.replyToDomain === 'evil.example'), m);
+      assert(`${value} is unreadable`, unreadable(any(value)), any(value));
       for (const [label, m2] of await bothPaths([value])) {
-        assert(`${label}: ${value} is flagged`, !!m2, m2);
+        assert(`${label}: ${value} is unreadable`, unreadable(m2), m2);
       }
     }
     assert('a plain group name is still skipped', any('Team: billing@sender.com;') === null, any('Team: billing@sender.com;'));
@@ -189,7 +193,10 @@ const any = (value, orig = null) => fns.detectAnyReplyToMismatch({ replyToAll: [
 
   console.log('12. Unclosed angle bracket');
   for (const [label, m] of await bothPaths(['<billing@sender.com>, <pay@evil.example'])) {
-    assert(`${label}: flagged`, !!m && (m.unreadable === true || m.replyToDomain === 'evil.example'), m);
+    // The unclosed `<` still yields pay@evil.example, the first off-domain
+    // address, so the mismatch names it rather than the unreadable sentinel.
+    assert(`${label}: flagged with pay@evil.example`, !!m && m.replyToEmail === 'pay@evil.example'
+      && m.replyToDomain === 'evil.example' && m.unreadable === undefined, m);
   }
 
   console.log('13. rawValue is whitespace-collapsed and capped at 120 characters');
@@ -216,6 +223,23 @@ const any = (value, orig = null) => fns.detectAnyReplyToMismatch({ replyToAll: [
     }
     const m2 = any('"Collector \u202E <billing@sender.com>');
     assert('plain text around a stripped character is kept', !!m2 && m2.rawValue === '"Collector \uFFFD <billing@sender.com>', m2 && m2.rawValue);
+  }
+
+  console.log('15. Parentheses: quoted names stay clean, comments fail closed (#92 review)');
+  {
+    assert('parens inside a quoted display name: not flagged', any('"Doe (Jr)" <a@sender.com>') === null, any('"Doe (Jr)" <a@sender.com>'));
+    assert('parens and a comma inside a quoted name: not flagged',
+      any('"Doe, (Billing)" <a@sender.com>, b@sender.com') === null, any('"Doe, (Billing)" <a@sender.com>, b@sender.com'));
+    // A paren inside the angle address is not a valid address: unreadable.
+    assert('parens inside the angle address: unreadable', unreadable(any('Doe <a(b)@sender.com>')), any('Doe <a(b)@sender.com>'));
+    // Deliberate tradeoff: any RFC 5322 comment fails closed, even around a
+    // same-domain address, since a comment can hide text the parser drops.
+    for (const [label, m] of await bothPaths(['billing@sender.com (Billing Dept)'])) {
+      assert(`${label}: same-domain address with a comment is unreadable (fail closed)`, unreadable(m), m);
+    }
+    for (const [label, m] of await bothPaths(['"Doe (Jr)" <a@sender.com>'])) {
+      assert(`${label}: parens inside a quoted display name are not flagged`, m === null, m);
+    }
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);
