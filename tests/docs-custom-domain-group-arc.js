@@ -29,7 +29,7 @@ for (const f of ['custom-domain-group-arc.js', 'custom-domain-group-arc-fixture.
 
 // original-sender-gating.js entry no longer says a custom-domain Group always scores the envelope
 const gatingLine = treeLines.find(l => l.includes('── original-sender-gating.js')) || '';
-check(!/custom-domain Group scores the envelope/.test(gatingLine) || /ARC/.test(gatingLine),
+check(!/custom-domain Group scores the envelope/.test(gatingLine) || /\bARC\b/.test(gatingLine),
   'CLAUDE.md original-sender-gating.js entry reflects the Google ARC path');
 
 // Message Protocol: listForwarded description names the ARC path
@@ -41,11 +41,11 @@ check(!/custom-domain Groups fail closed\./.test(protoLine), 'Message Protocol n
 
 // Via badge row
 const viaRow = claudeLines.find(l => /^\|\s*Via badge\s*\|/.test(l)) || '';
-check(/ARC/.test(viaRow) && /custom-domain/i.test(viaRow), 'Via badge row covers custom-domain Groups via Google ARC');
+check(/\bARC\b/.test(viaRow) && /custom-domain/i.test(viaRow), 'Via badge row covers custom-domain Groups via Google ARC');
 
 // Original-sender verdict cap
 const capLine = claudeLines.find(l => l.startsWith('**Original-sender verdict cap')) || '';
-check(/ARC/.test(capLine) && /#94|parseGoogleArcProof/.test(capLine), 'Original-sender verdict cap section covers the ARC path (#94)');
+check(/\bARC\b/.test(capLine) && /#94|parseGoogleArcProof/.test(capLine), 'Original-sender verdict cap section covers the ARC path (#94)');
 
 // README: Mailing List / Google Groups section
 const groupsStart = readme.search(/^#{2,3} .*Mailing List \/ Google Groups/m);
