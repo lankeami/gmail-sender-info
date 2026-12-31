@@ -857,11 +857,22 @@
    * from sender-chosen display names, so it uses heuristics and fails closed
    * (`ambiguous`). They run in different worlds and cannot share code; check a
    * fix to one against the other.
+   * Optional `report` object: set `report.unreadable = true` when the value
+   * holds an address this parser could not read unambiguously, so a caller
+   * that must fail closed (detectReplyToMismatch()) can do so without its own
+   * tokenizer: an unclosed quote or angle bracket, a `(` or `)` outside a
+   * quoted string or angle address (an RFC 5322 comment, inside which `"` is
+   * ordinary text), a rejected token that contains `@`, a token with two
+   * angle addresses, or an unquoted `@` beside an angle address (other than
+   * the address itself). A token with no `@` (a group name, a bare display
+   * name) is skipped without setting the flag.
    * @param {string} value - raw header value
+   * @param {{unreadable?: boolean}} [report]
    * @returns {Array<{name: string, email: string}>}
    */
-  function parseAddressList(value) {
+  function parseAddressList(value, report) {
     if (typeof value !== 'string' || !value.trim()) return [];
+    const flag = () => { if (report) report.unreadable = true; };
     const input = value.replace(/\r?\n[ \t]+/g, ' ');
     const EMAIL_RE = /^[^\s@<>()",;:\\]+@[^\s@<>()",;:\\]+$/;
     const ENCODED_WORD = /=\?([^?\s]+)\?([BbQq])\?([^?\s]*)\?=/g;
@@ -925,15 +936,19 @@
       if (ch === '"') { inQuote = true; buf += ch; continue; }
       if (inAngle) { if (ch === '>') inAngle = false; buf += ch; continue; }
       if (ch === '<') { inAngle = true; buf += ch; continue; }
+      if (ch === '(' || ch === ')') flag();
       if (ch === ',' || ch === ';') { tokens.push(buf); buf = ''; continue; }
       if (ch === ':') { buf = ''; continue; }
       buf += ch;
     }
+    if (inQuote || inAngle) flag();
     tokens.push(buf);
 
     function parseToken(token) {
       let display = '';
+      let unquoted = '';
       let angle = null;
+      let angles = 0;
       let q = false;
       for (let i = 0; i < token.length; i++) {
         const ch = token[i];
@@ -947,11 +962,14 @@
         if (ch === '<') {
           const end = token.indexOf('>', i + 1);
           angle = token.slice(i + 1, end === -1 ? token.length : end);
+          angles++;
           i = end === -1 ? token.length : end;
           continue;
         }
         display += ch;
+        unquoted += ch;
       }
+      if (angles > 1) flag();
       let email;
       let name = '';
       if (angle !== null) {
@@ -961,7 +979,11 @@
         email = display;
       }
       email = email.trim().toLowerCase();
-      if (!EMAIL_RE.test(email)) return null;
+      if (!EMAIL_RE.test(email)) {
+        if (token.includes('@')) flag();
+        return null;
+      }
+      if (angle !== null && unquoted.includes('@') && unquoted.trim().toLowerCase() !== email) flag();
       return { name, email };
     }
 
@@ -1369,36 +1391,34 @@
    * sender's is returned.
    * When originalSenderEmail is provided (gated mailing-list forwarding), an
    * address on the original sender's root domain is not a mismatch either.
-   * Fails closed: a value with no parsed address, or with an `@` outside a
-   * quoted display name that no parsed address accounts for (an unclosed
-   * quote, a comment, a token the parser rejects), is a mismatch with
-   * replyToDomain '(unreadable)'.
-   * Returns { replyToEmail, replyToDomain, senderDomain } if mismatched, or null.
+   * Fails closed: when parseAddressList() reports the value unreadable (an
+   * unclosed quote, a comment, a token it rejects that holds an `@`, ...),
+   * the result is a mismatch with `unreadable: true` and the fixed sentinel
+   * '(unreadable)' in replyToEmail and replyToDomain; the sender-written value
+   * goes only in `rawValue`, capped at REPLY_TO_RAW_MAX characters. A value
+   * with no address at all routes no reply and is not a mismatch.
+   * Returns { replyToEmail, replyToDomain, senderDomain[, unreadable, rawValue] }
+   * if mismatched, or null.
    */
   function detectReplyToMismatch(replyTo, senderEmail, originalSenderEmail) {
     if (!replyTo || !senderEmail) return null;
+    const REPLY_TO_RAW_MAX = 120;
     const senderDomain = getRootDomain(senderEmail.split('@')[1]);
     const originalDomain = originalSenderEmail && originalSenderEmail.includes('@')
       ? getRootDomain(originalSenderEmail.split('@')[1])
       : null;
-    const addresses = parseAddressList(replyTo);
+    const report = {};
+    const addresses = parseAddressList(replyTo, report);
     for (const { email } of addresses) {
       const replyToDomain = getRootDomain(email.split('@')[1]);
       if (replyToDomain === senderDomain) continue;
       if (originalDomain && replyToDomain === originalDomain) continue;
       return { replyToEmail: email, replyToDomain, senderDomain };
     }
-    // Every `@` outside a closed quoted string must belong to a parsed address
-    // (matched as a whole token, so a parsed a@b.com cannot account for the
-    // @ of a@b.com.evil.example). An @ in a display name equal to its own
-    // address is covered by the same match.
-    let rest = replyTo.replace(/\r?\n[ \t]+/g, ' ').toLowerCase().replace(/"(?:[^"\\]|\\.)*"/g, ' ');
-    for (const { email } of addresses) {
-      const escaped = email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      rest = rest.replace(new RegExp(`(^|[\\s<>()",;:\\\\])${escaped}(?=$|[\\s<>()",;:\\\\])`, 'g'), '$1');
-    }
-    if (!addresses.length || rest.includes('@')) {
-      return { replyToEmail: replyTo.replace(/\s+/g, ' ').trim().toLowerCase(), replyToDomain: '(unreadable)', senderDomain };
+    if (report.unreadable) {
+      const flat = replyTo.replace(/\s+/g, ' ').trim();
+      const rawValue = flat.length > REPLY_TO_RAW_MAX ? `${flat.slice(0, REPLY_TO_RAW_MAX)}\u2026` : flat;
+      return { replyToEmail: '(unreadable)', replyToDomain: '(unreadable)', senderDomain, unreadable: true, rawValue };
     }
     return null;
   }
@@ -2395,7 +2415,9 @@
       const mismatch = checks && checks.replyToMismatch;
       if (mismatch && pills.replyTo) {
         pills.replyTo.style.display = '';
-        pills.replyTo.title = `Replies go to ${mismatch.replyToEmail} (${mismatch.replyToDomain}) instead of sender (${mismatch.senderDomain})`;
+        pills.replyTo.title = mismatch.unreadable
+          ? `Reply-To list could not be read: ${mismatch.rawValue || ''}. Replies may go to a domain other than the sender's (${mismatch.senderDomain})`
+          : `Replies go to ${mismatch.replyToEmail} (${mismatch.replyToDomain}) instead of sender (${mismatch.senderDomain})`;
       }
       resolveRecipientChecks(checks || null);
     };

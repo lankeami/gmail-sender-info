@@ -624,7 +624,11 @@ function buildAiUserPrompt(data) {
   } else if (data.isEmptyBody) {
     lines.push('Body: (empty)');
   }
-  if (data.replyToMismatch) {
+  if (data.replyToMismatch && data.replyToMismatch.unreadable === true) {
+    // Fixed text: the raw sender-written value (rawValue) never leaves the
+    // untrusted block, and strictEmail() would only print (malformed).
+    lines.push(`Reply-To mismatch: the Reply-To address list could not be read unambiguously; replies may go to a domain other than sender domain ${strictDomain(data.replyToMismatch.senderDomain)}`);
+  } else if (data.replyToMismatch) {
     lines.push(`Reply-To mismatch: replies go to ${strictEmail(data.replyToMismatch.replyToEmail)} (domain: ${strictDomain(data.replyToMismatch.replyToDomain)}) instead of sender domain ${strictDomain(data.replyToMismatch.senderDomain)}`);
   }
   if (data.auth) {
