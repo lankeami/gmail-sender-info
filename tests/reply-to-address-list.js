@@ -1,0 +1,138 @@
+/**
+ * Assertions for issue #92: the Reply-To mismatch check looks at every address
+ * in every Reply-To line, not only the first <...> of each line. RFC 5322
+ * allows several addresses in one Reply-To, and many clients reply to all of
+ * them, so `<billing@sender.com>, <pay@evil.example>` must be flagged. A value
+ * that cannot be read cleanly (no parsed address, or an `@` no parsed address
+ * accounts for) fails closed (flagged). Covers detectReplyToMismatch(),
+ * detectAnyReplyToMismatch() and computeRecipientChecks() on the raw path and
+ * on the HTML path (authData from the real page-fetch.js handler).
+ * Run: node tests/reply-to-address-list.js
+ */
+
+const fs = require('fs');
+const path = require('path');
+const { extractFunction } = require('./helpers/extract-function');
+const { runPageFetchHandler, htmlPage } = require('./helpers/page-fetch-handler');
+
+const contentSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'content.js'), 'utf8');
+
+let passed = 0;
+let failed = 0;
+function assert(name, cond, detail) {
+  if (cond) { console.log(`  PASS: ${name}`); passed++; }
+  else { console.log(`  FAIL: ${name}${detail !== undefined ? ' — ' + JSON.stringify(detail) : ''}`); failed++; }
+}
+
+const NAMES = ['rawHeaderBlockOf', 'parseAuthResults', 'parseOriginalAuthDmarc', 'resolveAuthResults', 'parseMailingListHeaders',
+  'parseRecipientHeaders', 'parseAddressList', 'detectBccStatus', 'detectReplyToMismatch', 'detectAnyReplyToMismatch',
+  'computeRecipientChecks', 'addressDomain'];
+const tldMatch = contentSrc.match(/const MULTI_PART_TLDS = new Set\(\[[\s\S]*?\]\);/);
+if (!tldMatch) throw new Error('MULTI_PART_TLDS not found');
+const relayMatch = contentSrc.match(/const GOOGLE_GROUPS_RELAY_DOMAIN = [^;]+;/);
+const fns = new Function(
+  `${relayMatch ? relayMatch[0] : ''}\n${tldMatch[0]}\n${extractFunction(contentSrc, 'getRootDomain', 'src/content.js')}\n`
+  + `${NAMES.map(n => extractFunction(contentSrc, n, 'src/content.js')).join('\n')}\nreturn { ${NAMES.join(', ')} };`
+)();
+
+const SENDER = 'billing@sender.com';
+const AR = 'Authentication-Results: mx.google.com; spf=pass smtp.mailfrom=sender.com; dkim=pass header.i=@sender.com; dmarc=pass (p=REJECT) header.from=sender.com';
+
+function headerBlock(replyToLines, extra = []) {
+  return [
+    'Delivered-To: me@acme.example',
+    AR,
+    `From: Billing <${SENDER}>`,
+    'To: me@acme.example',
+    'Subject: Invoice',
+    'Date: Mon, 21 Dec 2026 10:00:00 -0800',
+  ].concat(extra, replyToLines.map(v => `Reply-To: ${v}`)).join('\r\n');
+}
+
+const escapeHtml = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** replyToMismatch from computeRecipientChecks() on both paths. */
+async function bothPaths(replyToLines, extra, sender = SENDER) {
+  const block = headerBlock(replyToLines, extra);
+  const raw = fns.computeRecipientChecks({ headers: block }, sender).replyToMismatch;
+  const msg = await runPageFetchHandler(htmlPage(escapeHtml(block)));
+  const html = fns.computeRecipientChecks({ authData: msg && msg.authData }, sender).replyToMismatch;
+  return [['raw path', raw], ['HTML path', html]];
+}
+
+const any = (value, orig = null) => fns.detectAnyReplyToMismatch({ replyToAll: [value] }, SENDER, orig);
+
+(async () => {
+  console.log('1. Second address in one Reply-To line is off-domain');
+  for (const [label, m] of await bothPaths(['<billing@sender.com>, <pay@evil.example>'])) {
+    assert(`${label}: flagged`, !!m, m);
+    assert(`${label}: replyToDomain is evil.example`, m && m.replyToDomain === 'evil.example', m);
+    assert(`${label}: replyToEmail is pay@evil.example`, m && m.replyToEmail === 'pay@evil.example', m);
+    assert(`${label}: senderDomain is sender.com`, m && m.senderDomain === 'sender.com', m);
+  }
+
+  console.log('2. Single-value fallback (no replyToAll)');
+  {
+    const m = fns.detectAnyReplyToMismatch({ replyTo: '<billing@sender.com>, <pay@evil.example>' }, SENDER, null);
+    assert('flagged with evil.example', m && m.replyToDomain === 'evil.example', m);
+    const m2 = fns.detectReplyToMismatch('<billing@sender.com>, <pay@evil.example>', SENDER, null);
+    assert('detectReplyToMismatch alone flags the second address', m2 && m2.replyToEmail === 'pay@evil.example', m2);
+  }
+
+  console.log('3. Quoted display name containing a comma');
+  for (const [label, m] of await bothPaths(['"Doe, John" <a@sender.com>, <x@evil.example>'])) {
+    assert(`${label}: flagged with x@evil.example`, m && m.replyToEmail === 'x@evil.example', m);
+  }
+  assert('quoted comma, all same domain: not flagged', any('"Doe, John" <a@sender.com>, "Roe, Jane" <b@sender.com>') === null);
+
+  console.log('4. RFC 2047 encoded-word display name');
+  assert('encoded name, same domain: not flagged', any('=?UTF-8?B?SsO8cmdlbiwgQmlsbGluZw==?= <billing@sender.com>') === null);
+  {
+    const m = any('=?UTF-8?Q?J=C3=BCrgen?= <billing@sender.com>, =?UTF-8?B?Q29sbGVjdG9y?= <pay@evil.example>');
+    assert('encoded names, second off-domain: flagged', m && m.replyToEmail === 'pay@evil.example', m);
+  }
+
+  console.log('5. Bare addresses separated by commas');
+  for (const [label, m] of await bothPaths(['billing@sender.com, pay@evil.example'])) {
+    assert(`${label}: flagged with a clean domain`, m && m.replyToDomain === 'evil.example' && m.replyToEmail === 'pay@evil.example', m);
+  }
+
+  console.log('6. All addresses on the sender\'s root domain');
+  for (const [label, m] of await bothPaths(['<billing@sender.com>, help@sender.com, "Support" <s@mail.sender.com>'])) {
+    assert(`${label}: not flagged`, m === null, m);
+  }
+  assert('single same-domain address: not flagged', any('Billing <billing@sender.com>') === null);
+  assert('display name equal to its own address: not flagged', any('"billing@sender.com" <billing@sender.com>') === null);
+  assert('repeated same address: not flagged', any('billing@sender.com, billing@sender.com') === null);
+  assert('single off-domain address still flagged', (any('<pay@evil.example>') || {}).replyToDomain === 'evil.example');
+
+  console.log('7. Original sender excuses a domain only when listForwarded');
+  {
+    const m = any('<billing@sender.com>, <alice@orig.example>', 'alice@orig.example');
+    assert('gated original sender excuses its own domain', m === null, m);
+    const m2 = any('<alice@orig.example>, <pay@evil.example>', 'alice@orig.example');
+    assert('gated original sender does not excuse another domain', m2 && m2.replyToDomain === 'evil.example', m2);
+    // Forged X-Original-Sender without list-forwarding evidence: not excused.
+    for (const [label, m3] of await bothPaths(['<billing@sender.com>, <alice@orig.example>'], ['X-Original-Sender: alice@orig.example'])) {
+      assert(`${label}: forged X-Original-Sender does not excuse the second address`, m3 && m3.replyToDomain === 'orig.example', m3);
+    }
+  }
+
+  console.log('8. Unreadable lists fail closed');
+  {
+    const m = any('<billing@sender.com>, pay@evil.example (Collector)');
+    assert('an @ no parsed address accounts for is flagged', !!m, m);
+    const m2 = any('"Collector <billing@sender.com>, <pay@evil.example>');
+    assert('unclosed quote with addresses is flagged', !!m2, m2);
+    const m3 = any('billing@sender.com (pay@evil.example)');
+    assert('address hidden in a comment is flagged', !!m3, m3);
+    const m4 = any('<billing@sender.com>, <a@sender.com.evil.example> (x)');
+    assert('suffix of a parsed address cannot hide an unparsed one', !!m4, m4);
+    for (const [label, m5] of await bothPaths(['<billing@sender.com>, pay@evil.example (Collector)'])) {
+      assert(`${label}: unparseable second address flagged`, !!m5, m5);
+    }
+  }
+
+  console.log(`\n${passed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+})().catch((err) => { console.error(err); process.exit(1); });

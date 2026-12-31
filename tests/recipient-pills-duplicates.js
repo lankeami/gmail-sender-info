@@ -55,6 +55,12 @@ const REPLY_ALL_SAME = block([
   'Reply-To: help@vendor.example',
 ]);
 
+// One Reply-To line listing two addresses, the second off-domain (#92).
+const REPLY_MULTI_ADDRESS = block([
+  'To: me@acme.example',
+  'Reply-To: <billing@vendor.example>, Collector <pay@evil.example>',
+]);
+
 async function bannerFor(source) {
   const { window } = bootBanner(source);
   openMessage(window, { email: SENDER });
@@ -102,6 +108,15 @@ async function sources(headers) {
 
   for (const [label, source] of await sources(REPLY_SECOND_MISMATCH)) {
     console.log(`${label}: duplicate Reply-To, a later one off-domain`);
+    const banner = await bannerFor(source);
+    const pill = await visiblePill(banner, 'REPLY-TO');
+    check(`${label}: Reply-To pill is visible`, !!pill);
+    check(`${label}: Reply-To pill names the off-domain address`,
+      !!pill && pill.title.includes('pay@evil.example'), pill && pill.title);
+  }
+
+  for (const [label, source] of await sources(REPLY_MULTI_ADDRESS)) {
+    console.log(`${label}: one Reply-To line, second address off-domain`);
     const banner = await bannerFor(source);
     const pill = await visiblePill(banner, 'REPLY-TO');
     check(`${label}: Reply-To pill is visible`, !!pill);
