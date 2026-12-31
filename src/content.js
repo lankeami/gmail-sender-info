@@ -3011,7 +3011,8 @@
    * The sender the AI scores: X-Original-Sender (recipientChecks.origSender)
    * only when the message is really list-forwarded (recipientChecks.listForwarded
    * === true: a googlegroups.com envelope with DMARC pass and an original
-   * DMARC pass for the claimed domain, see computeRecipientChecks()),
+   * DMARC pass for the claimed domain, or a Workspace custom-domain Group with
+   * Google-signed ARC proof for the claimed domain, see computeRecipientChecks()),
    * addressDomain() accepts it and its domain differs (case-insensitive) from
    * the envelope's; otherwise the envelope. A forged header alone never wins.
    */
