@@ -32,7 +32,7 @@ function assert(name, cond, detail) {
 const fnSrc = extractFunction(src, 'isSentByMeHeaders');
 assert('isSentByMeHeaders is defined in src/content.js', !!fnSrc);
 if (fnSrc) {
-  const isSentByMe = new Function(`${fnSrc}\nreturn isSentByMeHeaders;`)();
+  const isSentByMe = new Function(`${extractFunction(src, 'rawHeaderBlockOf')}\n${fnSrc}\nreturn isSentByMeHeaders;`)();
   const SENT = 'From: Me <me@acme.com>\r\nTo: bob@globex.com\r\nDate: Mon, 28 Dec 2026 13:00:00 +0000\r\nReceived: by 2002:a05:6a10 with SMTP id x;\r\n Mon, 28 Dec 2026 13:00:01 -0800\r\nSubject: hi\r\n';
   const INBOUND = 'Delivered-To: me@acme.com\r\nReceived: from mx\r\nAuthentication-Results: mx.google.com;\r\n spf=pass smtp.mailfrom=acme.com\r\nFrom: Me <me@acme.com>\r\n';
   const SPOOF_NO_AR = 'Delivered-To: me@acme.com\r\nFrom: Me <me@acme.com>\r\nDate: Mon, 28 Dec 2026 13:00:00 +0000\r\n';

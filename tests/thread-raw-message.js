@@ -31,7 +31,7 @@ function assert(name, cond, detail) {
 }
 
 const NAMES = [
-  'threadRawMessage', 'isSentByMeHeaders', 'parseRecipientHeaders', 'parseAddressList',
+  'threadRawMessage', 'rawHeaderBlockOf', 'isSentByMeHeaders', 'parseRecipientHeaders', 'parseAddressList',
   'analyzeTimestamps', 'parseHeaderDate', 'timestampDelayThresholdHours', 'getTimestampHeaders',
   'extractRawHeaderLines', 'resolveAuthResults', 'parseAuthResults',
 ];

@@ -40,6 +40,7 @@ gmail-sender-info/
 │   ├── lookalike.js              # findLookalike: hyphen, TLD swap, edit distance, confusables skeleton on every label, known <SLD>.<cc> public suffixes, exact match not flagged (node tests/lookalike.js)
 │   ├── thread-raw-message.js     # threadRawMessage: undated records kept (date ''), sentByMe, parsed auth, HTML path, null on error/unreadable From (node tests/thread-raw-message.js)
 │   ├── sent-by-me.js             # isSentByMeHeaders: sent only when the raw header block has no Authentication-Results or Delivered-To; errors and missing blocks fail closed (node tests/sent-by-me.js)
+│   ├── header-block-parity.js    # content.js rawHeaderBlockOf() (raw path, also used by isSentByMeHeaders()) and page-fetch.js extractRawHeaderBlock() (HTML path) end the header block at the same place: the first empty line, never a whitespace-only one; LF, CRLF, mixed endings, folded headers (node tests/header-block-parity.js)
 │   ├── root-domain-parity.js     # getRootDomain in content.js and background.js agree, including com.my / com.co / gob.mx, while registrable pairs (go.tv, co.nu, co.de) collapse to 2 labels, and both MULTI_PART_TLDS lists are identical (node tests/root-domain-parity.js)
 │   ├── display-name-mismatch.js  # displayNameMismatch: address or domain in name flagged, plain names untouched (node tests/display-name-mismatch.js)
 │   ├── people-chip-flow.js       # jsdom: chip states, auto-expand shows only problem rows, INTRO line, body-injected From/Cc ignored (node tests/people-chip-flow.js)
