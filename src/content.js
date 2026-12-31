@@ -1398,14 +1398,17 @@
    * unclosed quote, a comment, a token it rejects that holds an `@`, ...),
    * the result is a mismatch with `unreadable: true` and the fixed sentinel
    * '(unreadable)' in replyToEmail and replyToDomain; the sender-written value
-   * goes only in `rawValue`, capped at REPLY_TO_RAW_MAX characters. A value
+   * goes only in `rawValue`: whitespace collapsed, control, format (bidi,
+   * zero-width) and line/paragraph separator characters replaced with U+FFFD
+   * so a tooltip cannot be visually reordered, then capped at 120
+   * characters (`rawMax`). A value
    * with no address at all routes no reply and is not a mismatch.
    * Returns { replyToEmail, replyToDomain, senderDomain[, unreadable, rawValue] }
    * if mismatched, or null.
    */
   function detectReplyToMismatch(replyTo, senderEmail, originalSenderEmail) {
     if (!replyTo || !senderEmail) return null;
-    const REPLY_TO_RAW_MAX = 120;
+    const rawMax = 120;
     const senderDomain = getRootDomain(senderEmail.split('@')[1]);
     const originalDomain = originalSenderEmail && originalSenderEmail.includes('@')
       ? getRootDomain(originalSenderEmail.split('@')[1])
@@ -1419,8 +1422,8 @@
       return { replyToEmail: email, replyToDomain, senderDomain };
     }
     if (report.unreadable) {
-      const flat = replyTo.replace(/\s+/g, ' ').trim();
-      const rawValue = flat.length > REPLY_TO_RAW_MAX ? `${flat.slice(0, REPLY_TO_RAW_MAX)}\u2026` : flat;
+      const flat = replyTo.replace(/\s+/g, ' ').trim().replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '\uFFFD');
+      const rawValue = flat.length > rawMax ? `${flat.slice(0, rawMax)}\u2026` : flat;
       return { replyToEmail: '(unreadable)', replyToDomain: '(unreadable)', senderDomain, unreadable: true, rawValue };
     }
     return null;
@@ -4378,7 +4381,10 @@
       debugLines.push(`Reply-To: ${replyToHeader || '(not set)'}`);
       if (debugChecks.origSender) debugLines.push(`X-Original-Sender: ${debugChecks.origSender}`);
       debugLines.push(`List-forwarded: ${debugChecks.listForwarded ? 'yes (X-Original-Sender honored)' : 'no'}`);
-      debugLines.push(`Mismatch: ${replyToMismatch ? `YES — replies go to ${replyToMismatch.replyToDomain} instead of ${replyToMismatch.senderDomain}` : 'no'}`);
+      debugLines.push(`Mismatch: ${!replyToMismatch ? 'no'
+        : replyToMismatch.unreadable
+          ? `YES — Reply-To list could not be read unambiguously (sender ${replyToMismatch.senderDomain})`
+          : `YES — replies go to ${replyToMismatch.replyToDomain} instead of ${replyToMismatch.senderDomain}`}`);
 
       // BCC detection diagnostics (compute here since the other IIFE may not have finished)
       {
