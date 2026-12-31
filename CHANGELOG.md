@@ -2,6 +2,7 @@
 
 ## 2026-12-31
 
+- [348bbed](https://github.com/lankeami/gmail-sender-info/commit/348bbedda96e5e17623b4b4b73879435a16f14d8) rawHeaderBlockOf() docstring states only the block boundary; duplicate-header handling is up to each parser (Copilot review)
 - [5f9d96b](https://github.com/lankeami/gmail-sender-info/commit/5f9d96b4fa5648d2ed5955742233838e526fae62) One header-block rule in content.js, raw/HTML path parity test, wider whitespace-line coverage (#89 review)
   - isSentByMeHeaders() calls rawHeaderBlockOf() instead of its own split; docstrings say "first empty line" - tests/header-block-parity.js: rawHeaderBlockOf() and page-fetch.js extractRawHeaderBlock() cut at the same place (whitespace-only lines, LF/CRLF/mixed, folded headers) - original-sender-gating: group headers and To/Delivered-To after a whitespace-only line, LF and mixed-ending empty lines - README and CLAUDE.md describe the empty-line rule
 - [9ea7b30](https://github.com/lankeami/gmail-sender-info/commit/9ea7b307fa4de3d1958ecf47983708bca2a9665b) Raw-path header block ends only at an empty line, so a whitespace-only line cannot hide Reply-To
