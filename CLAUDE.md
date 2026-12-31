@@ -26,6 +26,7 @@ gmail-sender-info/
 │   ├── header-fetch-dedupe.js   # In-flight fetch sharing assertions (node tests/header-fetch-dedupe.js)
 │   ├── security-cache-expiry.js # Cache TTL and size-cap assertions (node tests/security-cache-expiry.js)
 │   ├── html-recipient-headers.js # Header-block-only parsing assertions (node tests/html-recipient-headers.js)
+│   ├── recipient-header-first-wins.js # Raw path (parseRecipientHeaders) and HTML path (page-fetch.js firstHeader()) keep the first Delivered-To/To/Cc/Bcc/Reply-To; a later sender-added Delivered-To cannot hide a BCC; both paths agree (node tests/recipient-header-first-wins.js)
 │   ├── auth-html-spoofing.js     # HTML-path SPF/DKIM/DMARC come only from the topmost Authentication-Results (node tests/auth-html-spoofing.js)
 │   ├── profile-fallback-style.js # .gsi-profile-fallback is 20x20, round, grey glyph, hover matches .gsi-profile-link (node tests/profile-fallback-style.js)
 │   ├── profile-fallback-flow.js  # jsdom: fallback inserted once, replaced by a photo, swapped back on onerror; Groups slot not overwritten by envelope retries (node tests/profile-fallback-flow.js)
