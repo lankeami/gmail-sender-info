@@ -4387,7 +4387,11 @@
         return;
       }
 
-      const origInfo = await requestSenderInfo(originalSender);
+      // Past the gate, show exactly the sender the AI scores: the gated
+      // debugChecks.origSender (header block), not a separately parsed value
+      const verifiedOrigSender = aiScoringSender(envelopeEmail, debugChecks);
+      if (!verifiedOrigSender || verifiedOrigSender === envelopeEmail) return;
+      const origInfo = await requestSenderInfo(verifiedOrigSender);
       if (!origInfo) return;
 
       // Update strip row with original sender info
@@ -4403,11 +4407,11 @@
 
         // Update profile image to original sender's photo
         const oldProfile = stripRowEl.querySelector('.gsi-profile-link, .gsi-profile-img');
-        const origProfileResult = extractProfileImageUrl(originalSender);
+        const origProfileResult = extractProfileImageUrl(verifiedOrigSender);
         const profileImg = origProfileResult.url
-          ? createProfileLink(origProfileResult.url, origProfileResult.debug?.dataName || 'Sender profile', originalSender)
-          : createSenderSearchFallback(originalSender, origProfileResult.placeholderUrl);
-        stripRowEl.dataset.gsiProfileSender = originalSender;
+          ? createProfileLink(origProfileResult.url, origProfileResult.debug?.dataName || 'Sender profile', verifiedOrigSender)
+          : createSenderSearchFallback(verifiedOrigSender, origProfileResult.placeholderUrl);
+        stripRowEl.dataset.gsiProfileSender = verifiedOrigSender;
         if (oldProfile) oldProfile.replaceWith(profileImg);
         else {
           const firstDivider = stripRowEl.querySelector('.gsi-strip-divider');

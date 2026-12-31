@@ -103,13 +103,13 @@ check('banner path still returns false while only the fallback is shown (retries
 check('retry guards still check .gsi-profile-img, not the fallback link',
   (src.match(/!stripRow\.querySelector\('\.gsi-profile-img'\)\) tryAddProfileImage\(\)/g) || []).length === 3);
 
-const origStart = src.indexOf('const origProfileResult = extractProfileImageUrl(originalSender);');
+const origStart = src.indexOf('const origProfileResult = extractProfileImageUrl(verifiedOrigSender);');
 const origEnd = src.indexOf("const domainEl = stripRowEl.querySelector('.gsi-strip-domain');", origStart);
 const origSeg = origStart !== -1 && origEnd !== -1 ? src.slice(origStart, origEnd) : '';
 check('original-sender path found', origSeg.length > 0);
 check('original-sender path inserts the fallback for the original sender when no photo resolves',
-  origSeg.includes('createSenderSearchFallback(originalSender, origProfileResult.placeholderUrl)'));
-const origFallbackIdx = origSeg.indexOf('createSenderSearchFallback(originalSender, origProfileResult.placeholderUrl)');
+  origSeg.includes('createSenderSearchFallback(verifiedOrigSender, origProfileResult.placeholderUrl)'));
+const origFallbackIdx = origSeg.indexOf('createSenderSearchFallback(verifiedOrigSender, origProfileResult.placeholderUrl)');
 check('original-sender fallback replaces the old profile or goes before the first .gsi-strip-divider',
   origFallbackIdx !== -1 &&
   /oldProfile\.replaceWith\(/.test(origSeg) &&

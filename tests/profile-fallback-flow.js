@@ -121,11 +121,11 @@ const links = (row) => row.querySelectorAll('.gsi-profile-link');
 
 // --- Source wiring: original-sender path marks the slot as its own ---
 {
-  const origStart = src.indexOf('const origProfileResult = extractProfileImageUrl(originalSender);');
+  const origStart = src.indexOf('const origProfileResult = extractProfileImageUrl(verifiedOrigSender);');
   const origEnd = src.indexOf("const domainEl = stripRowEl.querySelector('.gsi-strip-domain');", origStart);
   const seg = origStart !== -1 && origEnd !== -1 ? src.slice(origStart, origEnd) : '';
-  check('original-sender path sets stripRowEl.dataset.gsiProfileSender = originalSender',
-    seg.includes('stripRowEl.dataset.gsiProfileSender = originalSender;'));
+  check('original-sender path sets stripRowEl.dataset.gsiProfileSender = verifiedOrigSender',
+    seg.includes('stripRowEl.dataset.gsiProfileSender = verifiedOrigSender;'));
 }
 
 // --- Gmail placeholder avatar: used in the fallback, upgraded in on retry ---
