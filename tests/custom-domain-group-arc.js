@@ -34,7 +34,7 @@ function assert(name, cond, detail) {
 // computeRecipientChecks(), aiScoringSender(), parseGoogleArcProof() and every
 // content.js function and module-level constant they reach (transitively), so
 // a helper the ARC path adds is picked up without listing it here.
-const { fnNames, code } = extractTransitive(contentSrc, ['computeRecipientChecks', 'aiScoringSender', 'parseGoogleArcProof'], 'content.js');
+const { fnNames, code } = extractTransitive(contentSrc, ['computeRecipientChecks', 'aiScoringSender', 'parseGoogleArcProof', 'parseAuthResults', 'parseOriginalAuthDmarc'], 'content.js');
 const fns = new Function(`${code}return { ${fnNames.join(', ')} };`)();
 
 const ENVELOPE = 'group@example-org.com';
@@ -214,7 +214,11 @@ async function expectNotForwarded(label, block, body) {
     const SEAL = (i, d = 'google.com') => `ARC-Seal: i=${i}; a=rsa-sha256; t=1; cv=pass; d=${d}; s=arc; b=x`;
     const AR = (arc) => `Authentication-Results: mx.google.com; dkim=pass header.i=@example-org.com; ${arc}; dmarc=pass header.from=example-org.com`;
     const GOOD = 'arc=pass (i=2 spf=pass dmarc=pass fromdomain=notify.cloudflare.com)';
-    const block = (...lines) => lines.join('\n');
+    // Google's own ARC-Authentication-Results for instance 2 (the AAR the
+    // arc=pass summary must agree with).
+    const AAR = (i = 2, from = 'notify.cloudflare.com', authserv = 'mx.google.com') =>
+      `ARC-Authentication-Results: i=${i}; ${authserv}; dkim=pass header.i=@${from}; dmarc=pass (p=REJECT) header.from=${from}`;
+    const block = (...lines) => [...lines, AAR()].join('\n');
     const table = [
       ['baseline', block(AR(GOOD), SEAL(2)), { instance: 2, fromDomain: 'notify.cloudflare.com' }],
       ['fromdomain on another host under the same root is returned as-is', block(AR('arc=pass (i=2 dmarc=pass fromdomain=Cloudflare.com)'), SEAL(2)), { instance: 2, fromDomain: 'cloudflare.com' }],
@@ -241,6 +245,54 @@ async function expectNotForwarded(label, block, body) {
     // Same-root fromdomain is accepted end to end through getRootDomain().
     await expectForwarded('fromdomain=cloudflare.com (same root as noreply@notify.cloudflare.com)',
       mutateFirst(fixture, isTopAr, f => f.replace('fromdomain=notify.cloudflare.com', 'fromdomain=cloudflare.com')));
+  }
+
+  console.log('17. ARC instance above the RFC 8617 maximum (50)');
+  {
+    const SEAL = (i) => `ARC-Seal: i=${i}; a=rsa-sha256; t=1; cv=pass; d=google.com; s=arc; b=x`;
+    for (const i of [50, 51, 99]) {
+      const b = [`Authentication-Results: mx.google.com; arc=pass (i=${i} dmarc=pass fromdomain=notify.cloudflare.com); dmarc=pass header.from=example-org.com`,
+        SEAL(i), `ARC-Authentication-Results: i=${i}; mx.google.com; dmarc=pass header.from=notify.cloudflare.com`].join('\n');
+      const got = fns.parseGoogleArcProof(b);
+      if (i <= 50) assert(`parseGoogleArcProof: i=${i} is accepted`, !!got && got.instance === i, got);
+      else assert(`parseGoogleArcProof: i=${i} is rejected`, got === null, got);
+    }
+  }
+
+  console.log('18. Header names with whitespace before the colon are still the topmost header');
+  {
+    // A malformed-looking but valid (RFC 5322 obs-optional) topmost
+    // "Authentication-Results :" must not be skipped in favour of a lower one.
+    const topNoArc = `Authentication-Results : mx.google.com; arc=fail (i=2 dmarc=fail fromdomain=notify.cloudflare.com); dmarc=pass header.from=example-org.com`;
+    await expectNotForwarded('topmost "Authentication-Results :" with arc=fail above the real arc=pass AR',
+      insertAfter(fixture, f => nameOf(f) === 'delivered-to', topNoArc));
+    await expectNotForwarded('extra "ARC-Seal :" i=2 d=evil.example beside the real seal',
+      insertAfter(fixture, f => nameOf(f) === 'delivered-to', 'ARC-Seal : i=2; a=rsa-sha256; cv=pass; d=evil.example; s=x; b=x'));
+    const two = 'Authentication-Results\t: mx.google.com; spf=fail; dmarc=fail\nAuthentication-Results: mx.google.com; spf=pass; dmarc=pass';
+    const ar = fns.parseAuthResults(two);
+    assert('parseAuthResults reads the topmost "Authentication-Results\\t:"', !!ar && ar.dmarc === 'fail', ar);
+    const oar = fns.parseOriginalAuthDmarc('X-Original-Authentication-Results : mx.google.com; dmarc=fail header.from=a.example\nX-Original-Authentication-Results: mx.google.com; dmarc=pass header.from=a.example');
+    assert('parseOriginalAuthDmarc reads the topmost "X-Original-Authentication-Results :"', !!oar && oar.dmarc === 'fail', oar);
+  }
+
+  console.log('19. Google\'s ARC-Authentication-Results for instance N must agree with the arc=pass summary');
+  {
+    const isAar = (i) => (f) => nameOf(f) === 'arc-authentication-results' && new RegExp(`^ARC-Authentication-Results:\\s*i=${i};`, 'i').test(f);
+    await expectNotForwarded('ARC-Authentication-Results i=2 removed', removeAll(fixture, isAar(2)));
+    await expectNotForwarded('ARC-Authentication-Results i=2 dmarc=fail',
+      mutateFirst(fixture, isAar(2), f => f.replace('dmarc=pass (p=REJECT', 'dmarc=fail (p=REJECT')));
+    await expectNotForwarded('ARC-Authentication-Results i=2 header.from on another root',
+      mutateFirst(fixture, isAar(2), f => f.replace('header.from=notify.cloudflare.com', 'header.from=evil.example')));
+    await expectNotForwarded('ARC-Authentication-Results i=2 from another authserv-id',
+      mutateFirst(fixture, isAar(2), f => f.replace('i=2; mx.google.com;', 'i=2; mx.evil.example;')));
+    await expectNotForwarded('ARC-Authentication-Results i=2 dmarc=pass only inside a comment',
+      mutateFirst(fixture, isAar(2), f => f.replace('dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=notify.cloudflare.com',
+        'dmarc=fail (dmarc=pass header.from=notify.cloudflare.com) header.from=notify.cloudflare.com')));
+    const realAar = fields(fixture).find(isAar(2));
+    await expectNotForwarded('two ARC-Authentication-Results i=2',
+      insertAfter(fixture, f => nameOf(f) === 'delivered-to', realAar));
+    // The fixture's real AAR i=2 is accepted (section 1), so this only
+    // tightens what counts as proof.
   }
 
   console.log('12. Custom-domain envelope without ARC proof still fails closed');

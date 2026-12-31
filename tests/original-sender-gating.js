@@ -261,9 +261,10 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
     const arcAr = 'Authentication-Results: mx.google.com; dkim=pass header.i=@company.example;\r\n'
       + '       arc=pass (i=2 spf=pass spfdomain=orig.example dkim=pass dkdomain=orig.example dmarc=pass fromdomain=orig.example);\r\n'
       + '       spf=pass smtp.mailfrom=company.example; dmarc=pass (p=QUARANTINE) header.from=company.example';
+    const aar = (i) => `ARC-Authentication-Results: i=${i}; mx.google.com; dkim=pass header.i=@orig.example; dmarc=pass (p=REJECT) header.from=orig.example`;
     const seal = (i, d) => `ARC-Seal: i=${i}; a=rsa-sha256; t=1798594650; cv=pass;\r\n        d=${d}; s=arc-20260327;\r\n        b=c2lnbmF0dXJl`;
     const withProof = (sealDomain, extra = []) => raw([
-      arcAr, seal(2, sealDomain), seal(1, 'google.com'), oarFor('orig.example', 'pass'),
+      arcAr, seal(2, sealDomain), aar(2), seal(1, 'google.com'), aar(1), oarFor('orig.example', 'pass'),
       'From: "\'Alice\' via team" <team@company.example>', 'X-Google-Group-Id: 7',
       'X-Original-Sender: alice@orig.example', 'Reply-To: Alice <alice@orig.example>', ...extra,
     ]);
@@ -277,7 +278,7 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
     assert('ARC-Seal i=2 signed d=evil.example: aiScoringSender returns the envelope', fns.aiScoringSender(env, wrongSeal) === env);
 
     const otherSender = fns.computeRecipientChecks(raw([
-      arcAr, seal(2, 'google.com'), 'From: team@company.example', 'X-Google-Group-Id: 7', 'X-Original-Sender: ceo@bank.example',
+      arcAr, seal(2, 'google.com'), aar(2), 'From: team@company.example', 'X-Google-Group-Id: 7', 'X-Original-Sender: ceo@bank.example',
     ]), env);
     assert('ARC proof for orig.example does not verify an X-Original-Sender on bank.example', otherSender.listForwarded === false, otherSender.listForwarded);
   }

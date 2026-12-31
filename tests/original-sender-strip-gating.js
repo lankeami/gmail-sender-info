@@ -230,12 +230,14 @@ const OAR = (domain) => `X-Original-Authentication-Results: mx.google.com; dkim=
 // Group carries the ARC result of the Google hop that sealed instance 2.
 const AR_ARC = (domain, origDomain) => `Authentication-Results: mx.google.com; dkim=pass header.i=@${domain}; arc=pass (i=2 spf=pass spfdomain=${origDomain} dkim=pass dkdomain=${origDomain} dmarc=pass fromdomain=${origDomain}); spf=pass smtp.mailfrom=${domain}; dmarc=pass (p=REJECT) header.from=${domain}`;
 const SEAL = (i, d) => `ARC-Seal: i=${i}; a=rsa-sha256; t=1798594650; cv=pass; d=${d}; s=arc-20260327; b=c2lnbmF0dXJl`;
+// Google's own ARC-Authentication-Results for that instance.
+const AAR = (i, origDomain) => `ARC-Authentication-Results: i=${i}; mx.google.com; dkim=pass header.i=@${origDomain}; dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=${origDomain}`;
 
 function authData({ from, envelopeDomain, origSender, origDomain, arcProof = false }) {
   return {
     rawHeaderBlock: [
       arcProof ? AR_ARC(envelopeDomain, origDomain) : AR(envelopeDomain),
-      ...(arcProof ? [SEAL(2, 'google.com'), SEAL(1, 'google.com')] : []),
+      ...(arcProof ? [SEAL(2, 'google.com'), AAR(2, origDomain), SEAL(1, 'google.com'), AAR(1, origDomain)] : []),
       OAR(origDomain),
       `From: ${from}`,
       'To: me@example.test',
