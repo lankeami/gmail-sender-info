@@ -1362,24 +1362,45 @@
 
   /**
    * Detect Reply-To domain mismatch against the sender domain.
-   * When originalSenderEmail is provided (mailing-list forwarding), also
-   * compares Reply-To against the original sender — suppresses the warning
-   * when they share the same root domain.
+   * Checks every address in the value: RFC 5322 allows several in one
+   * Reply-To, and many clients reply to all of them, so a same-domain address
+   * first must not hide an off-domain one after it (#92). Addresses come from
+   * parseAddressList(), and the first one whose root domain differs from the
+   * sender's is returned.
+   * When originalSenderEmail is provided (gated mailing-list forwarding), an
+   * address on the original sender's root domain is not a mismatch either.
+   * Fails closed: a value with no parsed address, or with an `@` outside a
+   * quoted display name that no parsed address accounts for (an unclosed
+   * quote, a comment, a token the parser rejects), is a mismatch with
+   * replyToDomain '(unreadable)'.
    * Returns { replyToEmail, replyToDomain, senderDomain } if mismatched, or null.
    */
   function detectReplyToMismatch(replyTo, senderEmail, originalSenderEmail) {
     if (!replyTo || !senderEmail) return null;
-    const replyToMatch = replyTo.match(/<([^>]+)>/) || [null, replyTo];
-    const replyToEmail = (replyToMatch[1] || '').toLowerCase().trim();
-    if (!replyToEmail || !replyToEmail.includes('@')) return null;
-    const replyToDomain = getRootDomain(replyToEmail.split('@')[1]);
     const senderDomain = getRootDomain(senderEmail.split('@')[1]);
-    if (replyToDomain === senderDomain) return null;
-    if (originalSenderEmail && originalSenderEmail.includes('@')) {
-      const originalDomain = getRootDomain(originalSenderEmail.split('@')[1]);
-      if (replyToDomain === originalDomain) return null;
+    const originalDomain = originalSenderEmail && originalSenderEmail.includes('@')
+      ? getRootDomain(originalSenderEmail.split('@')[1])
+      : null;
+    const addresses = parseAddressList(replyTo);
+    for (const { email } of addresses) {
+      const replyToDomain = getRootDomain(email.split('@')[1]);
+      if (replyToDomain === senderDomain) continue;
+      if (originalDomain && replyToDomain === originalDomain) continue;
+      return { replyToEmail: email, replyToDomain, senderDomain };
     }
-    return { replyToEmail, replyToDomain, senderDomain };
+    // Every `@` outside a closed quoted string must belong to a parsed address
+    // (matched as a whole token, so a parsed a@b.com cannot account for the
+    // @ of a@b.com.evil.example). An @ in a display name equal to its own
+    // address is covered by the same match.
+    let rest = replyTo.replace(/\r?\n[ \t]+/g, ' ').toLowerCase().replace(/"(?:[^"\\]|\\.)*"/g, ' ');
+    for (const { email } of addresses) {
+      const escaped = email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      rest = rest.replace(new RegExp(`(^|[\\s<>()",;:\\\\])${escaped}(?=$|[\\s<>()",;:\\\\])`, 'g'), '$1');
+    }
+    if (!addresses.length || rest.includes('@')) {
+      return { replyToEmail: replyTo.replace(/\s+/g, ' ').trim().toLowerCase(), replyToDomain: '(unreadable)', senderDomain };
+    }
+    return null;
   }
 
   /**
@@ -1463,8 +1484,9 @@
   /**
    * Reply-To mismatch over every Reply-To header (replyToAll), falling back to
    * the single replyTo. A sender writes every Reply-To line, so a same-domain
-   * one first must not hide an off-domain one below it. Returns the first
-   * mismatch from detectReplyToMismatch(), or null.
+   * one first must not hide an off-domain one below it, and every address in
+   * each line is checked (detectReplyToMismatch()). Returns the first
+   * mismatch, or null.
    */
   function detectAnyReplyToMismatch(recipientHeaders, senderEmail, originalSenderEmail) {
     if (!recipientHeaders) return null;

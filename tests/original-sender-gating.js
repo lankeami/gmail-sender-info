@@ -35,7 +35,7 @@ function assert(name, cond, detail) {
 }
 
 const NAMES = ['rawHeaderBlockOf', 'parseAuthResults', 'parseOriginalAuthDmarc', 'resolveAuthResults', 'parseMailingListHeaders', 'parseRecipientHeaders',
-  'detectBccStatus', 'detectReplyToMismatch', 'detectAnyReplyToMismatch', 'computeRecipientChecks', 'addressDomain', 'aiScoringSender'];
+  'detectBccStatus', 'parseAddressList', 'detectReplyToMismatch', 'detectAnyReplyToMismatch', 'computeRecipientChecks', 'addressDomain', 'aiScoringSender'];
 // The real getRootDomain and MULTI_PART_TLDS, so root-domain comparisons
 // (googlegroups.com envelope, co.uk original senders) match content.js.
 const tldMatch = contentSrc.match(/const MULTI_PART_TLDS = new Set\(\[[\s\S]*?\]\);/);
