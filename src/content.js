@@ -2325,7 +2325,9 @@
     const recipientChecks = new Promise((resolve) => { resolveRecipientChecks = resolve; });
     if (bannerState) bannerState.recipientChecks = recipientChecks;
 
+    let appliedChecks = null;
     const applyRecipientChecks = (checks) => {
+      appliedChecks = checks || null;
       if (checks && checks.recipientStatus === 'bcc' && pills.bcc) {
         pills.bcc.style.display = '';
       }
@@ -2412,11 +2414,19 @@
       if (bannerState && bannerState.resolvedLogoSource === SOURCE_UNKNOWN && verdictKey === 'trusted') {
         verdictKey = 'caution';
       }
+      // #87: envelope auth proves only the relay when an X-Original-Sender
+      // claim on another domain is not list-forwarded: cap trusted at caution
+      const relayCapped = originalSenderVerdict(verdictKey, envelopeEmail, appliedChecks) !== verdictKey;
+      if (relayCapped) verdictKey = 'caution';
       if (info.homograph?.isHomograph) {
         verdictKey = 'dangerous';
       }
 
       finish(verdictKey);
+      if (relayCapped && verdictKey === 'caution') {
+        pills.verdict.title = `Relay trusted, sender unverified: ${envelopeEmail} passed authentication, `
+          + `but the original sender it names (${claimedOriginalSender(envelopeEmail, appliedChecks)}) is not verified`;
+      }
     })().finally(() => resolveRecipientChecks(null)); // no-op once checks are applied
   }
 
