@@ -13,7 +13,6 @@ const path = require('path');
 const vm = require('vm');
 
 const contentSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'content.js'), 'utf8');
-const pfSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'page-fetch.js'), 'utf8');
 
 let passed = 0;
 let failed = 0;
@@ -24,6 +23,7 @@ function assert(name, cond, detail) {
 
 const { extractFunction } = require('./helpers/extract-function');
 const extractContentFunction = (name) => extractFunction(contentSrc, name, 'src/content.js');
+const { runPageFetchHandler, htmlPage } = require('./helpers/page-fetch-handler');
 
 const sandbox = vm.createContext({});
 vm.runInContext(
@@ -32,39 +32,6 @@ vm.runInContext(
 );
 const parseRecipientHeaders = sandbox.parseRecipientHeaders;
 const detectBccStatus = sandbox.detectBccStatus;
-
-/** Run page-fetch.js's gsi-fetch-headers handler on an HTML "Show original" page. */
-async function runPageFetchHandler(html) {
-  const listeners = [];
-  const posted = [];
-  const win = {
-    location: { origin: 'https://mail.google.com', pathname: '/mail/u/0/' },
-    addEventListener: (type, fn) => { if (type === 'message') listeners.push(fn); },
-    postMessage: (msg) => posted.push(msg),
-  };
-  win.window = win;
-  const ctx = vm.createContext({
-    window: win, document: { querySelector: () => null }, console, URL, setTimeout, clearTimeout,
-    fetch: async () => ({ ok: true, text: async () => html }),
-  });
-  vm.runInContext(pfSrc, ctx);
-  for (const listener of listeners) {
-    await listener({ source: win, data: { type: 'gsi-fetch-headers', messageId: 'test', requestId: 1 } });
-  }
-  return posted.find(m => m.type === 'gsi-headers-result' && m.requestId === 1);
-}
-
-function htmlPage(headerBlock, body = 'Body text.') {
-  return [
-    '<html><head><title>Show original</title></head><body>',
-    '<pre class="raw_message_text" id="raw_message_text">',
-    headerBlock,
-    '',
-    body,
-    '</pre>',
-    '</body></html>',
-  ].join('\n');
-}
 
 /** Map HTML-path authData to the same shape content.js builds for detectBccStatus. */
 function htmlRecipientHeaders(authData) {

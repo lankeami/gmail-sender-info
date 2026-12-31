@@ -21,13 +21,14 @@ gmail-sender-info/
 │   └── caution.svg         # Amber warning triangle fallback
 ├── docs/superpowers/specs/  # Design specs, incl. 2026-12-29-thread-participants-design.md and its UI sketch (-sketch.png)
 ├── tests/
-│   ├── helpers/                 # Shared test helpers, not run directly (CI runs tests/*.js only): extract-function.js (brace-matching function extractor for src/ files), jsdom-banner.js (bootBanner / openMessage / waitSettledBanner / findPill / waitFor: drives the real content-script banner in jsdom on the raw `headers` or HTML `authData` path)
+│   ├── helpers/                 # Shared test helpers, not run directly (CI runs tests/*.js only): extract-function.js (brace-matching function extractor for src/ files), page-fetch-handler.js (runPageFetchHandler / htmlPage: HTML-path authData from the real page-fetch.js handler), jsdom-banner.js (bootBanner / openMessage / waitSettledBanner / findPill / waitFor: drives the real content-script banner in jsdom on the raw `headers` or HTML `authData` path)
 │   ├── parse-auth-results.js    # Auth-results parser assertions (node tests/parse-auth-results.js); extracts the parsers from src/ at runtime
 │   ├── timestamp-anomaly.js     # Date vs Received delay detection assertions (node tests/timestamp-anomaly.js)
 │   ├── header-fetch-dedupe.js   # In-flight fetch sharing assertions (node tests/header-fetch-dedupe.js)
 │   ├── security-cache-expiry.js # Cache TTL and size-cap assertions (node tests/security-cache-expiry.js)
 │   ├── html-recipient-headers.js # Header-block-only parsing assertions (node tests/html-recipient-headers.js)
 │   ├── recipient-header-first-wins.js # Raw path (parseRecipientHeaders) and HTML path (page-fetch.js firstHeader()) keep the first Delivered-To/To/Cc/Bcc/Reply-To; a later sender-added Delivered-To cannot hide a BCC; both paths agree (node tests/recipient-header-first-wins.js)
+│   ├── recipient-pills-duplicates.js # jsdom, raw `headers` and HTML `authData` (real page-fetch.js handler): banner BCC pill stays visible with a sender-added Delivered-To; Reply-To pill on duplicate Reply-To headers (node tests/recipient-pills-duplicates.js)
 │   ├── auth-html-spoofing.js     # HTML-path SPF/DKIM/DMARC come only from the topmost Authentication-Results (node tests/auth-html-spoofing.js)
 │   ├── profile-fallback-style.js # .gsi-profile-fallback is 20x20, round, grey glyph, hover matches .gsi-profile-link (node tests/profile-fallback-style.js)
 │   ├── profile-fallback-flow.js  # jsdom: fallback inserted once, replaced by a photo, swapped back on onerror; Groups slot not overwritten by envelope retries (node tests/profile-fallback-flow.js)
