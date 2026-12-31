@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-31
+
+- [7cf9753](https://github.com/lankeami/gmail-sender-info/commit/7cf9753da743f508dd2ff777875afec5458d8f15) Add original-sender strip gating flow test for #87 (red)
+
 ## 2026-12-30
 
 - [597dfcc](https://github.com/lankeami/gmail-sender-info/commit/597dfcc5e5d51899f5167b513c2e60129969c6c2) Docs: single scored-sender extraction; tests: negative omitted counts and combined link notes (#84 review round 2)
