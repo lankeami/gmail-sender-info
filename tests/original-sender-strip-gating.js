@@ -271,7 +271,50 @@ function verdictPill(banner) {
 
 const searchSuffix = (addr) => 'from%3A' + encodeURIComponent(addr);
 
+function extractFunction(source, name) {
+  const marker = `function ${name}(`;
+  const start = source.indexOf(marker);
+  if (start === -1) return null;
+  let depth = 0;
+  for (let i = source.indexOf('{', start); i < source.length; i++) {
+    if (source[i] === '{') depth++;
+    else if (source[i] === '}' && --depth === 0) return source.slice(start, i + 1);
+  }
+  return null;
+}
+
+// Unit: originalSenderVerdict(verdictKey, envelopeEmail, recipientChecks)
+// caps a Trusted envelope verdict at Caution when the message carries an
+// X-Original-Sender claim on another domain that is not list-forwarded
+// (relay trusted, sender unverified); list-forwarded mail keeps its verdict.
+function unitVerdictHelper() {
+  console.log('(unit) originalSenderVerdict caps an unverified claim, keeps list-forwarded mail');
+  const helperSrc = extractFunction(contentSource, 'originalSenderVerdict');
+  check('originalSenderVerdict exists in content.js', !!helperSrc);
+  if (!helperSrc) return;
+  const fns = new Function(
+    `${extractFunction(contentSource, 'addressDomain')}\n${extractFunction(contentSource, 'claimedOriginalSender')}\n${helperSrc}\nreturn { originalSenderVerdict };`
+  )();
+  const v = fns.originalSenderVerdict;
+  const forged = { origSender: 'ceo@bank.com', listForwarded: false };
+  check('envelope pass + unverified claim on another domain -> caution',
+    v('trusted', 'ceo@attacker.com', forged) === 'caution', v('trusted', 'ceo@attacker.com', forged));
+  const relay = { origSender: 'alice@external.example', listForwarded: false };
+  check('Workspace custom-domain relay -> caution',
+    v('trusted', 'group@company.com', relay) === 'caution', v('trusted', 'group@company.com', relay));
+  const genuine = { origSender: 'alice@orig.example', listForwarded: true };
+  check('list-forwarded mail stays trusted',
+    v('trusted', 'team@googlegroups.com', genuine) === 'trusted', v('trusted', 'team@googlegroups.com', genuine));
+  check('no claim stays trusted', v('trusted', 'a@x.com', { origSender: null, listForwarded: false }) === 'trusted');
+  check('claim on the envelope domain stays trusted',
+    v('trusted', 'a@x.com', { origSender: 'b@x.com', listForwarded: false }) === 'trusted');
+  check('dangerous is never lowered', v('dangerous', 'ceo@attacker.com', forged) === 'dangerous');
+  check('missing recipientChecks leaves the verdict', v('trusted', 'a@x.com', null) === 'trusted');
+}
+
 (async () => {
+  unitVerdictHelper();
+
   console.log('(a) Forged X-Original-Sender on an attacker DMARC-pass domain (self-added X-Google-Group-Id)');
   {
     const session = boot();
