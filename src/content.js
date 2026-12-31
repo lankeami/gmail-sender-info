@@ -4320,6 +4320,33 @@
 
       if (!originalSender || !envelopeEmail || originalSender === envelopeEmail) return;
 
+      // #87: the strip shows X-Original-Sender's domain, logo and avatar only
+      // for genuinely list-forwarded mail (debugChecks.listForwarded, the same
+      // gate the AI uses). Otherwise the strip keeps the envelope and the
+      // claim is labelled unverified (strip domain tooltip + details row).
+      if (debugChecks.listForwarded !== true) {
+        const claimed = claimedOriginalSender(envelopeEmail, debugChecks);
+        if (!claimed) return;
+        const claimLabel = `Claims original sender ${claimed} (unverified)`;
+        const claimDomainEl = banner.querySelector('.gsi-strip-row .gsi-strip-domain');
+        if (claimDomainEl) claimDomainEl.title = claimLabel;
+
+        const claimSection = document.createElement('div');
+        claimSection.classList.add('gsi-details-section', 'gsi-claim-unverified');
+        const claimHead = document.createElement('div');
+        claimHead.classList.add('gsi-details-label');
+        claimHead.textContent = 'Original Sender — unverified';
+        claimSection.appendChild(claimHead);
+        const claimRow = document.createElement('div');
+        claimRow.classList.add('gsi-details-row');
+        claimRow.textContent = claimLabel;
+        claimSection.appendChild(claimRow);
+        const debugEl = detailsPanelEl.querySelector('.gsi-debug-section');
+        if (debugEl) detailsPanelEl.insertBefore(claimSection, debugEl);
+        else detailsPanelEl.appendChild(claimSection);
+        return;
+      }
+
       const origInfo = await requestSenderInfo(originalSender);
       if (!origInfo) return;
 
