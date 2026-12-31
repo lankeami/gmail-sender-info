@@ -745,9 +745,8 @@
    * as Reply-To. This is the one header-block rule in content.js
    * (isSentByMeHeaders() uses it too), and it must match page-fetch.js
    * extractRawHeaderBlock(); tests/header-block-parity.js checks both.
-   * Header parsing reads the first occurrence of each header, and Gmail
-   * prepends Authentication-Results / Delivered-To, so body lines pulled into
-   * the block of a malformed message can only add signals, never replace them.
+   * This function only fixes where the block ends; how a repeated header is
+   * read is up to each parser.
    */
   function rawHeaderBlockOf(text) {
     if (typeof text !== 'string') return '';
