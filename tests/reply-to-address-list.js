@@ -26,7 +26,7 @@ function assert(name, cond, detail) {
   else { console.log(`  FAIL: ${name}${detail !== undefined ? ' — ' + JSON.stringify(detail) : ''}`); failed++; }
 }
 
-const NAMES = ['rawHeaderBlockOf', 'parseAuthResults', 'parseOriginalAuthDmarc', 'resolveAuthResults', 'parseMailingListHeaders',
+const NAMES = ['rawHeaderBlockOf', 'parseAuthResults', 'parseOriginalAuthDmarc', 'parseGoogleArcProof', 'resolveAuthResults', 'parseMailingListHeaders',
   'parseRecipientHeaders', 'parseAddressList', 'detectBccStatus', 'detectReplyToMismatch', 'detectAnyReplyToMismatch',
   'computeRecipientChecks', 'addressDomain'];
 const tldMatch = contentSrc.match(/const MULTI_PART_TLDS = new Set\(\[[\s\S]*?\]\);/);

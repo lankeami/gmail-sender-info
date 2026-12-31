@@ -785,6 +785,112 @@
   }
 
   /**
+   * Google's ARC proof for a Workspace custom-domain Google Group (#94).
+   * Reads only the topmost Authentication-Results (same selection as
+   * parseAuthResults(): Gmail prepends it on delivery) of an unfolded raw
+   * header block and takes its one top-level `arc=` result, which must be
+   * `arc=pass (i=N ... dmarc=pass fromdomain=D)`: the comment is read with a
+   * balanced-paren, escape-aware scan, nested comments are dropped, and it
+   * must hold exactly one i=N, exactly one fromdomain=D and only dmarc=pass.
+   * The ARC-Seal with that i=N must be the only one with that instance in the
+   * same header block and carry tag d=google.com (RFC 6376 tag-list parsing,
+   * duplicate tags fail). Returns { instance, fromDomain } (lowercased) or
+   * null; anything ambiguous fails closed.
+   */
+  function parseGoogleArcProof(headerBlock) {
+    if (typeof headerBlock !== 'string' || !headerBlock) return null;
+    const lines = headerBlock.replace(/\r?\n[ \t]+/g, ' ').split(/\r?\n/);
+    const arName = 'authentication-results:';
+    const arLine = lines.find(l => l.toLowerCase().startsWith(arName));
+    if (!arLine) return null;
+    const value = arLine.substring(arName.length);
+
+    // Split on top-level ';' (outside quoted strings and comments).
+    const segments = [];
+    let seg = '';
+    let depth = 0;
+    let inQuote = false;
+    for (let i = 0; i < value.length; i++) {
+      const ch = value[i];
+      if (ch === '\\') { seg += value.substr(i, 2); i++; continue; }
+      if (inQuote) { if (ch === '"') inQuote = false; seg += ch; continue; }
+      if (depth === 0 && ch === '"') inQuote = true;
+      else if (ch === '(') depth++;
+      else if (ch === ')') { if (depth === 0) return null; depth--; }
+      else if (ch === ';' && depth === 0) { segments.push(seg); seg = ''; continue; }
+      seg += ch;
+    }
+    if (depth !== 0 || inQuote) return null;
+    segments.push(seg);
+
+    const arcSegs = segments.filter(s => /^\s*arc\s*=/i.test(s));
+    if (arcSegs.length !== 1) return null;
+    const m = arcSegs[0].match(/^\s*arc\s*=\s*pass\s*\(/i);
+    if (!m) return null;
+    // Balanced scan of the comment that follows arc=pass; nested comments
+    // are left out of its top-level text.
+    const rest = arcSegs[0].slice(m[0].length);
+    let text = '';
+    let level = 1;
+    let end = -1;
+    for (let i = 0; i < rest.length; i++) {
+      const ch = rest[i];
+      if (ch === '\\') { if (level === 1) text += ' '; i++; continue; }
+      if (ch === '(') { level++; text += ' '; continue; }
+      if (ch === ')') {
+        level--;
+        if (level === 0) { end = i; break; }
+        continue;
+      }
+      if (level === 1) text += ch;
+    }
+    if (end === -1 || rest.slice(end + 1).trim() !== '' || text.includes('"')) return null;
+
+    let instance = null;
+    let fromDomain = null;
+    let dmarcPass = false;
+    for (const tok of text.trim().split(/\s+/)) {
+      const kv = tok.match(/^([a-z0-9.-]+)=(.*)$/i);
+      if (!kv) continue;
+      const key = kv[1].toLowerCase();
+      const val = kv[2];
+      if (key === 'i') {
+        if (instance !== null || !/^[1-9][0-9]{0,1}$/.test(val)) return null;
+        instance = Number(val);
+      } else if (key === 'fromdomain') {
+        if (fromDomain !== null || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i.test(val)) return null;
+        fromDomain = val.toLowerCase();
+      } else if (key === 'dmarc') {
+        if (val.toLowerCase() !== 'pass') return null;
+        dmarcPass = true;
+      }
+    }
+    if (instance === null || !fromDomain || !dmarcPass) return null;
+
+    // The ARC-Seal for that instance, parsed as a tag-list.
+    const sealName = 'arc-seal:';
+    const seals = [];
+    for (const line of lines) {
+      if (!line.toLowerCase().startsWith(sealName)) continue;
+      const tags = new Map();
+      let ok = true;
+      for (const part of line.substring(sealName.length).split(';')) {
+        if (!part.trim()) continue;
+        const eq = part.indexOf('=');
+        if (eq === -1) { ok = false; break; }
+        const name = part.slice(0, eq).trim().toLowerCase();
+        if (!/^[a-z][a-z0-9_]*$/.test(name) || tags.has(name)) { ok = false; break; }
+        tags.set(name, part.slice(eq + 1).replace(/\s+/g, ''));
+      }
+      // A seal that cannot be parsed might be the one for this instance.
+      if (!ok) return null;
+      if (tags.get('i') === String(instance)) seals.push(tags);
+    }
+    if (seals.length !== 1 || (seals[0].get('d') || '').toLowerCase() !== 'google.com') return null;
+    return { instance, fromDomain };
+  }
+
+  /**
    * Parse X-Original-Sender from raw email headers (non-HTML path).
    * Returns { originalSender } or null.
    */
@@ -1497,8 +1603,22 @@
     const origAuth = auth && auth.dmarc === 'pass' && origHost
       ? parseOriginalAuthDmarc(headerResult.authData ? (headerResult.authData.rawHeaderBlock || '') : headerBlock)
       : null;
-    const listForwarded = !!(origAuth && origAuth.dmarc === 'pass' && origAuth.headerFrom
+    const googleGroupsForwarded = !!(origAuth && origAuth.dmarc === 'pass' && origAuth.headerFrom
       && getRootDomain(origAuth.headerFrom) === getRootDomain(origHost));
+    // Workspace custom-domain Group (#94): the envelope is the group's own
+    // domain, so the googlegroups.com term above cannot apply. Gmail's topmost
+    // Authentication-Results must carry an arc=pass whose original DMARC pass
+    // is for X-Original-Sender's root domain, sealed by Google
+    // (parseGoogleArcProof()). A separate term, so the googlegroups.com path
+    // is unchanged.
+    const arcAuth = origHost && recipientHeaders && recipientHeaders.googleGroup === true
+      ? resolveAuthResults(headerResult)
+      : null;
+    const arcProof = arcAuth && arcAuth.dmarc === 'pass'
+      ? parseGoogleArcProof(headerResult.authData ? (headerResult.authData.rawHeaderBlock || '') : headerBlock)
+      : null;
+    const customGroupForwarded = !!(arcProof && getRootDomain(arcProof.fromDomain) === getRootDomain(origHost));
+    const listForwarded = googleGroupsForwarded || customGroupForwarded;
 
     // Reply-To mismatch is suppressed for mailing-list forwarding (origSender),
     // but only when listForwarded: a forged X-Original-Sender on the Reply-To
