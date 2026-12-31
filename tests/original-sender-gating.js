@@ -15,21 +15,10 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { extractFunction, extractTransitive } = require('./helpers/extract-function');
 
 const contentSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'content.js'), 'utf8');
 const pageSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'page-fetch.js'), 'utf8');
-
-function extractFunction(source, name) {
-  const marker = `function ${name}(`;
-  const start = source.indexOf(marker);
-  if (start === -1) throw new Error(`${name} not found`);
-  let depth = 0;
-  for (let i = source.indexOf('{', start); i < source.length; i++) {
-    if (source[i] === '{') depth++;
-    else if (source[i] === '}' && --depth === 0) return source.slice(start, i + 1);
-  }
-  throw new Error(`Unbalanced braces extracting ${name}`);
-}
 
 let passed = 0;
 let failed = 0;
@@ -40,33 +29,15 @@ function assert(name, cond, detail) {
 
 const NAMES = ['rawHeaderBlockOf', 'parseAuthResults', 'parseOriginalAuthDmarc', 'parseGoogleArcProof', 'resolveAuthResults', 'parseMailingListHeaders', 'parseRecipientHeaders',
   'detectBccStatus', 'parseAddressList', 'detectReplyToMismatch', 'detectAnyReplyToMismatch', 'computeRecipientChecks', 'addressDomain', 'aiScoringSender'];
-// The real getRootDomain and MULTI_PART_TLDS, so root-domain comparisons
-// (googlegroups.com envelope, co.uk original senders) match content.js.
-const tldMatch = contentSrc.match(/const MULTI_PART_TLDS = new Set\(\[[\s\S]*?\]\);/);
-if (!tldMatch) throw new Error('MULTI_PART_TLDS not found');
-const relayMatch = contentSrc.match(/const GOOGLE_GROUPS_RELAY_DOMAIN = [^;]+;/);
-// Any other content.js function or module-level constant these reach (e.g. a
-// helper the #94 ARC path adds) is pulled in transitively.
-const EXTRA = [];
-const extraConsts = [];
-{
-  const known = new Set(['getRootDomain', ...NAMES]);
-  const queue = [...known];
-  while (queue.length) {
-    const body = extractFunction(contentSrc, queue.shift());
-    for (const m of body.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)) {
-      if (!known.has(m[1]) && contentSrc.includes(`function ${m[1]}(`)) { known.add(m[1]); EXTRA.push(m[1]); queue.push(m[1]); }
-    }
-    for (const m of body.matchAll(/\b([A-Z][A-Z0-9_]{2,})\b/g)) {
-      if (['MULTI_PART_TLDS', 'GOOGLE_GROUPS_RELAY_DOMAIN'].includes(m[1]) || extraConsts.some(c => c.startsWith(`const ${m[1]} =`))) continue;
-      const c = contentSrc.match(new RegExp(`^  const ${m[1]} = (?:new Set\\(\\[[\\s\\S]*?\\]\\)|[^;]+);`, 'm'));
-      if (c) extraConsts.push(c[0].trim());
-    }
-  }
+// The real getRootDomain, MULTI_PART_TLDS and GOOGLE_GROUPS_RELAY_DOMAIN, so
+// root-domain comparisons (googlegroups.com envelope, co.uk original senders)
+// match content.js, plus any other content.js function or module-level
+// constant these reach (e.g. a helper the #94 ARC path adds), transitively.
+const extracted = extractTransitive(contentSrc, ['getRootDomain', ...NAMES], 'content.js');
+for (const c of ['MULTI_PART_TLDS', 'GOOGLE_GROUPS_RELAY_DOMAIN']) {
+  if (!extracted.consts.some(d => d.startsWith(`const ${c} =`))) throw new Error(`${c} not extracted`);
 }
-const fns = new Function(
-  `${relayMatch ? relayMatch[0] : ''}\n${tldMatch[0]}\n${extraConsts.join('\n')}\n${extractFunction(contentSrc, 'getRootDomain')}\n${[...NAMES, ...EXTRA].map(n => extractFunction(contentSrc, n)).join('\n')}\nreturn { getRootDomain, ${NAMES.join(', ')} };`
-)();
+const fns = new Function(`${extracted.code}return { getRootDomain, ${NAMES.join(', ')} };`)();
 
 const sanitizeForPrompt = eval('(' + extractFunction(pageSrc, 'sanitizeForPrompt') + ')');
 const buildAiUserPrompt = new Function('sanitizeForPrompt', 'return (' + extractFunction(pageSrc, 'buildAiUserPrompt') + ');')(sanitizeForPrompt);

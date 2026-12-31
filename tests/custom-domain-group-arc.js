@@ -17,8 +17,8 @@
 
 const fs = require('fs');
 const path = require('path');
-const { extractFunction } = require('./helpers/extract-function');
-const { runPageFetchHandler, htmlPage } = require('./helpers/page-fetch-handler');
+const { extractTransitive } = require('./helpers/extract-function');
+const { runPageFetchHandler, htmlPage, escapeHtml } = require('./helpers/page-fetch-handler');
 
 const contentSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'content.js'), 'utf8');
 const fixture = fs.readFileSync(path.join(__dirname, 'fixtures', 'custom-domain-group-arc.eml'), 'utf8')
@@ -31,37 +31,11 @@ function assert(name, cond, detail) {
   else { console.log(`  FAIL: ${name}${detail !== undefined ? ' — ' + JSON.stringify(detail) : ''}`); failed++; }
 }
 
-// computeRecipientChecks(), aiScoringSender() and every content.js function
-// and upper-case constant they reach (transitively), so a helper the ARC path
-// adds is picked up without listing it here.
-function collectSource(roots) {
-  const fnNames = [];
-  const constNames = new Set();
-  const queue = [...roots];
-  while (queue.length) {
-    const name = queue.shift();
-    if (fnNames.includes(name)) continue;
-    fnNames.push(name);
-    const body = extractFunction(contentSrc, name, 'content.js');
-    for (const m of body.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)) {
-      if (!fnNames.includes(m[1]) && contentSrc.includes(`function ${m[1]}(`)) queue.push(m[1]);
-    }
-    for (const m of body.matchAll(/\b([A-Z][A-Z0-9_]{2,})\b/g)) {
-      // Module-level only (two-space indent inside content.js's IIFE).
-      if (new RegExp(`^  const ${m[1]} =`, 'm').test(contentSrc)) constNames.add(m[1]);
-    }
-  }
-  const consts = [...constNames].map((c) => {
-    const m = contentSrc.match(new RegExp(`^  const ${c} = (?:new Set\\(\\[[\\s\\S]*?\\]\\)|[^;]+);`, 'm'));
-    if (!m) throw new Error(`const ${c} not found`);
-    return m[0];
-  });
-  return { fnNames, consts };
-}
-const { fnNames, consts } = collectSource(['computeRecipientChecks', 'aiScoringSender']);
-const fns = new Function(
-  `${consts.join('\n')}\n${fnNames.map(n => extractFunction(contentSrc, n, 'content.js')).join('\n')}\nreturn { ${fnNames.join(', ')} };`
-)();
+// computeRecipientChecks(), aiScoringSender(), parseGoogleArcProof() and every
+// content.js function and module-level constant they reach (transitively), so
+// a helper the ARC path adds is picked up without listing it here.
+const { fnNames, code } = extractTransitive(contentSrc, ['computeRecipientChecks', 'aiScoringSender', 'parseGoogleArcProof'], 'content.js');
+const fns = new Function(`${code}return { ${fnNames.join(', ')} };`)();
 
 const ENVELOPE = 'group@example-org.com';
 const ORIGINAL = 'noreply@notify.cloudflare.com';
@@ -106,10 +80,6 @@ function insertAfter(block, pred, newField) {
   return fs_.join('\n');
 }
 const dropArcFromTopAr = (block) => mutateFirst(block, isTopAr, f => f.replace(/\n\s*arc=pass \([^)]*\);/, ''));
-
-function escapeHtml(s) {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
 
 /** Raw path: view=om text (CRLF), optional text after the first empty line. */
 function rawChecks(block, body = '') {

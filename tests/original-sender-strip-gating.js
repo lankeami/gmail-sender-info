@@ -46,7 +46,7 @@ const vm = require('vm');
 const { JSDOM } = require('jsdom');
 
 const jsdomBanner = require('./helpers/jsdom-banner');
-const { runPageFetchHandler, htmlPage } = require('./helpers/page-fetch-handler');
+const { runPageFetchHandler, htmlPage, escapeHtml } = require('./helpers/page-fetch-handler');
 
 const contentSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'content.js'), 'utf8');
 const arcFixture = fs.readFileSync(path.join(__dirname, 'fixtures', 'custom-domain-group-arc.eml'), 'utf8')
@@ -384,10 +384,6 @@ function unitVerdictHelper() {
   check('capped result carries the claim', !!capped && capped.verdictKey === 'caution' && capped.claim === 'ceo@bank.com', capped);
   const uncapped = full('caution', 'ceo@attacker.com', forged);
   check('uncapped result has no claim', !!uncapped && uncapped.verdictKey === 'caution' && uncapped.claim === null, uncapped);
-}
-
-function escapeHtml(text) {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 /** The fixture with every ARC-Seal i=2 field (and its folded lines) removed. */

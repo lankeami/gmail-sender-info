@@ -21,7 +21,7 @@ gmail-sender-info/
 │   └── caution.svg         # Amber warning triangle fallback
 ├── docs/superpowers/specs/  # Design specs, incl. 2026-12-29-thread-participants-design.md and its UI sketch (-sketch.png)
 ├── tests/
-│   ├── helpers/                 # Shared test helpers, not run directly (CI runs tests/*.js only): extract-function.js (brace-matching function extractor for src/ files), page-fetch-handler.js (runPageFetchHandler / htmlPage: HTML-path authData from the real page-fetch.js handler), jsdom-banner.js (bootBanner / openMessage / waitSettledBanner / findPill / waitFor: drives the real content-script banner in jsdom on the raw `headers` or HTML `authData` path)
+│   ├── helpers/                 # Shared test helpers, not run directly (CI runs tests/*.js only): extract-function.js (extractFunction: brace-matching function extractor for src/ files; extractTransitive: the named functions plus every src/ function and module-level upper-case constant they reach), page-fetch-handler.js (runPageFetchHandler / htmlPage / escapeHtml: HTML-path authData from the real page-fetch.js handler), jsdom-banner.js (bootBanner / openMessage / waitSettledBanner / findPill / waitFor: drives the real content-script banner in jsdom on the raw `headers` or HTML `authData` path)
 │   ├── parse-auth-results.js    # Auth-results parser assertions (node tests/parse-auth-results.js); extracts the parsers from src/ at runtime
 │   ├── timestamp-anomaly.js     # Date vs Received delay detection assertions (node tests/timestamp-anomaly.js)
 │   ├── header-fetch-dedupe.js   # In-flight fetch sharing assertions (node tests/header-fetch-dedupe.js)
