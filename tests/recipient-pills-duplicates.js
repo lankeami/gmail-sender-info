@@ -40,6 +40,14 @@ const REPLY_FIRST_MISMATCH = block([
   'Reply-To: Collector <pay@evil.example>',
   'Reply-To: billing@vendor.example',
 ]);
+// A same-domain Reply-To first hides an off-domain one below it unless every
+// Reply-To is checked: RFC 5322 allows one, Gmail has no prepended Reply-To,
+// and a client honoring the later one sends replies to the attacker.
+const REPLY_SECOND_MISMATCH = block([
+  'To: me@acme.example',
+  'Reply-To: billing@vendor.example',
+  'Reply-To: Collector <pay@evil.example>',
+]);
 // Every Reply-To is on the sender's domain.
 const REPLY_ALL_SAME = block([
   'To: me@acme.example',
@@ -90,6 +98,15 @@ async function sources(headers) {
     check(`${label}: Reply-To pill names the off-domain address`,
       !!pill && pill.title.includes('pay@evil.example'), pill && pill.title);
     check(`${label}: BCC pill stays hidden (To is me)`, await hiddenPill(banner, 'BCC'));
+  }
+
+  for (const [label, source] of await sources(REPLY_SECOND_MISMATCH)) {
+    console.log(`${label}: duplicate Reply-To, a later one off-domain`);
+    const banner = await bannerFor(source);
+    const pill = await visiblePill(banner, 'REPLY-TO');
+    check(`${label}: Reply-To pill is visible`, !!pill);
+    check(`${label}: Reply-To pill names the off-domain address`,
+      !!pill && pill.title.includes('pay@evil.example'), pill && pill.title);
   }
 
   for (const [label, source] of await sources(REPLY_ALL_SAME)) {

@@ -105,6 +105,9 @@ const DUPLICATES_CRLF_FOLDED = [
     assert('Reply-To keeps first', parsed.replyTo === 'first-reply@vendor.example', parsed.replyTo);
     assert('Delivered-To keeps first', parsed.deliveredTo === 'me@acme.example', parsed.deliveredTo);
     assert('From keeps first (unchanged)', parsed.from === 'sender@vendor.example', parsed.from);
+    assert('replyToAll keeps every Reply-To in order',
+      JSON.stringify(parsed.replyToAll) === JSON.stringify(['first-reply@vendor.example', 'second-reply@evil.example']),
+      parsed.replyToAll);
   }
 
   console.log('Raw path: folded, CRLF, mixed-case duplicates keep the first value');
@@ -148,6 +151,9 @@ const DUPLICATES_CRLF_FOLDED = [
       assert(`${label}: ${field} identical`, raw[field] === html[field], { raw: raw[field], html: html[field] });
     }
     assert(`${label}: at least two parsed fields compared`, compared >= 2, compared);
+    assert(`${label}: replyToAll identical`,
+      JSON.stringify(raw.replyToAll || []) === JSON.stringify(auth.replyToAll || []),
+      { raw: raw.replyToAll, html: auth.replyToAll });
     assert(`${label}: BCC status identical`,
       detectBccStatus(raw) === detectBccStatus(htmlRecipientHeaders(auth)),
       { raw: detectBccStatus(raw), html: detectBccStatus(htmlRecipientHeaders(auth)) });
