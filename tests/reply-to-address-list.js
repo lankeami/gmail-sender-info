@@ -203,6 +203,21 @@ const any = (value, orig = null) => fns.detectAnyReplyToMismatch({ replyToAll: [
       && m2.rawValue.slice(0, 120) === long.slice(0, 120), m2 && m2.rawValue);
   }
 
+  console.log('14. rawValue replaces bidi, format and control characters (#92 review)');
+  {
+    const hidden = ['\u202A', '\u202B', '\u202C', '\u202D', '\u202E', '\u2066', '\u2067', '\u2068', '\u2069',
+      '\u200B', '\u200C', '\u200D', '\u200E', '\u200F', '\u0007', '\u007F'];
+    for (const ch of hidden) {
+      const m = any(`<billing@sender.com>, ${ch}elpmaxe.live@yap (x)`);
+      const code = 'U+' + ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0');
+      assert(`${code}: still unreadable`, !!m && m.unreadable === true, m);
+      assert(`${code}: removed from rawValue`, !!m && !m.rawValue.includes(ch), m && m.rawValue);
+      assert(`${code}: shown as U+FFFD`, !!m && m.rawValue === '<billing@sender.com>, \uFFFDelpmaxe.live@yap (x)', m && m.rawValue);
+    }
+    const m2 = any('"Collector \u202E <billing@sender.com>');
+    assert('plain text around a stripped character is kept', !!m2 && m2.rawValue === '"Collector \uFFFD <billing@sender.com>', m2 && m2.rawValue);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 })().catch((err) => { console.error(err); process.exit(1); });

@@ -85,6 +85,23 @@ if (threadRawMessage) {
 // ---------------------------------------------------------------------------
 // Part 2: Debug panel BCC status (jsdom, raw-headers path)
 // ---------------------------------------------------------------------------
+async function debugSection(rawHeaders, heading) {
+  const { window } = bootBanner({ headers: rawHeaders });
+  const doc = window.document;
+  openMessage(window, { email: 'bob@globex.example' });
+
+  const text = await waitFor(() => {
+    const el = doc.querySelector('#gsi-banner .gsi-debug-content');
+    const t = el ? el.textContent : '';
+    return t.includes(heading) ? t : false;
+  }, 4000);
+  if (!text) return null;
+  const start = text.indexOf(heading);
+  const rest = text.slice(start + 1);
+  const end = rest.indexOf('\n---');
+  return text.slice(start, end === -1 ? undefined : start + 1 + end);
+}
+
 async function debugBccBlock(rawHeaders) {
   const { window } = bootBanner({ headers: rawHeaders });
   const doc = window.document;
@@ -113,6 +130,18 @@ async function debugBccBlock(rawHeaders) {
     !!injectedBlock && injectedBlock.includes('status: bcc'), injectedBlock);
   check('BCC Detection block identical with and without body header lines',
     !!plainBlock && plainBlock === injectedBlock, { plainBlock, injectedBlock });
+
+  // #92 review: an unreadable Reply-To list must not show the '(unreadable)'
+  // sentinel as if it were a domain in the Debug section's Mismatch line.
+  console.log('Debug panel Mismatch line for an unreadable Reply-To list');
+  const unreadableHeaders = HEADERS.concat(['Reply-To: <bob@globex.example>, pay@evil.example (Collector)'], BODY_PLAIN).join('\r\n');
+  const replyToBlock = await debugSection(unreadableHeaders, '--- Reply-To ---');
+  const mismatchLine = replyToBlock ? (replyToBlock.split('\n').find(l => l.startsWith('Mismatch:')) || '') : '';
+  check('Debug section rendered a Reply-To block', !!replyToBlock, replyToBlock);
+  check('Mismatch line says YES', mismatchLine.startsWith('Mismatch: YES'), mismatchLine);
+  check('Mismatch line says the list could not be read', mismatchLine.includes('could not be read'), mismatchLine);
+  check('Mismatch line does not show the (unreadable) sentinel as a domain', !mismatchLine.includes('(unreadable)'), mismatchLine);
+  check('Mismatch line names the sender domain', mismatchLine.includes('globex.example'), mismatchLine);
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
