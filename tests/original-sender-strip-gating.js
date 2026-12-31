@@ -14,6 +14,13 @@
  *   (c) genuine googlegroups.com list-forwarded mail meeting every
  *       computeRecipientChecks() condition
  *       -> strip swaps to the original sender with a via badge, Trusted
+ *   (d) same-org relay on a subdomain (team@lists.company.com relaying
+ *       alice@company.com): one root domain, so no cap and no claim label
+ *   (e) homograph envelope + claim -> Dangerous, no relay tooltip
+ *   (f) unknown logo source + claim -> Caution from the logo cap, no relay
+ *       tooltip
+ * Fixture (b) is reopened with a warm security cache (cache-hit path) and
+ * checks gsi_warned_at is written (the review prompt stays hidden).
  *
  * Asserted per fixture: strip domain, logo, avatar link,
  * stripRow.dataset.gsiProfileSender, via badge, unverified claim label and
@@ -53,7 +60,7 @@ function installImageOnload(window) {
       const img = this;
       const url = String(value || '');
       queueMicrotask(() => {
-        if (url.indexOf('caution.svg') !== -1) {
+        if (url.indexOf('broken.test') !== -1) {
           if (typeof img.onerror === 'function') img.onerror();
         } else if (typeof img.onload === 'function') {
           img.onload();
@@ -63,7 +70,7 @@ function installImageOnload(window) {
   });
 }
 
-function boot() {
+function boot(opts = {}) {
   const store = {};
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
     url: 'https://mail.google.com/mail/u/0/',
@@ -74,6 +81,7 @@ function boot() {
   window.console.debug = () => {};
 
   const scripted = { auth: null };
+  const authFetches = {};
   function reply(data) {
     // jsdom's postMessage does not set event.source; the content script
     // ignores messages whose source is not this window.
@@ -84,7 +92,10 @@ function boot() {
   window.addEventListener('message', (event) => {
     const data = event.data || {};
     if (data.type === 'gsi-fetch-headers') {
-      reply({ type: 'gsi-headers-result', requestId: data.requestId, authData: scripted.auth });
+      authFetches[data.messageId] = (authFetches[data.messageId] || 0) + 1;
+      const out = { type: 'gsi-headers-result', requestId: data.requestId, authData: scripted.auth };
+      if (opts.headerDelayMs) setTimeout(() => reply(out), opts.headerDelayMs);
+      else reply(out);
     } else if (data.type === 'gsi-check-ai') {
       reply({
         type: 'gsi-ai-available-result', requestId: data.requestId,
@@ -106,7 +117,8 @@ function boot() {
         }
         const domain = String(msg.email || '').split('@')[1] || 'example.test';
         setTimeout(() => {
-          cb({ fullDomain: domain, rootDomain: domain, logoUrl: logoFor(domain), logoSource: 'bimi' });
+          const extra = typeof opts.senderInfo === 'function' ? opts.senderInfo(domain) : null;
+          cb({ fullDomain: domain, rootDomain: domain, logoUrl: logoFor(domain), logoSource: 'bimi', ...(extra || {}) });
         }, 0);
       },
       onMessage: { addListener: () => {} },
@@ -141,7 +153,7 @@ function boot() {
   };
   vm.runInContext(cacheSource, context);
   vm.runInContext(contentSource, context);
-  return { window, scripted };
+  return { window, scripted, store, authFetches };
 }
 
 function waitFor(fn, ms) {
@@ -158,8 +170,9 @@ function waitFor(fn, ms) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const claimSettled = (b) => b.querySelector('.gsi-claim-unverified');
 
-async function openEmail(session, { email, messageId, auth }) {
+async function openEmail(session, { email, messageId, auth, settled }) {
   const { window, scripted } = session;
   scripted.auth = auth;
   const doc = window.document;
@@ -182,10 +195,14 @@ async function openEmail(session, { email, messageId, auth }) {
     return pill && pill.textContent !== 'Checking' ? b : false;
   }, 4000);
   // The original-sender block runs after the header fetch: wait for its debug
-  // section, then long enough for requestSenderInfo() and any strip swap, and
-  // for the envelope profile retries (500ms) to have placed an avatar.
-  if (banner) await waitFor(() => banner.querySelector('.gsi-debug-section'), 2000);
-  await sleep(700);
+  // section, then for a positive end-state marker of the branch under test
+  // (settled), and for the envelope profile retries to have placed an avatar.
+  // Absences are asserted only after these positive signals.
+  if (banner) {
+    await waitFor(() => banner.querySelector('.gsi-debug-section'), 2000);
+    if (settled) await waitFor(() => settled(banner), 2000);
+    await waitFor(() => strip(banner) && strip(banner).querySelector('.gsi-profile-link'), 2000);
+  }
   return banner;
 }
 
@@ -255,6 +272,18 @@ function hasClaimLabel(banner, addr) {
   return false;
 }
 
+// Both documented surfaces: the strip domain tooltip and the
+// .gsi-claim-unverified details section placed before the debug section.
+function checkClaimSurfaces(banner, addr) {
+  const domainEl = strip(banner) && strip(banner).querySelector('.gsi-strip-domain');
+  check('strip domain tooltip carries the claim', !!domainEl && domainEl.title === claimText(addr), domainEl && domainEl.title);
+  const section = banner && banner.querySelector('.gsi-claim-unverified');
+  check('.gsi-claim-unverified details section exists', !!section);
+  check('.gsi-claim-unverified sits right before the debug section',
+    !!section && !!section.nextElementSibling && section.nextElementSibling.classList.contains('gsi-debug-section'),
+    section && section.nextElementSibling && section.nextElementSibling.className);
+}
+
 function anyUnverifiedClaim(banner) {
   if (!banner) return false;
   for (const el of banner.querySelectorAll('*')) {
@@ -292,10 +321,15 @@ function unitVerdictHelper() {
   const helperSrc = extractFunction(contentSource, 'originalSenderVerdict');
   check('originalSenderVerdict exists in content.js', !!helperSrc);
   if (!helperSrc) return;
+  const tldMatch = contentSource.match(/const MULTI_PART_TLDS = new Set\(\[[\s\S]*?\]\);/);
+  const helpers = ['addressDomain', 'getRootDomain', 'claimedOriginalSender', 'unverifiedRelayClaim']
+    .map((n) => extractFunction(contentSource, n) || '').join('\n');
   const fns = new Function(
-    `${extractFunction(contentSource, 'addressDomain')}\n${extractFunction(contentSource, 'claimedOriginalSender')}\n${helperSrc}\nreturn { originalSenderVerdict };`
+    `${tldMatch ? tldMatch[0] : ''}\n${helpers}\n${helperSrc}\nreturn { originalSenderVerdict };`
   )();
-  const v = fns.originalSenderVerdict;
+  // Returns { verdictKey, claim }: the claim is set only when the cap applied
+  const full = fns.originalSenderVerdict;
+  const v = (...args) => { const r = full(...args); return r && typeof r === 'object' ? r.verdictKey : r; };
   const forged = { origSender: 'ceo@bank.com', listForwarded: false };
   check('envelope pass + unverified claim on another domain -> caution',
     v('trusted', 'ceo@attacker.com', forged) === 'caution', v('trusted', 'ceo@attacker.com', forged));
@@ -310,6 +344,23 @@ function unitVerdictHelper() {
     v('trusted', 'a@x.com', { origSender: 'b@x.com', listForwarded: false }) === 'trusted');
   check('dangerous is never lowered', v('dangerous', 'ceo@attacker.com', forged) === 'dangerous');
   check('missing recipientChecks leaves the verdict', v('trusted', 'a@x.com', null) === 'trusted');
+  check('caution input is returned unchanged', v('caution', 'ceo@attacker.com', forged) === 'caution');
+  for (const bad of ['a@com', 'a@b@evil.com', 'not-an-address', '']) {
+    check(`malformed claim ${JSON.stringify(bad)} stays trusted`,
+      v('trusted', 'ceo@attacker.com', { origSender: bad, listForwarded: false }) === 'trusted');
+  }
+  // Same organisation on a subdomain: root domains match, so no cap
+  check('subdomain relay (lists.company.com -> company.com) stays trusted',
+    v('trusted', 'team@lists.company.com', { origSender: 'alice@company.com', listForwarded: false }) === 'trusted');
+  check('subdomain claim (bank.com relaying mail.bank.com) stays trusted',
+    v('trusted', 'noreply@bank.com', { origSender: 'alerts@mail.bank.com', listForwarded: false }) === 'trusted');
+  check('co.uk orgs are compared by registrable root (a.co.uk vs b.co.uk -> caution)',
+    v('trusted', 'x@a.co.uk', { origSender: 'y@b.co.uk', listForwarded: false }) === 'caution');
+  // One evaluation yields both the cap decision and the tooltip address
+  const capped = full('trusted', 'ceo@attacker.com', forged);
+  check('capped result carries the claim', !!capped && capped.verdictKey === 'caution' && capped.claim === 'ceo@bank.com', capped);
+  const uncapped = full('caution', 'ceo@attacker.com', forged);
+  check('uncapped result has no claim', !!uncapped && uncapped.verdictKey === 'caution' && uncapped.claim === null, uncapped);
 }
 
 (async () => {
@@ -324,6 +375,7 @@ function unitVerdictHelper() {
       email: env,
       messageId: 'forged111',
       auth: authData({ from: env, envelopeDomain: 'attacker.com', origSender: orig, origDomain: 'bank.com' }),
+      settled: claimSettled,
     });
     check('banner rendered and auth settled', !!banner);
     check('strip keeps the envelope domain', stripDomain(banner) === 'attacker.com', stripDomain(banner));
@@ -334,8 +386,12 @@ function unitVerdictHelper() {
       !!strip(banner) && strip(banner).dataset.gsiProfileSender !== orig, strip(banner) && strip(banner).dataset.gsiProfileSender);
     check('no via badge on the strip', !viaBadge(banner));
     check('claim labelled unverified', hasClaimLabel(banner, orig));
+    checkClaimSurfaces(banner, orig);
     const pill = verdictPill(banner);
     check('verdict pill is not Trusted', !!pill && !pill.classList.contains('gsi-pill-trusted'), pill && pill.className);
+    check('verdict pill is capped to Caution', !!pill && pill.classList.contains('gsi-pill-caution'), pill && pill.className);
+    check('verdict tooltip says "Relay trusted, sender unverified"',
+      !!pill && (pill.getAttribute('title') || '').indexOf('Relay trusted, sender unverified') !== -1, pill && pill.getAttribute('title'));
   }
 
   console.log('(b) Workspace custom-domain group relay (group@company.com, DMARC pass, external X-Original-Sender)');
@@ -347,6 +403,7 @@ function unitVerdictHelper() {
       email: env,
       messageId: 'relay222',
       auth: authData({ from: `"Alice via Group" <${env}>`, envelopeDomain: 'company.com', origSender: orig, origDomain: 'external.example' }),
+      settled: claimSettled,
     });
     check('banner rendered and auth settled', !!banner);
     check('strip keeps the envelope domain', stripDomain(banner) === 'company.com', stripDomain(banner));
@@ -362,6 +419,27 @@ function unitVerdictHelper() {
     check('verdict pill is not Trusted', !!pill && !pill.classList.contains('gsi-pill-trusted'), pill && pill.className);
     check('verdict tooltip says "Relay trusted, sender unverified"',
       !!pill && (pill.getAttribute('title') || '').indexOf('Relay trusted, sender unverified') !== -1, pill && pill.getAttribute('title'));
+    checkClaimSurfaces(banner, orig);
+    // The capped verdict is what the review prompt reads: a warning is noted
+    await waitFor(() => session.store.gsi_warned_at, 1000);
+    check('gsi_warned_at is written for the capped verdict', !!session.store.gsi_warned_at, session.store);
+    check('no review prompt row', !banner.querySelector('.gsi-review-prompt'));
+
+    console.log('(b2) Same message reopened: security cache hit keeps the cap');
+    session.window.document.body.textContent = '';
+    await waitFor(() => !session.window.document.getElementById('gsi-banner'), 1000);
+    await sleep(50);
+    // A fresh fetch now returns headers with no X-Original-Sender, so only the
+    // cached recipientChecks (cache-hit branch) can still carry the claim.
+    const noClaim = authData({ from: `"Alice via Group" <${env}>`, envelopeDomain: 'company.com', origSender: orig, origDomain: 'external.example' });
+    noClaim.rawHeaderBlock = noClaim.rawHeaderBlock.split('\n').filter((l) => !/^X-Original-Sender:/.test(l)).join('\n');
+    noClaim.originalSender = null;
+    const again = await openEmail(session, { email: env, messageId: 'relay222', auth: noClaim });
+    check('banner rendered again', !!again && again !== banner);
+    const pill2 = verdictPill(again);
+    check('cache hit: verdict pill still Caution', !!pill2 && pill2.classList.contains('gsi-pill-caution'), pill2 && pill2.className);
+    check('cache hit: relay tooltip kept',
+      !!pill2 && (pill2.getAttribute('title') || '').indexOf('Relay trusted, sender unverified') !== -1, pill2 && pill2.getAttribute('title'));
   }
 
   console.log('(c) Genuine googlegroups.com list-forwarded mail (every computeRecipientChecks() condition met)');
@@ -373,9 +451,9 @@ function unitVerdictHelper() {
       email: env,
       messageId: 'genuine333',
       auth: authData({ from: `"Alice via Team" <${env}>`, envelopeDomain: 'googlegroups.com', origSender: orig, origDomain: 'orig.example' }),
+      settled: (b) => viaBadge(b) && strip(b).dataset.gsiProfileSender,
     });
     check('banner rendered and auth settled', !!banner);
-    await waitFor(() => viaBadge(banner), 2000);
     check('strip swaps to the original sender domain', stripDomain(banner) === 'orig.example', stripDomain(banner));
     check('strip swaps to the original sender logo', logoSrc(banner) === logoFor('orig.example'), logoSrc(banner));
     check('avatar searches the original sender',
@@ -387,6 +465,68 @@ function unitVerdictHelper() {
     check('no unverified claim label', !anyUnverifiedClaim(banner));
     const pill = verdictPill(banner);
     check('verdict pill stays Trusted', !!pill && pill.classList.contains('gsi-pill-trusted'), pill && pill.className);
+  }
+
+  console.log('(d) Same-org relay on a subdomain (team@lists.company.com relaying alice@company.com)');
+  {
+    const session = boot();
+    const env = 'team@lists.company.com';
+    const orig = 'alice@company.com';
+    const banner = await openEmail(session, {
+      email: env,
+      messageId: 'subdom444',
+      auth: authData({ from: `"Alice via Team" <${env}>`, envelopeDomain: 'lists.company.com', origSender: orig, origDomain: 'company.com' }),
+    });
+    check('banner rendered and auth settled', !!banner);
+    check('strip keeps the envelope domain', stripDomain(banner) === 'lists.company.com', stripDomain(banner));
+    check('no unverified claim label', !anyUnverifiedClaim(banner));
+    const pill = verdictPill(banner);
+    check('verdict pill stays Trusted', !!pill && pill.classList.contains('gsi-pill-trusted'), pill && pill.className);
+  }
+
+  console.log('(e) Homograph envelope + unverified claim -> Dangerous, no relay tooltip');
+  {
+    const session = boot({
+      senderInfo: (domain) => (domain === 'attacker.com' ? { homograph: { isHomograph: true, scripts: ['Latin', 'Cyrillic'] } } : null),
+    });
+    const env = 'ceo@attacker.com';
+    const orig = 'ceo@bank.com';
+    const banner = await openEmail(session, {
+      email: env,
+      messageId: 'homo555',
+      auth: authData({ from: env, envelopeDomain: 'attacker.com', origSender: orig, origDomain: 'bank.com' }),
+      settled: claimSettled,
+    });
+    check('banner rendered and auth settled', !!banner);
+    const pill = verdictPill(banner);
+    check('verdict pill is Dangerous', !!pill && pill.classList.contains('gsi-pill-dangerous'), pill && pill.className);
+    check('no relay tooltip on a Dangerous pill',
+      !!pill && (pill.getAttribute('title') || '').indexOf('Relay trusted') === -1, pill && pill.getAttribute('title'));
+  }
+
+  console.log('(f) Unknown logo source + unverified claim -> Caution from the logo cap, no relay tooltip');
+  {
+    // Headers arrive after the logo resolved, so the logo cap is already in
+    // place when the relay cap is evaluated
+    const session = boot({
+      headerDelayMs: 150,
+      senderInfo: (domain) => (domain === 'attacker.com'
+        ? { logoUrl: 'https://broken.test/logo.svg', logoSource: 'unknown', faviconSubUrl: null, faviconRootUrl: null }
+        : null),
+    });
+    const env = 'ceo@attacker.com';
+    const orig = 'ceo@bank.com';
+    const banner = await openEmail(session, {
+      email: env,
+      messageId: 'logo666',
+      auth: authData({ from: env, envelopeDomain: 'attacker.com', origSender: orig, origDomain: 'bank.com' }),
+      settled: claimSettled,
+    });
+    check('banner rendered and auth settled', !!banner);
+    const pill = verdictPill(banner);
+    check('verdict pill is Caution', !!pill && pill.classList.contains('gsi-pill-caution'), pill && pill.className);
+    check('no relay tooltip when the logo cap already applied',
+      !!pill && (pill.getAttribute('title') || '').indexOf('Relay trusted') === -1, pill && pill.getAttribute('title'));
   }
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
