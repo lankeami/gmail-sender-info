@@ -334,6 +334,25 @@ console.log('\n--- Placeholder avatar URL ---');
   assert('isGoogleDefaultAvatarUrl rejects http', isGoogleDefaultAvatarUrl('http://lh3.googleusercontent.com/a/default-user=s40'), false);
   assert('isGoogleDefaultAvatarUrl rejects other host', isGoogleDefaultAvatarUrl('https://evil.googleusercontent.com/a/default-user'), false);
   assert('isGoogleDefaultAvatarUrl rejects malformed', isGoogleDefaultAvatarUrl('nope'), false);
+  // Gmail's mask avatar (rendered as //ssl.gstatic.com/..., resolved to https by img.src).
+  const MASK = 'https://ssl.gstatic.com/ui/v1/icons/mail/profile_mask2.png';
+  assert('isGoogleDefaultAvatarUrl accepts gstatic profile_mask2', isGoogleDefaultAvatarUrl(MASK), true);
+  assert('isGoogleDefaultAvatarUrl rejects http gstatic mask', isGoogleDefaultAvatarUrl(MASK.replace('https:', 'http:')), false);
+  assert('isGoogleDefaultAvatarUrl rejects other gstatic host', isGoogleDefaultAvatarUrl('https://evil.gstatic.com/ui/v1/icons/mail/profile_mask2.png'), false);
+  assert('isGoogleDefaultAvatarUrl rejects lookalike host', isGoogleDefaultAvatarUrl('https://ssl.gstatic.com.evil.com/ui/v1/icons/mail/profile_mask2.png'), false);
+  assert('isGoogleDefaultAvatarUrl rejects other gstatic path', isGoogleDefaultAvatarUrl('https://ssl.gstatic.com/ui/v1/icons/mail/other.png'), false);
+  assert('isGoogleDefaultAvatarUrl rejects mask with query', isGoogleDefaultAvatarUrl(MASK + '?x=1'), false);
+}
+{
+  const email = 'mask@example.com';
+  const MASK = 'https://ssl.gstatic.com/ui/v1/icons/mail/profile_mask2.png';
+  const doc = new El('div');
+  doc.append(new El('img', { 'data-hovercard-id': email, src: MASK }));
+  global.document = doc;
+  const r = extractProfileImageUrl(email);
+  assert('gstatic mask src: no photo url', r.url, null);
+  assert('gstatic mask src: returned as placeholderUrl', r.placeholderUrl, MASK);
+  delete global.document;
 }
 
 // =========================================================================
