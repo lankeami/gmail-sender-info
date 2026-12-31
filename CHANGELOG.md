@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-31
+
+- [86d5555](https://github.com/lankeami/gmail-sender-info/commit/86d555575722d5cd05b2f5dc6172ee16535dfb42) Add docs test for original-sender strip gate and verdict cap (#87) (red)
+
 ## 2026-12-30
 
 - [597dfcc](https://github.com/lankeami/gmail-sender-info/commit/597dfcc5e5d51899f5167b513c2e60129969c6c2) Docs: single scored-sender extraction; tests: negative omitted counts and combined link notes (#84 review round 2)
