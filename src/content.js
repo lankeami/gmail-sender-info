@@ -867,6 +867,11 @@
    * the address itself), or an `@` or `<` before a top-level colon (text a
    * group name would drop). A token with no `@` (a group name, a bare display
    * name) is skipped without setting the flag.
+   * These flag conditions are a contract for Reply-To (fail closed); the
+   * From/To/Cc callers ignore `report`. tests/address-list.js
+   * ("report.unreadable") pins each trigger and the readable cases, and
+   * tests/reply-to-address-list.js sections 8, 10 and 15 pin them end to end,
+   * so a change to this shared tokenizer cannot silently weaken Reply-To.
    * @param {string} value - raw header value
    * @param {{unreadable?: boolean}} [report]
    * @returns {Array<{name: string, email: string}>}
