@@ -2113,7 +2113,7 @@
     if (!result || result.error) return null;
     let fromValue = '';
     if (result.headers) {
-      const rh = parseRecipientHeaders(result.headers) || {};
+      const rh = parseRecipientHeaders(rawHeaderBlockOf(result.headers)) || {};
       fromValue = rh.from || '';
     } else if (result.authData) {
       fromValue = result.authData.fromHeader || '';
@@ -4314,7 +4314,7 @@
             isMailingList: result.authData.isMailingList || false,
           };
         } else if (result.headers) {
-          rh = parseRecipientHeaders(result.headers);
+          rh = parseRecipientHeaders(rawHeaderBlockOf(result.headers));
         }
         const bccSt = detectBccStatus(rh);
         debugLines.push('--- BCC Detection ---');
