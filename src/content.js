@@ -803,6 +803,8 @@
   /**
    * Parse To, Cc, Bcc, Delivered-To, and mailing list headers from raw email headers.
    * Returns { to, cc, bcc, deliveredTo, isMailingList, googleGroup } with raw header values.
+   * Each header keeps its first occurrence (like page-fetch.js firstHeader()), so
+   * Gmail's prepended Delivered-To wins over a sender-added one lower down.
    */
   function parseRecipientHeaders(headerText) {
     const unfolded = headerText.replace(/\r?\n[ \t]+/g, ' ');
@@ -813,15 +815,15 @@
       if (lower.startsWith('from:')) {
         if (result.from === undefined) result.from = line.substring('from:'.length).trim();
       } else if (lower.startsWith('to:')) {
-        result.to = line.substring('to:'.length).trim();
+        if (result.to === undefined) result.to = line.substring('to:'.length).trim();
       } else if (lower.startsWith('cc:')) {
-        result.cc = line.substring('cc:'.length).trim();
+        if (result.cc === undefined) result.cc = line.substring('cc:'.length).trim();
       } else if (lower.startsWith('bcc:')) {
-        result.bcc = line.substring('bcc:'.length).trim();
+        if (result.bcc === undefined) result.bcc = line.substring('bcc:'.length).trim();
       } else if (lower.startsWith('delivered-to:')) {
-        result.deliveredTo = line.substring('delivered-to:'.length).trim().toLowerCase();
+        if (result.deliveredTo === undefined) result.deliveredTo = line.substring('delivered-to:'.length).trim().toLowerCase();
       } else if (lower.startsWith('reply-to:')) {
-        result.replyTo = line.substring('reply-to:'.length).trim();
+        if (result.replyTo === undefined) result.replyTo = line.substring('reply-to:'.length).trim();
       } else if (lower.startsWith('list-id:') || lower.startsWith('x-google-group-id:') || lower.startsWith('mailing-list:')) {
         result.isMailingList = true;
         if (lower.startsWith('x-google-group-id:')) result.googleGroup = true;
