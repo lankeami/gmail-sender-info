@@ -2,6 +2,8 @@
 
 ## 2026-12-31
 
+- [5f9d96b](https://github.com/lankeami/gmail-sender-info/commit/5f9d96b4fa5648d2ed5955742233838e526fae62) One header-block rule in content.js, raw/HTML path parity test, wider whitespace-line coverage (#89 review)
+  - isSentByMeHeaders() calls rawHeaderBlockOf() instead of its own split; docstrings say "first empty line" - tests/header-block-parity.js: rawHeaderBlockOf() and page-fetch.js extractRawHeaderBlock() cut at the same place (whitespace-only lines, LF/CRLF/mixed, folded headers) - original-sender-gating: group headers and To/Delivered-To after a whitespace-only line, LF and mixed-ending empty lines - README and CLAUDE.md describe the empty-line rule
 - [9ea7b30](https://github.com/lankeami/gmail-sender-info/commit/9ea7b307fa4de3d1958ecf47983708bca2a9665b) Raw-path header block ends only at an empty line, so a whitespace-only line cannot hide Reply-To
 - [7cf9753](https://github.com/lankeami/gmail-sender-info/commit/7cf9753da743f508dd2ff777875afec5458d8f15) Add original-sender strip gating flow test for #87 (red)
 - [86d5555](https://github.com/lankeami/gmail-sender-info/commit/86d555575722d5cd05b2f5dc6172ee16535dfb42) Add docs test for original-sender strip gate and verdict cap (#87) (red)
