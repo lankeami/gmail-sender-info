@@ -8,9 +8,14 @@
  *       DMARC-passing domain with a self-added X-Google-Group-Id
  *       -> no strip swap, claim labelled unverified, verdict not Trusted
  *   (b) Workspace custom-domain group relay (group@company.com envelope,
- *       DMARC pass, external X-Original-Sender)
+ *       DMARC pass, external X-Original-Sender) without Google's ARC proof
  *       -> no strip swap, claim labelled unverified, verdict capped to
  *          Caution with the "Relay trusted, sender unverified" tooltip
+ *   (b3) the same relay with Google's ARC proof (#94: topmost
+ *       Authentication-Results arc=pass (i=2 ... dmarc=pass
+ *       fromdomain=external.example) and ARC-Seal i=2 d=google.com)
+ *       -> strip swaps to the original sender with a via badge, Trusted;
+ *   (b4) the ARC-Seal i=2 signed by another domain -> fails closed as (b)
  *   (c) genuine googlegroups.com list-forwarded mail meeting every
  *       computeRecipientChecks() condition
  *       -> strip swaps to the original sender with a via badge, Trusted
@@ -19,6 +24,13 @@
  *   (e) homograph envelope + claim -> Dangerous, no relay tooltip
  *   (f) unknown logo source + claim -> Caution from the logo cap, no relay
  *       tooltip
+ *   (g) the real Workspace custom-domain Group message
+ *       (tests/fixtures/custom-domain-group-arc.eml, #94), driven through
+ *       tests/helpers/jsdom-banner.js on the raw `headers` path and the HTML
+ *       authData path (real page-fetch.js handler): strip shows
+ *       notify.cloudflare.com with a via badge, no relay cap, no unverified
+ *       claim, no Reply-To pill. (g2) With its ARC-Seal i=2 removed it fails
+ *       closed.
  * Fixture (b) is reopened with a warm security cache (cache-hit path) and
  * checks gsi_warned_at is written (the review prompt stays hidden).
  *
@@ -33,7 +45,12 @@ const path = require('path');
 const vm = require('vm');
 const { JSDOM } = require('jsdom');
 
+const jsdomBanner = require('./helpers/jsdom-banner');
+const { runPageFetchHandler, htmlPage } = require('./helpers/page-fetch-handler');
+
 const contentSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'content.js'), 'utf8');
+const arcFixture = fs.readFileSync(path.join(__dirname, 'fixtures', 'custom-domain-group-arc.eml'), 'utf8')
+  .replace(/\r\n/g, '\n').replace(/\n+$/, '');
 const cacheSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'security-cache.js'), 'utf8');
 
 let passed = 0;
@@ -209,10 +226,16 @@ async function openEmail(session, { email, messageId, auth, settled }) {
 const AR = (domain) => `Authentication-Results: mx.google.com; dkim=pass header.i=@${domain}; spf=pass smtp.mailfrom=${domain}; dmarc=pass (p=REJECT) header.from=${domain}`;
 const OAR = (domain) => `X-Original-Authentication-Results: mx.google.com; dkim=pass header.i=@${domain}; spf=pass smtp.mailfrom=${domain}; dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=${domain}`;
 
-function authData({ from, envelopeDomain, origSender, origDomain }) {
+// #94: Gmail's topmost Authentication-Results for a Workspace custom-domain
+// Group carries the ARC result of the Google hop that sealed instance 2.
+const AR_ARC = (domain, origDomain) => `Authentication-Results: mx.google.com; dkim=pass header.i=@${domain}; arc=pass (i=2 spf=pass spfdomain=${origDomain} dkim=pass dkdomain=${origDomain} dmarc=pass fromdomain=${origDomain}); spf=pass smtp.mailfrom=${domain}; dmarc=pass (p=REJECT) header.from=${domain}`;
+const SEAL = (i, d) => `ARC-Seal: i=${i}; a=rsa-sha256; t=1798594650; cv=pass; d=${d}; s=arc-20260327; b=c2lnbmF0dXJl`;
+
+function authData({ from, envelopeDomain, origSender, origDomain, arcProof = false }) {
   return {
     rawHeaderBlock: [
-      AR(envelopeDomain),
+      arcProof ? AR_ARC(envelopeDomain, origDomain) : AR(envelopeDomain),
+      ...(arcProof ? [SEAL(2, 'google.com'), SEAL(1, 'google.com')] : []),
       OAR(origDomain),
       `From: ${from}`,
       'To: me@example.test',
@@ -363,6 +386,61 @@ function unitVerdictHelper() {
   check('uncapped result has no claim', !!uncapped && uncapped.verdictKey === 'caution' && uncapped.claim === null, uncapped);
 }
 
+function escapeHtml(text) {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/** The fixture with every ARC-Seal i=2 field (and its folded lines) removed. */
+function withoutSeal2(block) {
+  const out = [];
+  let skipping = false;
+  for (const line of block.split('\n')) {
+    if (/^[ \t]/.test(line)) { if (!skipping) out.push(line); continue; }
+    skipping = /^ARC-Seal:\s*i=2;/i.test(line);
+    if (!skipping) out.push(line);
+  }
+  const result = out.join('\n');
+  if (result === block) throw new Error('ARC-Seal i=2 not found in fixture');
+  return result;
+}
+
+const FIXTURE_ENVELOPE = 'tech-accounts@bollandbranch.com';
+const FIXTURE_ORIGINAL = 'noreply@notify.cloudflare.com';
+
+/**
+ * Open the #94 fixture in the shared jsdom banner (tests/helpers/jsdom-banner.js)
+ * on the raw `headers` path or the HTML authData path built by the real
+ * page-fetch.js handler. Waits for the verdict, the debug section, and then
+ * for either end state of the original-sender block (via badge or the
+ * unverified-claim section), so absences are asserted only once it ran.
+ */
+async function openFixture(block, mode) {
+  let opts;
+  if (mode === 'raw') {
+    opts = { headers: `${block}\n\nBody text.`.replace(/\n/g, '\r\n') };
+  } else {
+    const result = await runPageFetchHandler(htmlPage(escapeHtml(block)));
+    if (!result || !result.authData) throw new Error('page-fetch.js returned no authData');
+    opts = { authData: result.authData };
+  }
+  const { window } = jsdomBanner.bootBanner(opts);
+  jsdomBanner.openMessage(window, {
+    email: FIXTURE_ENVELOPE, messageId: '19b6d0000000a94', subject: '[Incident] Errors on some R2 custom domains',
+  });
+  const banner = await jsdomBanner.waitSettledBanner(window);
+  if (banner) {
+    await waitFor(() => banner.querySelector('.gsi-debug-section'), 2000);
+    await waitFor(() => viaBadge(banner) || banner.querySelector('.gsi-claim-unverified'), 2000);
+    await sleep(50);
+  }
+  return banner;
+}
+
+function replyToPillVisible(banner) {
+  const pill = jsdomBanner.findPill(banner, 'REPLY-TO');
+  return !!pill && pill.style.display !== 'none';
+}
+
 (async () => {
   unitVerdictHelper();
 
@@ -394,7 +472,7 @@ function unitVerdictHelper() {
       !!pill && (pill.getAttribute('title') || '').indexOf('Relay trusted, sender unverified') !== -1, pill && pill.getAttribute('title'));
   }
 
-  console.log('(b) Workspace custom-domain group relay (group@company.com, DMARC pass, external X-Original-Sender)');
+  console.log('(b) Workspace custom-domain group relay without ARC proof (group@company.com, DMARC pass, external X-Original-Sender)');
   {
     const session = boot();
     const env = 'group@company.com';
@@ -440,6 +518,49 @@ function unitVerdictHelper() {
     check('cache hit: verdict pill still Caution', !!pill2 && pill2.classList.contains('gsi-pill-caution'), pill2 && pill2.className);
     check('cache hit: relay tooltip kept',
       !!pill2 && (pill2.getAttribute('title') || '').indexOf('Relay trusted, sender unverified') !== -1, pill2 && pill2.getAttribute('title'));
+  }
+
+  console.log('(b3) Workspace custom-domain group relay WITH Google ARC proof (arc=pass fromdomain=external.example, ARC-Seal i=2 d=google.com)');
+  {
+    const session = boot();
+    const env = 'group@company.com';
+    const orig = 'alice@external.example';
+    const banner = await openEmail(session, {
+      email: env,
+      messageId: 'relayarc777',
+      auth: authData({ from: `"Alice via Group" <${env}>`, envelopeDomain: 'company.com', origSender: orig, origDomain: 'external.example', arcProof: true }),
+      settled: (b) => (viaBadge(b) && strip(b).dataset.gsiProfileSender) || b.querySelector('.gsi-claim-unverified'),
+    });
+    check('banner rendered and auth settled', !!banner);
+    check('strip swaps to the original sender domain', stripDomain(banner) === 'external.example', stripDomain(banner));
+    check('strip swaps to the original sender logo', logoSrc(banner) === logoFor('external.example'), logoSrc(banner));
+    check('profile slot owned by the original sender',
+      !!strip(banner) && strip(banner).dataset.gsiProfileSender === orig, strip(banner) && strip(banner).dataset.gsiProfileSender);
+    const via = viaBadge(banner);
+    check('via badge names the group domain', !!via && via.textContent === 'via company.com', via && via.textContent);
+    check('no unverified claim label', !anyUnverifiedClaim(banner));
+    check('no .gsi-claim-unverified section', !!banner && !banner.querySelector('.gsi-claim-unverified'));
+    const pill = verdictPill(banner);
+    check('verdict pill is not capped to Caution', !!pill && !pill.classList.contains('gsi-pill-caution'), pill && pill.className);
+    check('verdict pill stays Trusted', !!pill && pill.classList.contains('gsi-pill-trusted'), pill && pill.className);
+    check('no relay tooltip',
+      !!pill && (pill.getAttribute('title') || '').indexOf('Relay trusted') === -1, pill && pill.getAttribute('title'));
+  }
+
+  console.log('(b4) Same relay with its ARC-Seal i=2 signed by another domain: fails closed');
+  {
+    const session = boot();
+    const env = 'group@company.com';
+    const orig = 'alice@external.example';
+    const auth = authData({ from: `"Alice via Group" <${env}>`, envelopeDomain: 'company.com', origSender: orig, origDomain: 'external.example', arcProof: true });
+    auth.rawHeaderBlock = auth.rawHeaderBlock.replace(SEAL(2, 'google.com'), SEAL(2, 'evil.example'));
+    const banner = await openEmail(session, { email: env, messageId: 'relayarc888', auth, settled: claimSettled });
+    check('banner rendered and auth settled', !!banner);
+    check('strip keeps the envelope domain', stripDomain(banner) === 'company.com', stripDomain(banner));
+    check('no via badge on the strip', !viaBadge(banner));
+    check('claim labelled unverified', hasClaimLabel(banner, orig));
+    const pill = verdictPill(banner);
+    check('verdict pill is capped to Caution', !!pill && pill.classList.contains('gsi-pill-caution'), pill && pill.className);
   }
 
   console.log('(c) Genuine googlegroups.com list-forwarded mail (every computeRecipientChecks() condition met)');
@@ -527,6 +648,39 @@ function unitVerdictHelper() {
     check('verdict pill is Caution', !!pill && pill.classList.contains('gsi-pill-caution'), pill && pill.className);
     check('no relay tooltip when the logo cap already applied',
       !!pill && (pill.getAttribute('title') || '').indexOf('Relay trusted') === -1, pill && pill.getAttribute('title'));
+  }
+
+  for (const mode of ['raw', 'HTML']) {
+    const how = mode === 'raw' ? 'raw' : 'html';
+    console.log(`(g) Real Workspace custom-domain Group message with Google ARC proof (#94 fixture, ${mode} path)`);
+    {
+      const banner = await openFixture(arcFixture, how);
+      check(`${mode}: banner rendered and auth settled`, !!banner);
+      check(`${mode}: strip domain is notify.cloudflare.com`, stripDomain(banner) === 'notify.cloudflare.com', stripDomain(banner));
+      const via = viaBadge(banner);
+      check(`${mode}: via badge is present`, !!via);
+      check(`${mode}: via badge names the group domain`, !!via && via.textContent === 'via bollandbranch.com', via && via.textContent);
+      const pill = verdictPill(banner);
+      check(`${mode}: verdict pill is not capped to Caution`, !!pill && !pill.classList.contains('gsi-pill-caution'), pill && pill.className);
+      check(`${mode}: no relay tooltip`,
+        !!pill && (pill.getAttribute('title') || '').indexOf('Relay trusted') === -1, pill && pill.getAttribute('title'));
+      check(`${mode}: no .gsi-claim-unverified section`, !!banner && !banner.querySelector('.gsi-claim-unverified'));
+      check(`${mode}: no unverified claim label`, !!banner && !anyUnverifiedClaim(banner));
+      check(`${mode}: Reply-To pill is hidden`, !!banner && !replyToPillVisible(banner));
+    }
+
+    console.log(`(g2) Same fixture without its ARC-Seal i=2 fails closed (${mode} path)`);
+    {
+      const banner = await openFixture(withoutSeal2(arcFixture), how);
+      check(`${mode} no seal: banner rendered and auth settled`, !!banner);
+      check(`${mode} no seal: strip keeps the group domain`, stripDomain(banner) === 'bollandbranch.com', stripDomain(banner));
+      check(`${mode} no seal: no via badge`, !viaBadge(banner));
+      check(`${mode} no seal: claim labelled unverified`, hasClaimLabel(banner, FIXTURE_ORIGINAL));
+      check(`${mode} no seal: .gsi-claim-unverified section present`, !!banner && !!banner.querySelector('.gsi-claim-unverified'));
+      const pill = verdictPill(banner);
+      check(`${mode} no seal: verdict pill is capped to Caution`, !!pill && pill.classList.contains('gsi-pill-caution'), pill && pill.className);
+      check(`${mode} no seal: Reply-To pill is shown`, replyToPillVisible(banner));
+    }
   }
 
   console.log('\n' + passed + ' passed, ' + failed + ' failed');
