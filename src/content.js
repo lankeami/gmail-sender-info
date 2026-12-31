@@ -2812,6 +2812,19 @@
   }
 
   /**
+   * Cap the envelope verdict for an unverified X-Original-Sender claim (#87):
+   * when the message is not list-forwarded (recipientChecks.listForwarded !==
+   * true) but carries a claim on another domain (claimedOriginalSender()),
+   * the envelope's auth only proves the relay, so 'trusted' becomes
+   * 'caution' (relay trusted, sender unverified). Any other verdict, and
+   * list-forwarded mail, is returned unchanged.
+   */
+  function originalSenderVerdict(verdictKey, envelopeEmail, recipientChecks) {
+    if (verdictKey !== 'trusted' || !recipientChecks || recipientChecks.listForwarded === true) return verdictKey;
+    return claimedOriginalSender(envelopeEmail, recipientChecks) ? 'caution' : verdictKey;
+  }
+
+  /**
    * Extract structured email data from the DOM for AI analysis.
    * envelopeEmail selects the message; linkSenderEmail (default: the
    * envelope) is the sender the AI scores, used to rank link slots.
