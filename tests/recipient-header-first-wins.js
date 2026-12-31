@@ -22,20 +22,8 @@ function assert(name, cond, detail) {
   else { console.log(`  FAIL: ${name}${detail !== undefined ? ' — ' + JSON.stringify(detail) : ''}`); failed++; }
 }
 
-function extractContentFunction(name) {
-  const marker = `function ${name}(`;
-  const start = contentSrc.indexOf(marker);
-  if (start === -1) throw new Error(`${name} not found in src/content.js`);
-  let depth = 0;
-  for (let i = contentSrc.indexOf('{', start); i < contentSrc.length; i++) {
-    if (contentSrc[i] === '{') depth++;
-    else if (contentSrc[i] === '}') {
-      depth--;
-      if (depth === 0) return contentSrc.slice(start, i + 1);
-    }
-  }
-  throw new Error(`Unbalanced braces extracting ${name}`);
-}
+const { extractFunction } = require('./helpers/extract-function');
+const extractContentFunction = (name) => extractFunction(contentSrc, name, 'src/content.js');
 
 const sandbox = vm.createContext({});
 vm.runInContext(
