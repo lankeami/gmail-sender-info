@@ -801,13 +801,20 @@
   }
 
   /**
-   * Parse To, Cc, Bcc, Delivered-To, and mailing list headers from raw email headers.
-   * Returns { to, cc, bcc, deliveredTo, isMailingList, googleGroup } with raw header values.
+   * Parse From, To, Cc, Bcc, Delivered-To, Reply-To and mailing-list headers
+   * from a raw header block (pass rawHeaderBlockOf(), never the whole message).
+   * Returns { from, to, cc, bcc, deliveredTo, replyTo, replyToAll,
+   * isMailingList, googleGroup } with raw (unfolded, trimmed) header values,
+   * or null when none is present. deliveredTo is lowercased.
+   * First occurrence wins for from/to/cc/bcc/deliveredTo/replyTo (same as
+   * page-fetch.js firstHeader()): Gmail prepends its own Delivered-To, so a
+   * sender-added one lower in the block must not replace it (#90).
+   * replyToAll keeps every Reply-To value in order for the mismatch check
+   * (detectAnyReplyToMismatch()). isMailingList is true when List-Id,
+   * X-Google-Group-Id or Mailing-List appears on any line; googleGroup when
+   * X-Google-Group-Id does.
    */
   function parseRecipientHeaders(headerText) {
-    // First occurrence wins for every header (same as page-fetch.js
-    // firstHeader()): Gmail prepends its own Delivered-To, so a sender-added
-    // one lower in the block must not replace it (#90).
     const unfolded = headerText.replace(/\r?\n[ \t]+/g, ' ');
     const lines = unfolded.split(/\r?\n/);
     const result = {};
