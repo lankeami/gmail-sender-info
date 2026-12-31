@@ -110,8 +110,12 @@ const DUPLICATES_CRLF_FOLDED = [
   'To: first-to@acme.example,',
   '  colleague@acme.example',
   'Reply-To: first-reply@vendor.example',
+  'Cc: first-cc@acme.example',
+  'Bcc: first-bcc@acme.example',
   'From: sender@vendor.example',
   'to: second-to@evil.example',
+  'cc: second-cc@evil.example',
+  'BCC: second-bcc@evil.example',
   'REPLY-TO: second-reply@evil.example',
 ].join('\r\n');
 
@@ -143,6 +147,8 @@ const DUPLICATES_CRLF_FOLDED = [
       parsed.to === 'first-to@acme.example, colleague@acme.example', parsed.to);
     assert('Reply-To keeps first despite upper-case duplicate',
       parsed.replyTo === 'first-reply@vendor.example', parsed.replyTo);
+    assert('Cc keeps first despite lower-case duplicate', parsed.cc === 'first-cc@acme.example', parsed.cc);
+    assert('Bcc keeps first despite upper-case duplicate', parsed.bcc === 'first-bcc@acme.example', parsed.bcc);
   }
 
   console.log('HTML path: sender-added Delivered-To cannot hide a BCC');
@@ -163,9 +169,18 @@ const DUPLICATES_CRLF_FOLDED = [
       to: auth.toHeader, cc: auth.ccHeader, bcc: auth.bccHeader,
       deliveredTo: auth.deliveredTo, replyTo: auth.replyTo,
     };
+    // A field unset on both paths proves nothing about parity: report it as
+    // skipped instead of counting it as a passing comparison.
+    let compared = 0;
     for (const field of ['to', 'cc', 'bcc', 'deliveredTo', 'replyTo']) {
+      if (raw[field] === undefined && html[field] === undefined) {
+        console.log(`  SKIP: ${label}: ${field} unset on both paths`);
+        continue;
+      }
+      compared++;
       assert(`${label}: ${field} identical`, raw[field] === html[field], { raw: raw[field], html: html[field] });
     }
+    assert(`${label}: at least two parsed fields compared`, compared >= 2, compared);
     assert(`${label}: BCC status identical`,
       detectBccStatus(raw) === detectBccStatus(htmlRecipientHeaders(auth)),
       { raw: detectBccStatus(raw), html: detectBccStatus(htmlRecipientHeaders(auth)) });
