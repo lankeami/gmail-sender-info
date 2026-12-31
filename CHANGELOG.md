@@ -2,6 +2,11 @@
 
 ## 2026-12-31
 
+- [b513b8e](https://github.com/lankeami/gmail-sender-info/commit/b513b8ed0aabd99faf0b5e5f004b70485b0936ae) Accept Workspace custom-domain Google Groups as list-forwarded via Google ARC proof (#94)
+  Add parseGoogleArcProof(): reads the topmost Authentication-Results, extracts the arc=pass (i=N ... dmarc=pass fromdomain=D) clause with a balanced-paren scan, and requires the ARC-Seal with i=N to carry tag d=google.com (tag-list parsed). computeRecipientChecks() ORs this as a separate term next to the unchanged googlegroups.com path.
+- [44d7fb2](https://github.com/lankeami/gmail-sender-info/commit/44d7fb261b13d03f04a9f510749dc7ce866a75a2) Add custom-domain Google Group ARC gate tests and fixture for #94 (red)
+- [6129460](https://github.com/lankeami/gmail-sender-info/commit/6129460f1b930eaf3841a3ad53c52f9b1d9087e9) test: banner and gating tests for custom-domain Group ARC proof (#94) (red)
+  tests/original-sender-strip-gating.js drives the real #94 fixture (tests/fixtures/custom-domain-group-arc.eml) through tests/helpers/jsdom-banner.js on the raw headers path and the HTML authData path (real page-fetch.js handler): strip shows notify.cloudflare.com with a via badge, verdict not capped to Caution, no .gsi-claim-unverified, Reply-To pill hidden. With its ARC-Seal i=2 removed the fixture still fails closed. Adds a synthetic custom-domain relay with Google ARC proof (b3) and one with a d=evil.example seal (b4).
 - [add045c](https://github.com/lankeami/gmail-sender-info/commit/add045c4e52c78be9b0263324d86a80e6985db9c) Raw path recipient headers keep the first occurrence (#90)
 - [9888d16](https://github.com/lankeami/gmail-sender-info/commit/9888d16e8d55990488ac930c88e6052f9b0c9a23) Test: recipient headers keep the first occurrence on the raw path (#90) (red)
 - [348bbed](https://github.com/lankeami/gmail-sender-info/commit/348bbedda96e5e17623b4b4b73879435a16f14d8) rawHeaderBlockOf() docstring states only the block boundary; duplicate-header handling is up to each parser (Copilot review)

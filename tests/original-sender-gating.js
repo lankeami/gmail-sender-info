@@ -5,27 +5,20 @@
  * Otherwise the envelope sender is scored. The prompt always sends the
  * envelope and the original-sender claim as separate fields and labels the
  * claim unverified.
+ * #94: a Workspace custom-domain Google Group is list-forwarded only with
+ * Google's ARC proof (topmost Authentication-Results arc=pass (i=N ...
+ * dmarc=pass fromdomain=D) on the X-Original-Sender's root domain and
+ * ARC-Seal i=N signed d=google.com); without it, it still fails closed.
  * Run: node tests/original-sender-gating.js
  */
 
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { extractFunction, extractTransitive } = require('./helpers/extract-function');
 
 const contentSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'content.js'), 'utf8');
 const pageSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'page-fetch.js'), 'utf8');
-
-function extractFunction(source, name) {
-  const marker = `function ${name}(`;
-  const start = source.indexOf(marker);
-  if (start === -1) throw new Error(`${name} not found`);
-  let depth = 0;
-  for (let i = source.indexOf('{', start); i < source.length; i++) {
-    if (source[i] === '{') depth++;
-    else if (source[i] === '}' && --depth === 0) return source.slice(start, i + 1);
-  }
-  throw new Error(`Unbalanced braces extracting ${name}`);
-}
 
 let passed = 0;
 let failed = 0;
@@ -34,16 +27,17 @@ function assert(name, cond, detail) {
   else { console.log(`  FAIL: ${name}${detail !== undefined ? ' — ' + JSON.stringify(detail) : ''}`); failed++; }
 }
 
-const NAMES = ['rawHeaderBlockOf', 'parseAuthResults', 'parseOriginalAuthDmarc', 'resolveAuthResults', 'parseMailingListHeaders', 'parseRecipientHeaders',
+const NAMES = ['rawHeaderBlockOf', 'parseAuthResults', 'parseOriginalAuthDmarc', 'parseGoogleArcProof', 'resolveAuthResults', 'parseMailingListHeaders', 'parseRecipientHeaders',
   'detectBccStatus', 'parseAddressList', 'detectReplyToMismatch', 'detectAnyReplyToMismatch', 'computeRecipientChecks', 'addressDomain', 'aiScoringSender'];
-// The real getRootDomain and MULTI_PART_TLDS, so root-domain comparisons
-// (googlegroups.com envelope, co.uk original senders) match content.js.
-const tldMatch = contentSrc.match(/const MULTI_PART_TLDS = new Set\(\[[\s\S]*?\]\);/);
-if (!tldMatch) throw new Error('MULTI_PART_TLDS not found');
-const relayMatch = contentSrc.match(/const GOOGLE_GROUPS_RELAY_DOMAIN = [^;]+;/);
-const fns = new Function(
-  `${relayMatch ? relayMatch[0] : ''}\n${tldMatch[0]}\n${extractFunction(contentSrc, 'getRootDomain')}\n${NAMES.map(n => extractFunction(contentSrc, n)).join('\n')}\nreturn { getRootDomain, ${NAMES.join(', ')} };`
-)();
+// The real getRootDomain, MULTI_PART_TLDS and GOOGLE_GROUPS_RELAY_DOMAIN, so
+// root-domain comparisons (googlegroups.com envelope, co.uk original senders)
+// match content.js, plus any other content.js function or module-level
+// constant these reach (e.g. a helper the #94 ARC path adds), transitively.
+const extracted = extractTransitive(contentSrc, ['getRootDomain', ...NAMES], 'content.js');
+for (const c of ['MULTI_PART_TLDS', 'GOOGLE_GROUPS_RELAY_DOMAIN']) {
+  if (!extracted.consts.some(d => d.startsWith(`const ${c} =`))) throw new Error(`${c} not extracted`);
+}
+const fns = new Function(`${extracted.code}return { getRootDomain, ${NAMES.join(', ')} };`)();
 
 const sanitizeForPrompt = eval('(' + extractFunction(pageSrc, 'sanitizeForPrompt') + ')');
 const buildAiUserPrompt = new Function('sanitizeForPrompt', 'return (' + extractFunction(pageSrc, 'buildAiUserPrompt') + ');')(sanitizeForPrompt);
@@ -242,7 +236,7 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
     assert('attacker domain: the bank address is only an unverified claim', !!claim && /unverified/i.test(claim) && !/^Sender Email:/.test(claim), claim);
   }
 
-  console.log('11. Custom-domain Google Group (not googlegroups.com): fail closed, the envelope is scored');
+  console.log('11. Custom-domain Google Group (not googlegroups.com) without Google ARC proof: fail closed, the envelope is scored');
   {
     const env = 'team@company.example';
     const checks = fns.computeRecipientChecks(raw([
@@ -250,6 +244,43 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
     ]), env);
     assert('custom domain: listForwarded is false', checks.listForwarded === false, checks.listForwarded);
     assert('custom domain: aiScoringSender returns the envelope', fns.aiScoringSender(env, checks) === env);
+
+    // An original-authentication header alone (as for googlegroups.com) is
+    // sender-addable on a custom domain: still no proof.
+    const oarOnly = fns.computeRecipientChecks(raw([
+      arFor('company.example', 'pass'), oarFor('orig.example', 'pass'), 'From: team@company.example', 'X-Google-Group-Id: 7',
+      'X-Original-Sender: alice@orig.example', 'Reply-To: alice@orig.example',
+    ]), env);
+    assert('custom domain + X-Original-Authentication-Results only: listForwarded is false', oarOnly.listForwarded === false, oarOnly.listForwarded);
+    assert('custom domain + X-Original-Authentication-Results only: Reply-To is still a mismatch', !!oarOnly.replyToMismatch, oarOnly.replyToMismatch);
+  }
+
+  console.log('11b. Custom-domain Google Group WITH Google ARC proof (#94): list-forwarded, the original sender is scored');
+  {
+    const env = 'team@company.example';
+    const arcAr = 'Authentication-Results: mx.google.com; dkim=pass header.i=@company.example;\r\n'
+      + '       arc=pass (i=2 spf=pass spfdomain=orig.example dkim=pass dkdomain=orig.example dmarc=pass fromdomain=orig.example);\r\n'
+      + '       spf=pass smtp.mailfrom=company.example; dmarc=pass (p=QUARANTINE) header.from=company.example';
+    const aar = (i) => `ARC-Authentication-Results: i=${i}; mx.google.com; dkim=pass header.i=@orig.example; dmarc=pass (p=REJECT) header.from=orig.example`;
+    const seal = (i, d) => `ARC-Seal: i=${i}; a=rsa-sha256; t=1798594650; cv=pass;\r\n        d=${d}; s=arc-20260327;\r\n        b=c2lnbmF0dXJl`;
+    const withProof = (sealDomain, extra = []) => raw([
+      arcAr, seal(2, sealDomain), aar(2), seal(1, 'google.com'), aar(1), oarFor('orig.example', 'pass'),
+      'From: "\'Alice\' via team" <team@company.example>', 'X-Google-Group-Id: 7',
+      'X-Original-Sender: alice@orig.example', 'Reply-To: Alice <alice@orig.example>', ...extra,
+    ]);
+    const checks = fns.computeRecipientChecks(withProof('google.com'), env);
+    assert('ARC proof: listForwarded is true', checks.listForwarded === true, checks.listForwarded);
+    assert('ARC proof: aiScoringSender returns the original sender', fns.aiScoringSender(env, checks) === 'alice@orig.example', fns.aiScoringSender(env, checks));
+    assert('ARC proof: Reply-To to the original sender is not a mismatch', !checks.replyToMismatch, checks.replyToMismatch);
+
+    const wrongSeal = fns.computeRecipientChecks(withProof('evil.example'), env);
+    assert('ARC-Seal i=2 signed d=evil.example: listForwarded is false', wrongSeal.listForwarded === false, wrongSeal.listForwarded);
+    assert('ARC-Seal i=2 signed d=evil.example: aiScoringSender returns the envelope', fns.aiScoringSender(env, wrongSeal) === env);
+
+    const otherSender = fns.computeRecipientChecks(raw([
+      arcAr, seal(2, 'google.com'), aar(2), 'From: team@company.example', 'X-Google-Group-Id: 7', 'X-Original-Sender: ceo@bank.example',
+    ]), env);
+    assert('ARC proof for orig.example does not verify an X-Original-Sender on bank.example', otherSender.listForwarded === false, otherSender.listForwarded);
   }
 
   console.log('12. claimedOriginalSender: only a well-formed claim on another domain is sent, normalized (#86 review)');

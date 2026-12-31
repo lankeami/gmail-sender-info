@@ -43,4 +43,9 @@ function htmlPage(headerBlock, body = 'Body text.') {
   ].join('\n');
 }
 
-module.exports = { runPageFetchHandler, htmlPage };
+/** Escape text for the raw-message <pre> of htmlPage() (&, <, > and "). */
+function escapeHtml(text) {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+module.exports = { runPageFetchHandler, htmlPage, escapeHtml };

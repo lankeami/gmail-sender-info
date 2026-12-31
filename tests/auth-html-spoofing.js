@@ -34,7 +34,10 @@ function extractFunction(filePath, name) {
 // eval is safe here: input is this repo's own committed source.
 const contentPath = path.join(srcDir, 'content.js');
 // eslint-disable-next-line no-unused-vars
-const parseAuthResults = eval('(' + extractFunction(contentPath, 'parseAuthResults') + ')');
+// parseAuthResults() reads the topmost header through the shared
+// headerValues() / topmostHeaderValue() helpers, so extract those too.
+const parseAuthResults = new Function(['headerValues', 'topmostHeaderValue', 'parseAuthResults']
+  .map(n => extractFunction(contentPath, n)).join('\n') + '\nreturn parseAuthResults;')();
 const resolveAuthResults = eval('(' + extractFunction(contentPath, 'resolveAuthResults') + ')');
 
 let passed = 0;

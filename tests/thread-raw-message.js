@@ -33,7 +33,7 @@ function assert(name, cond, detail) {
 const NAMES = [
   'threadRawMessage', 'rawHeaderBlockOf', 'isSentByMeHeaders', 'parseRecipientHeaders', 'parseAddressList',
   'analyzeTimestamps', 'parseHeaderDate', 'timestampDelayThresholdHours', 'getTimestampHeaders',
-  'extractRawHeaderLines', 'resolveAuthResults', 'parseAuthResults',
+  'extractRawHeaderLines', 'resolveAuthResults', 'parseAuthResults', 'headerValues', 'topmostHeaderValue',
 ];
 let threadRawMessage;
 try {
