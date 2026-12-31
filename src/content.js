@@ -744,7 +744,10 @@
    */
   function rawHeaderBlockOf(text) {
     if (typeof text !== 'string') return '';
-    const m = text.match(/\r?\n[ \t]*\r?\n/);
+    // Only a truly empty line ends the headers: a whitespace-only line is
+    // folding whitespace (RFC 5322 obs-FWS), so stopping there would let a
+    // sender hide later headers such as Reply-To.
+    const m = text.match(/\r?\n\r?\n/);
     return m ? text.slice(0, m.index) : text;
   }
 

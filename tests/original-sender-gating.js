@@ -320,6 +320,18 @@ function raw(lines) { return { headers: lines.join('\r\n') }; }
     assert('body X-Original-Sender: origSender is null', bodySender.origSender === null, bodySender.origSender);
     const bodyReply = fns.computeRecipientChecks({ headers: [PASS_AR, 'From: a@env.example', '', 'Reply-To: x@evil.com'].join('\n') }, 'a@env.example');
     assert('body Reply-To (LF): no mismatch', !bodyReply.replyToMismatch, bodyReply.replyToMismatch);
+
+    // A whitespace-only line is folding whitespace (RFC 5322 obs-FWS), not the
+    // end of the header section; page-fetch.js extractRawHeaderBlock() agrees.
+    for (const ws of [' ', '\t', ' \t ']) {
+      for (const eol of ['\r\n', '\n']) {
+        const label = `${JSON.stringify(ws)} line, ${eol === '\n' ? 'LF' : 'CRLF'}`;
+        const wsReply = fns.computeRecipientChecks({ headers: [PASS_AR, 'From: a@env.example', ws, 'Reply-To: x@evil.com', '', 'body'].join(eol) }, 'a@env.example');
+        assert(`whitespace-only ${label} before Reply-To: mismatch still reported`, !!wsReply.replyToMismatch && wsReply.replyToMismatch.replyToDomain === 'evil.com', wsReply.replyToMismatch);
+        assert(`whitespace-only ${label}: header block keeps Reply-To`, /Reply-To: x@evil\.com/.test(fns.rawHeaderBlockOf(['From: a@env.example', ws, 'Reply-To: x@evil.com', '', 'body'].join(eol))));
+      }
+    }
+    assert('rawHeaderBlockOf ends at a truly empty line', fns.rawHeaderBlockOf('A: 1\r\nB: 2\r\n\r\nC: 3') === 'A: 1\r\nB: 2');
   }
 
   console.log('17. Envelope domain follows addressDomain(); the relay domain is a named constant (#86 review)');
