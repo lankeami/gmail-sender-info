@@ -857,11 +857,28 @@
    * from sender-chosen display names, so it uses heuristics and fails closed
    * (`ambiguous`). They run in different worlds and cannot share code; check a
    * fix to one against the other.
+   * Optional `report` object: set `report.unreadable = true` when the value
+   * holds an address this parser could not read unambiguously, so a caller
+   * that must fail closed (detectReplyToMismatch()) can do so without its own
+   * tokenizer: an unclosed quote or angle bracket, a `(` or `)` outside a
+   * quoted string or angle address (an RFC 5322 comment, inside which `"` is
+   * ordinary text), a rejected token that contains `@`, a token with two
+   * angle addresses, or an unquoted `@` beside an angle address (other than
+   * the address itself), or an `@` or `<` before a top-level colon (text a
+   * group name would drop). A token with no `@` (a group name, a bare display
+   * name) is skipped without setting the flag.
+   * These flag conditions are a contract for Reply-To (fail closed); the
+   * From/To/Cc callers ignore `report`. tests/address-list.js
+   * ("report.unreadable") pins each trigger and the readable cases, and
+   * tests/reply-to-address-list.js sections 8, 10 and 15 pin them end to end,
+   * so a change to this shared tokenizer cannot silently weaken Reply-To.
    * @param {string} value - raw header value
+   * @param {{unreadable?: boolean}} [report]
    * @returns {Array<{name: string, email: string}>}
    */
-  function parseAddressList(value) {
+  function parseAddressList(value, report) {
     if (typeof value !== 'string' || !value.trim()) return [];
+    const flag = () => { if (report) report.unreadable = true; };
     const input = value.replace(/\r?\n[ \t]+/g, ' ');
     const EMAIL_RE = /^[^\s@<>()",;:\\]+@[^\s@<>()",;:\\]+$/;
     const ENCODED_WORD = /=\?([^?\s]+)\?([BbQq])\?([^?\s]*)\?=/g;
@@ -925,15 +942,21 @@
       if (ch === '"') { inQuote = true; buf += ch; continue; }
       if (inAngle) { if (ch === '>') inAngle = false; buf += ch; continue; }
       if (ch === '<') { inAngle = true; buf += ch; continue; }
+      if (ch === '(' || ch === ')') flag();
       if (ch === ',' || ch === ';') { tokens.push(buf); buf = ''; continue; }
-      if (ch === ':') { buf = ''; continue; }
+      // A group name never holds an address: an `@` or `<` before a top-level
+      // colon is an address the drop would hide, so fail closed (#92 review).
+      if (ch === ':') { if (/[@<]/.test(buf)) flag(); buf = ''; continue; }
       buf += ch;
     }
+    if (inQuote || inAngle) flag();
     tokens.push(buf);
 
     function parseToken(token) {
       let display = '';
+      let unquoted = '';
       let angle = null;
+      let angles = 0;
       let q = false;
       for (let i = 0; i < token.length; i++) {
         const ch = token[i];
@@ -947,11 +970,14 @@
         if (ch === '<') {
           const end = token.indexOf('>', i + 1);
           angle = token.slice(i + 1, end === -1 ? token.length : end);
+          angles++;
           i = end === -1 ? token.length : end;
           continue;
         }
         display += ch;
+        unquoted += ch;
       }
+      if (angles > 1) flag();
       let email;
       let name = '';
       if (angle !== null) {
@@ -961,7 +987,11 @@
         email = display;
       }
       email = email.trim().toLowerCase();
-      if (!EMAIL_RE.test(email)) return null;
+      if (!EMAIL_RE.test(email)) {
+        if (token.includes('@')) flag();
+        return null;
+      }
+      if (angle !== null && unquoted.includes('@') && unquoted.trim().toLowerCase() !== email) flag();
       return { name, email };
     }
 
@@ -1362,24 +1392,46 @@
 
   /**
    * Detect Reply-To domain mismatch against the sender domain.
-   * When originalSenderEmail is provided (mailing-list forwarding), also
-   * compares Reply-To against the original sender — suppresses the warning
-   * when they share the same root domain.
-   * Returns { replyToEmail, replyToDomain, senderDomain } if mismatched, or null.
+   * Checks every address in the value: RFC 5322 allows several in one
+   * Reply-To, and many clients reply to all of them, so a same-domain address
+   * first must not hide an off-domain one after it (#92). Addresses come from
+   * parseAddressList(), and the first one whose root domain differs from the
+   * sender's is returned.
+   * When originalSenderEmail is provided (gated mailing-list forwarding), an
+   * address on the original sender's root domain is not a mismatch either.
+   * Fails closed: when parseAddressList() reports the value unreadable (an
+   * unclosed quote, a comment, a token it rejects that holds an `@`, ...),
+   * the result is a mismatch with `unreadable: true` and the fixed sentinel
+   * '(unreadable)' in replyToEmail and replyToDomain; the sender-written value
+   * goes only in `rawValue`: whitespace collapsed, control, format (bidi,
+   * zero-width) and line/paragraph separator characters replaced with U+FFFD
+   * so a tooltip cannot be visually reordered, then capped at 120
+   * characters (`rawMax`). A value
+   * with no address at all routes no reply and is not a mismatch.
+   * Returns { replyToEmail, replyToDomain, senderDomain[, unreadable, rawValue] }
+   * if mismatched, or null.
    */
   function detectReplyToMismatch(replyTo, senderEmail, originalSenderEmail) {
     if (!replyTo || !senderEmail) return null;
-    const replyToMatch = replyTo.match(/<([^>]+)>/) || [null, replyTo];
-    const replyToEmail = (replyToMatch[1] || '').toLowerCase().trim();
-    if (!replyToEmail || !replyToEmail.includes('@')) return null;
-    const replyToDomain = getRootDomain(replyToEmail.split('@')[1]);
+    const rawMax = 120;
     const senderDomain = getRootDomain(senderEmail.split('@')[1]);
-    if (replyToDomain === senderDomain) return null;
-    if (originalSenderEmail && originalSenderEmail.includes('@')) {
-      const originalDomain = getRootDomain(originalSenderEmail.split('@')[1]);
-      if (replyToDomain === originalDomain) return null;
+    const originalDomain = originalSenderEmail && originalSenderEmail.includes('@')
+      ? getRootDomain(originalSenderEmail.split('@')[1])
+      : null;
+    const report = {};
+    const addresses = parseAddressList(replyTo, report);
+    for (const { email } of addresses) {
+      const replyToDomain = getRootDomain(email.split('@')[1]);
+      if (replyToDomain === senderDomain) continue;
+      if (originalDomain && replyToDomain === originalDomain) continue;
+      return { replyToEmail: email, replyToDomain, senderDomain };
     }
-    return { replyToEmail, replyToDomain, senderDomain };
+    if (report.unreadable) {
+      const flat = replyTo.replace(/\s+/g, ' ').trim().replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '\uFFFD');
+      const rawValue = flat.length > rawMax ? `${flat.slice(0, rawMax)}\u2026` : flat;
+      return { replyToEmail: '(unreadable)', replyToDomain: '(unreadable)', senderDomain, unreadable: true, rawValue };
+    }
+    return null;
   }
 
   /**
@@ -1463,8 +1515,9 @@
   /**
    * Reply-To mismatch over every Reply-To header (replyToAll), falling back to
    * the single replyTo. A sender writes every Reply-To line, so a same-domain
-   * one first must not hide an off-domain one below it. Returns the first
-   * mismatch from detectReplyToMismatch(), or null.
+   * one first must not hide an off-domain one below it, and every address in
+   * each line is checked (detectReplyToMismatch()). Returns the first
+   * mismatch, or null.
    */
   function detectAnyReplyToMismatch(recipientHeaders, senderEmail, originalSenderEmail) {
     if (!recipientHeaders) return null;
@@ -2373,7 +2426,9 @@
       const mismatch = checks && checks.replyToMismatch;
       if (mismatch && pills.replyTo) {
         pills.replyTo.style.display = '';
-        pills.replyTo.title = `Replies go to ${mismatch.replyToEmail} (${mismatch.replyToDomain}) instead of sender (${mismatch.senderDomain})`;
+        pills.replyTo.title = mismatch.unreadable
+          ? `Reply-To list could not be read: ${mismatch.rawValue || ''}. Replies may go to a domain other than the sender's (${mismatch.senderDomain})`
+          : `Replies go to ${mismatch.replyToEmail} (${mismatch.replyToDomain}) instead of sender (${mismatch.senderDomain})`;
       }
       resolveRecipientChecks(checks || null);
     };
@@ -4331,7 +4386,10 @@
       debugLines.push(`Reply-To: ${replyToHeader || '(not set)'}`);
       if (debugChecks.origSender) debugLines.push(`X-Original-Sender: ${debugChecks.origSender}`);
       debugLines.push(`List-forwarded: ${debugChecks.listForwarded ? 'yes (X-Original-Sender honored)' : 'no'}`);
-      debugLines.push(`Mismatch: ${replyToMismatch ? `YES — replies go to ${replyToMismatch.replyToDomain} instead of ${replyToMismatch.senderDomain}` : 'no'}`);
+      debugLines.push(`Mismatch: ${!replyToMismatch ? 'no'
+        : replyToMismatch.unreadable
+          ? `YES — Reply-To list could not be read unambiguously (sender ${replyToMismatch.senderDomain})`
+          : `YES — replies go to ${replyToMismatch.replyToDomain} instead of ${replyToMismatch.senderDomain}`}`);
 
       // BCC detection diagnostics (compute here since the other IIFE may not have finished)
       {
