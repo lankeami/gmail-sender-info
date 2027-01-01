@@ -159,6 +159,9 @@ const isGoogleAvatarUrl = eval(
 const isGoogleDefaultAvatarUrl = eval(
   '(' + extractFunction(srcFile, 'isGoogleDefaultAvatarUrl') + ')'
 );
+const isGmailInlineAvatarUrl = eval(
+  '(' + extractFunction(srcFile, 'isGmailInlineAvatarUrl') + ')'
+);
 // extractProfileImageUrl finds the sender via these helpers (issue #81).
 // The full dependency set of getBannerSenderEl is loaded, so a fixture whose
 // account matches a sender exercises the sent-by-you skip instead of throwing.
@@ -342,6 +345,63 @@ console.log('\n--- Placeholder avatar URL ---');
   assert('isGoogleDefaultAvatarUrl rejects lookalike host', isGoogleDefaultAvatarUrl('https://ssl.gstatic.com.evil.com/ui/v1/icons/mail/profile_mask2.png'), false);
   assert('isGoogleDefaultAvatarUrl rejects other gstatic path', isGoogleDefaultAvatarUrl('https://ssl.gstatic.com/ui/v1/icons/mail/other.png'), false);
   assert('isGoogleDefaultAvatarUrl rejects mask with query', isGoogleDefaultAvatarUrl(MASK + '?x=1'), false);
+  // Gmail renders this 2x mask on the avatar of a sender with no photo (live DOM, 2026-12-31).
+  assert('isGoogleDefaultAvatarUrl accepts gstatic profile_mask_2x', isGoogleDefaultAvatarUrl('https://ssl.gstatic.com/ui/v1/icons/mail/profile_mask_2x.png'), true);
+  assert('isGoogleDefaultAvatarUrl rejects profile_mask_3x', isGoogleDefaultAvatarUrl('https://ssl.gstatic.com/ui/v1/icons/mail/profile_mask_3x.png'), false);
+}
+
+// =========================================================================
+// Gmail BIMI avatar: inline data: PNG on the sender's avatar <img> (live DOM:
+// <img id="undefined_bimi" class="ajn ajo afo" data-hovercard-id=... src="data:image/png;base64,...">)
+// =========================================================================
+console.log('\n--- BIMI inline avatar ---');
+{
+  const BIMI = 'data:image/png;base64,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';
+  assert('isGmailInlineAvatarUrl accepts BIMI png data URL', isGmailInlineAvatarUrl(BIMI), true);
+  assert('isGmailInlineAvatarUrl accepts jpeg data URL', isGmailInlineAvatarUrl('data:image/jpeg;base64,/9j/4AAQ'), true);
+  assert('isGmailInlineAvatarUrl rejects svg data URL', isGmailInlineAvatarUrl('data:image/svg+xml;base64,PHN2Zz4='), false);
+  assert('isGmailInlineAvatarUrl rejects non-base64 data URL', isGmailInlineAvatarUrl('data:image/png,abc'), false);
+  assert('isGmailInlineAvatarUrl rejects text data URL', isGmailInlineAvatarUrl('data:text/html;base64,PGI+'), false);
+  assert('isGmailInlineAvatarUrl rejects junk after base64', isGmailInlineAvatarUrl('data:image/png;base64,abc"onerror=x'), false);
+  assert('isGmailInlineAvatarUrl rejects empty payload', isGmailInlineAvatarUrl('data:image/png;base64,'), false);
+  assert('isGmailInlineAvatarUrl rejects https', isGmailInlineAvatarUrl('https://lh3.googleusercontent.com/a/x'), false);
+  assert('isGmailInlineAvatarUrl rejects null', isGmailInlineAvatarUrl(null), false);
+
+  // Strategy 1: BIMI on the hovercard <img> is the sender's photo.
+  {
+    const email = 'atu@cloudflare.com';
+    const doc = new El('div');
+    doc.append(new El('img', { id: 'undefined_bimi', class: 'ajn ajo afo', 'data-hovercard-id': email, src: BIMI }));
+    global.document = doc;
+    const r = extractProfileImageUrl(email);
+    assert('BIMI hovercard img: returned as photo url', r.url, BIMI);
+    assert('BIMI hovercard img: no placeholderUrl', r.placeholderUrl, null);
+    delete global.document;
+  }
+  // A data: image inside the message body is never the sender's avatar.
+  {
+    const email = 'atu@cloudflare.com';
+    const doc = new El('div');
+    const body = new El('div', { class: 'a3s' });
+    body.append(new El('img', { 'data-hovercard-id': email, src: BIMI }));
+    doc.append(body);
+    global.document = doc;
+    const r = extractProfileImageUrl(email);
+    assert('data: img inside body: not used as photo', r.url, null);
+    delete global.document;
+  }
+  // Strategy 1 hovercard img with the 2x mask: placeholder, not photo.
+  {
+    const email = 'angelina@onetrust.com';
+    const M2 = 'https://ssl.gstatic.com/ui/v1/icons/mail/profile_mask_2x.png';
+    const doc = new El('div');
+    doc.append(new El('img', { class: 'ajn ajo', 'data-hovercard-id': email, src: M2 }));
+    global.document = doc;
+    const r = extractProfileImageUrl(email);
+    assert('2x mask hovercard img: no photo url', r.url, null);
+    assert('2x mask hovercard img: placeholderUrl', r.placeholderUrl, M2);
+    delete global.document;
+  }
 }
 {
   const email = 'mask@example.com';

@@ -62,5 +62,11 @@ check('glyph rule exists', icon !== null);
 check('glyph has an explicit font-size', /^\d+px$/.test(decl(icon, 'font-size') || ''));
 check('glyph line-height is 1 (centered in the 20px circle)', decl(icon, 'line-height') === '1');
 
+// Gmail's mask avatar has a transparent silhouette and relies on a #ccc
+// background behind it (as on Gmail's own img.ajn); without it the figure is invisible.
+const fbImg = ruleBody('#gsi-banner .gsi-profile-fallback-img');
+check('placeholder img rule exists', fbImg !== null);
+check('placeholder img has Gmail #ccc background behind the mask', /^#ccc(ccc)?$/i.test(decl(fbImg, 'background-color') || ''));
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
