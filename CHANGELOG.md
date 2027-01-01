@@ -1,5 +1,10 @@
 # Changelog
 
+## 2027-01-01
+
+- [79d8c0a](https://github.com/lankeami/gmail-sender-info/commit/79d8c0ac821118d55f59d37fa710f023ec470eff) Make release tag always match the manifest.json version
+  The release skill now uses one version string for manifest.json and the tag (v<manifest version>), lands the manifest bump through a PR instead of a direct commit to main, and refuses to tag unless the tagged commit's manifest.json carries that exact version.
+
 ## 2026-12-31
 
 - [b513b8e](https://github.com/lankeami/gmail-sender-info/commit/b513b8ed0aabd99faf0b5e5f004b70485b0936ae) Accept Workspace custom-domain Google Groups as list-forwarded via Google ARC proof (#94)
