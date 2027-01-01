@@ -13,6 +13,8 @@ Create a release for **gmail-sender-info**. There is exactly one version string,
 
 **Invariant:** the tagged commit's `manifest.json` has `"version": "<version>"`, where the tag is `v<version>`. Never create a tag or release that breaks this. If any check below fails, stop and report; do not tag.
 
+**Every release run commits the manifest bump.** Each run produces exactly one commit on `main`, `chore: release <version>`, whose only change is `manifest.json` `"version"` set to `<version>`, and the tag goes on that commit. Never tag or release an existing commit without this bump commit, even if nothing else changed (releases `v20261230.1858` through `v20261231.1452` were tagged without a bump and left `manifest.json` at `2026.1111.1030`).
+
 ## Generate version
 
 1. Run `echo "$(date +%Y).$((10#$(date +%m%d))).$((10#$(date +%H%M)))"` to produce `<version>` (e.g. `2026.214.1230`, or `2026.1102.956` at 09:56). Chrome requires 1-4 dot-separated integers each 0-65535 with no leading zeros, so the date is split and each part is written as a plain number.
@@ -34,7 +36,11 @@ Create a release for **gmail-sender-info**. There is exactly one version string,
 
 ## Verify and tag
 
-11. Verify `manifest.json` on `HEAD` has `"version": "<version>"` (`git show HEAD:manifest.json`). Abort if not; do not tag a commit with a different manifest version.
+11. Verify `HEAD` is the bump commit and carries the version:
+    - `git log -1 --format=%s HEAD` starts with `chore: release <version>` (the squash merge appends ` (#<pr>)`).
+    - `git diff --name-only HEAD^ HEAD` is exactly `manifest.json`.
+    - `git show HEAD:manifest.json` has `"version": "<version>"`.
+    Abort if any check fails; do not tag a commit without the matching bump.
 12. Create an annotated tag on that commit: `git tag -a v<version> -m "v<version>"`.
 13. Re-check the invariant against the tag itself: `git show v<version>:manifest.json` must contain `"version": "<version>"`. If it does not, delete the local tag and abort.
 14. Push the tag: `git push origin v<version>`.
