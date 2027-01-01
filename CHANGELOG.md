@@ -2,6 +2,7 @@
 
 ## 2027-01-01
 
+- [6355f36](https://github.com/lankeami/gmail-sender-info/commit/6355f362593d8dcb2eccbc20963eccdfbf229af8) Require a manifest bump commit on every release run
 - [79d8c0a](https://github.com/lankeami/gmail-sender-info/commit/79d8c0ac821118d55f59d37fa710f023ec470eff) Make release tag always match the manifest.json version
   The release skill now uses one version string for manifest.json and the tag (v<manifest version>), lands the manifest bump through a PR instead of a direct commit to main, and refuses to tag unless the tagged commit's manifest.json carries that exact version.
 
