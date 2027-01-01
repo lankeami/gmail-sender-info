@@ -96,9 +96,11 @@
   line-height: 1;
 }
 
-/* Gmail's own placeholder avatar, filling the round fallback link. */
+/* Gmail's own placeholder avatar fills the round fallback link. The mask
+   PNG has a transparent silhouette that Gmail shows over a #ccc background. */
 #gsi-banner .gsi-profile-fallback-img {
   display: block;
+  background-color: #ccc;
   width: 100%;
   height: 100%;
   object-fit: cover;

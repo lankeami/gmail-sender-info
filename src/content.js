@@ -3301,12 +3301,15 @@
   /**
    * Fallback sender-search link for when Gmail has no real profile photo.
    * Same link and classes as the profile link, plus gsi-profile-fallback.
-   * Shows Gmail's own placeholder avatar (placeholderUrl, from
-   * isGoogleDefaultAvatarUrl) when given, else a small envelope glyph; a
-   * placeholder that fails to load is swapped for the glyph. Built with
-   * createElement/textContent only.
+   * Shows the sender's Gmail placeholder avatar (placeholderUrl, from
+   * isGoogleDefaultAvatarUrl) when given, else Gmail's own generic avatar
+   * (profile_mask_2x.png, the silhouette Gmail shows for senders with no
+   * photo), e.g. for a list-forwarded original sender Gmail renders no avatar
+   * for; an avatar that fails to load is swapped for a small envelope glyph.
+   * Built with createElement/textContent only.
    */
   function createSenderSearchFallback(email, placeholderUrl) {
+    const GMAIL_DEFAULT_AVATAR_URL = 'https://ssl.gstatic.com/ui/v1/icons/mail/profile_mask_2x.png';
     const link = document.createElement('a');
     link.classList.add('gsi-profile-link');
     link.classList.add('gsi-profile-fallback');
@@ -3319,20 +3322,16 @@
     glyph.setAttribute('aria-hidden', 'true');
     // U+FE0E forces text presentation so the grey `color` applies (no color emoji).
     glyph.textContent = '✉︎';
-    if (placeholderUrl) {
-      // Not .gsi-profile-img: the retry guards must keep looking for a real photo.
-      const img = document.createElement('img');
-      img.classList.add('gsi-profile-fallback-img');
-      img.src = placeholderUrl;
-      img.width = 20;
-      img.height = 20;
-      img.alt = '';
-      img.setAttribute('aria-hidden', 'true');
-      img.onerror = () => img.replaceWith(glyph);
-      link.appendChild(img);
-    } else {
-      link.appendChild(glyph);
-    }
+    // Not .gsi-profile-img: the retry guards must keep looking for a real photo.
+    const img = document.createElement('img');
+    img.classList.add('gsi-profile-fallback-img');
+    img.src = placeholderUrl || GMAIL_DEFAULT_AVATAR_URL;
+    img.width = 20;
+    img.height = 20;
+    img.alt = '';
+    img.setAttribute('aria-hidden', 'true');
+    img.onerror = () => img.replaceWith(glyph);
+    link.appendChild(img);
     return link;
   }
 
@@ -3399,9 +3398,9 @@
   /**
    * Gmail's own generic avatar (grey silhouette) for senders with no photo:
    * an lh*.googleusercontent.com / lh*.google.com URL whose path starts with
-   * /a/default-user, or the mail mask avatar
-   * https://ssl.gstatic.com/ui/v1/icons/mail/profile_mask2.png (exact path, no
-   * query). Reused as the sender-search fallback image.
+   * /a/default-user, or the mail mask avatar on https://ssl.gstatic.com
+   * (/ui/v1/icons/mail/profile_mask2.png or profile_mask_2x.png, exact path,
+   * no query). Reused as the sender-search fallback image.
    */
   function isGoogleDefaultAvatarUrl(src) {
     try {
@@ -3409,11 +3408,24 @@
       if (u.protocol !== 'https:') return false;
       const host = u.hostname.toLowerCase();
       if (host === 'ssl.gstatic.com') {
-        return u.pathname === '/ui/v1/icons/mail/profile_mask2.png' && !u.search && !u.hash;
+        return (u.pathname === '/ui/v1/icons/mail/profile_mask2.png'
+            || u.pathname === '/ui/v1/icons/mail/profile_mask_2x.png')
+          && !u.search && !u.hash;
       }
       return /^lh\d\.(googleusercontent|google)\.com$/.test(host)
         && u.pathname.startsWith('/a/default-user');
     } catch { return false; }
+  }
+
+  /**
+   * Gmail's inline avatar: a base64 raster data: URL, which Gmail uses for a
+   * sender's BIMI logo (<img id="..._bimi" class="ajn" data-hovercard-id=...>).
+   * Only png/jpeg/gif/webp (no SVG); the payload must be base64 only. Callers
+   * accept it only on an avatar <img> outside the message body (.a3s, .ii).
+   */
+  function isGmailInlineAvatarUrl(src) {
+    return typeof src === 'string'
+      && /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(src);
   }
 
   function extractProfileImageUrl(envelopeEmail) {
@@ -3436,7 +3448,9 @@
       debug.hovercardClass = hovercardEl.className?.substring(0, 60) || '';
 
       // Gmail lazy-loads the real photo src onto the mask <img> after initial render.
-      if (hovercardEl.src && isGoogleAvatarUrl(hovercardEl.src)) {
+      // A BIMI logo arrives as an inline data: image; never trust one from the body.
+      const inlineAvatar = isGmailInlineAvatarUrl(hovercardEl.src) && !hovercardEl.closest('.a3s, .ii');
+      if (hovercardEl.src && (isGoogleAvatarUrl(hovercardEl.src) || inlineAvatar)) {
         debug.matchedUrl = hovercardEl.src;
         debug.matchSource = 'hovercard-src';
         debug.candidates.push(`hovercard-src: ${hovercardEl.src.substring(0, 150)}`);
@@ -3464,7 +3478,7 @@
           if (img.closest('.a3s, .ii')) continue;
           const hcid = img.getAttribute('data-hovercard-id');
           if (hcid && hcid.toLowerCase() !== envelopeEmail) continue;
-          if (isGoogleAvatarUrl(img.src)) {
+          if (isGoogleAvatarUrl(img.src) || (hcid && isGmailInlineAvatarUrl(img.src))) {
             debug.candidates.push(`container-img: ${img.src.substring(0, 120)}`);
             debug.matchedUrl = img.src;
             debug.matchSource = 'container-img';
@@ -3901,14 +3915,14 @@
         }
         return true;
       }
-      // No real photo yet: show the sender-search fallback once, upgrading a
-      // glyph fallback to Gmail's placeholder avatar if that loads later. Keep
-      // returning false so the retries (guarded on .gsi-profile-img) can still
-      // find a photo.
+      // No real photo yet: show the sender-search fallback once (Gmail's generic
+      // avatar), switching to the sender's own Gmail placeholder if a different
+      // one appears later. Keep returning false so the retries (guarded on
+      // .gsi-profile-img) can still find a photo.
       const existing = stripRow.querySelector('.gsi-profile-link');
       const upgrade = existing && result.placeholderUrl
         && existing.classList.contains('gsi-profile-fallback')
-        && !existing.querySelector('.gsi-profile-fallback-img');
+        && existing.querySelector('.gsi-profile-fallback-img')?.src !== result.placeholderUrl;
       if (!existing || upgrade) {
         const fallback = createSenderSearchFallback(envelopeEmail, result.placeholderUrl);
         const firstDivider = stripRow.querySelector('.gsi-strip-divider');

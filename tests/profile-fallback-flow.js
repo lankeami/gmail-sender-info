@@ -128,18 +128,25 @@ const links = (row) => row.querySelectorAll('.gsi-profile-link');
     seg.includes('stripRowEl.dataset.gsiProfileSender = verifiedOrigSender;'));
 }
 
-// --- Gmail placeholder avatar: used in the fallback, upgraded in on retry ---
+// --- Gmail placeholder avatar: default mask, upgraded to a found placeholder ---
 {
+  const MASK = 'https://ssl.gstatic.com/ui/v1/icons/mail/profile_mask_2x.png';
   const PH = 'https://lh3.googleusercontent.com/a/default-user=s40-p';
   const t = setup();
-  t.tryAddProfileImage(); // glyph fallback first (no placeholder yet)
-  check('placeholder: starts as glyph', !!t.stripRow.querySelector('.gsi-profile-fallback-icon'));
+  t.tryAddProfileImage(); // no placeholder found: Gmail's default mask avatar
+  const maskImg = t.stripRow.querySelector('.gsi-profile-fallback > img.gsi-profile-fallback-img');
+  check('no placeholder: starts as Gmail profile_mask_2x.png', !!maskImg && maskImg.src === MASK);
+  check('no placeholder: no glyph', !t.stripRow.querySelector('.gsi-profile-fallback-icon'));
+  const before = t.stripRow.querySelector('.gsi-profile-link');
+  t.photo.placeholderUrl = MASK;
+  t.tryAddProfileImage();
+  check('same mask found later: not rebuilt', t.stripRow.querySelector('.gsi-profile-link') === before);
   t.photo.placeholderUrl = PH;
   const r = t.tryAddProfileImage();
   check('placeholder: still returns false (retries continue)', r === false);
   check('placeholder: exactly one profile link', links(t.stripRow).length === 1);
   const phImg = t.stripRow.querySelector('.gsi-profile-fallback > img.gsi-profile-fallback-img');
-  check('placeholder: glyph upgraded to Gmail placeholder img', !!phImg && phImg.src === PH);
+  check('placeholder: default upgraded to the sender placeholder img', !!phImg && phImg.src === PH);
   check('placeholder: img is not .gsi-profile-img (retry guards keep going)', !t.stripRow.querySelector('.gsi-profile-img'));
   check('placeholder: img is decorative', !!phImg && phImg.alt === '' && phImg.getAttribute('aria-hidden') === 'true');
   check('placeholder: fallback still before divider', t.stripRow.querySelector('.gsi-profile-fallback').nextSibling === t.divider);
@@ -156,12 +163,23 @@ const links = (row) => row.querySelectorAll('.gsi-profile-link');
   check('placeholder: real photo still replaces it', !!t.stripRow.querySelector('.gsi-profile-img') && links(t.stripRow).length === 1);
 }
 
+// --- Original sender with no avatar in Gmail (custom-domain group): default mask ---
+{
+  const t = setup();
+  const fb = t.createSenderSearchFallback(ORIGINAL, null);
+  const img = fb.querySelector('img.gsi-profile-fallback-img');
+  check('original sender, no placeholder: Gmail profile_mask_2x.png', !!img && img.src === 'https://ssl.gstatic.com/ui/v1/icons/mail/profile_mask_2x.png');
+  img.dispatchEvent(new t.document.defaultView.Event('error'));
+  check('default mask fails: glyph swapped in', !!fb.querySelector('.gsi-profile-fallback-icon') && !fb.querySelector('img'));
+}
+
 // --- Fallback accessibility and glyph presentation ---
 {
   const t = setup();
   const fb = t.createSenderSearchFallback(ORIGINAL);
   check('fallback has aria-label naming the sender',
     fb.getAttribute('aria-label') === `Search mail from ${ORIGINAL}`);
+  fb.querySelector('img').dispatchEvent(new t.document.defaultView.Event('error'));
   const glyph = fb.querySelector('.gsi-profile-fallback-icon');
   check('glyph is aria-hidden', !!glyph && glyph.getAttribute('aria-hidden') === 'true');
   check('glyph forces text presentation (U+FE0E)', !!glyph && glyph.textContent === '✉︎');

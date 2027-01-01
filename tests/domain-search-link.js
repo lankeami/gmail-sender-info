@@ -151,7 +151,10 @@ if (fallbackDefined) {
   check('fallback title names the sender', fb.title === 'Search mail from jane@example.com');
   check('fallback has a text/icon child',
     fb.children.length > 0 || (typeof fb.textContent === 'string' && fb.textContent.length > 0));
-  check('fallback has no <img>', !hasImg(fb));
+  const findImg = (el) => el.children.find((c) => c.tagName === 'img') || el.children.map(findImg).find(Boolean);
+  const img = findImg(fb);
+  check('fallback defaults to Gmail profile_mask_2x.png avatar', !!img && img.src === 'https://ssl.gstatic.com/ui/v1/icons/mail/profile_mask_2x.png');
+  check('fallback avatar is not .gsi-profile-img', !!img && !img.classes.has('gsi-profile-img'));
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
